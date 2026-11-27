@@ -15,6 +15,7 @@ import {
   resolveMcpClient,
   traceToolCall,
 } from './error-reporting.mts'
+import { registerEventHandlers } from './events.mts'
 import { isOauthEnabled } from './oauth-config.mts'
 import { buildToolAuditEvent } from './tool-audit-event.mts'
 import type {
@@ -192,6 +193,8 @@ export function createConfiguredServer(
       },
     },
   )
+
+  registerEventHandlers(server, { userAgent })
 
   server.setRequestHandler('tools/list', () => ({
     __proto__: null,
