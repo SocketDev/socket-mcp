@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`http`** — trace tool calls to Sentry (#246) (03f98ae)
 
+### Fixes
+
+- **`deps`** — update the MCP SDK, Hono and node-forge past 26 security advisories (#248) (e2cc22a)
+
 ## [0.5.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.5.0) - 2026-11-25
 
 ### Features
