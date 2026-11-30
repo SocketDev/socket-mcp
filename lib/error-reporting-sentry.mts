@@ -144,8 +144,12 @@ export function createSentryReporter(
   }
   const scope = new Scope()
   scope.setClient(client)
-  // `startSpan` reads the current client; errors keep the private scope.
-  setCurrentClient(client)
+  const tracing = (options.tracesSampleRate ?? 0) > 0
+  // `startSpan` reads the current client; errors keep the private scope, so
+  // with tracing off nothing global is installed.
+  if (tracing) {
+    setCurrentClient(client)
+  }
   client.init()
   return {
     addBreadcrumb(breadcrumb) {
@@ -176,48 +180,51 @@ export function createSentryReporter(
     },
     flush: timeoutMs => client.flush(timeoutMs),
     traceToolCall: (span, run, isError) =>
-      // Each call is its own trace and root transaction: core's default scope
-      // stack is not async-aware, so concurrent calls must not parent each
-      // other.
-      startNewTrace(() =>
-        startSpan(
-          {
-            name: `tools/call ${span.tool}`,
-            op: 'mcp.server',
-            // oxlint-disable-next-line typescript/no-deprecated -- the cookbook's manual MCP span; without it the span is not a transaction under `traceLifecycle: 'static'`.
-            forceTransaction: true,
-            parentSpan: null,
-            attributes: {
-              'sentry.origin': 'auto.function.mcp_server',
-              'mcp.method.name': 'tools/call',
-              'mcp.tool.name': span.tool,
-              'mcp.transport': span.transport,
-              'network.transport': span.transport === 'stdio' ? 'pipe' : 'tcp',
-              'mcp.client.name': span.client.name,
-              ...(span.client.version
-                ? { 'mcp.client.version': span.client.version }
-                : {}),
-            },
-          },
-          async active => {
-            try {
-              return await run()
-            } finally {
-              const failed = isError()
-              active.setAttribute('mcp.tool.result.is_error', failed)
-              // Matches Sentry's MCP integration, so failure_rate() counts
-              // tool errors returned as results, not only throws.
-              if (failed) {
-                active.setAttribute('error.type', 'tool_error')
-                active.setStatus({
-                  code: SPAN_STATUS_ERROR,
-                  message: 'internal_error',
-                })
-              }
-            }
-          },
-        ),
-      ),
+      !tracing
+        ? run()
+        : // Each call is its own trace and root transaction: core's default scope
+          // stack is not async-aware, so concurrent calls must not parent each
+          // other.
+          startNewTrace(() =>
+            startSpan(
+              {
+                name: `tools/call ${span.tool}`,
+                op: 'mcp.server',
+                // oxlint-disable-next-line typescript/no-deprecated -- the cookbook's manual MCP span; without it the span is not a transaction under `traceLifecycle: 'static'`.
+                forceTransaction: true,
+                parentSpan: null,
+                attributes: {
+                  'sentry.origin': 'auto.function.mcp_server',
+                  'mcp.method.name': 'tools/call',
+                  'mcp.tool.name': span.tool,
+                  'mcp.transport': span.transport,
+                  'network.transport':
+                    span.transport === 'stdio' ? 'pipe' : 'tcp',
+                  'mcp.client.name': span.client.name,
+                  ...(span.client.version
+                    ? { 'mcp.client.version': span.client.version }
+                    : {}),
+                },
+              },
+              async active => {
+                try {
+                  return await run()
+                } finally {
+                  const failed = isError()
+                  active.setAttribute('mcp.tool.result.is_error', failed)
+                  // Matches Sentry's MCP integration, so failure_rate() counts
+                  // tool errors returned as results, not only throws.
+                  if (failed) {
+                    active.setAttribute('error.type', 'tool_error')
+                    active.setStatus({
+                      code: SPAN_STATUS_ERROR,
+                      message: 'internal_error',
+                    })
+                  }
+                }
+              },
+            ),
+          ),
   }
 }
 

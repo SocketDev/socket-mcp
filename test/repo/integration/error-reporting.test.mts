@@ -16,7 +16,7 @@ import process from 'node:process'
 
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
-import { createTransport } from '@sentry/core'
+import { createTransport, getClient } from '@sentry/core'
 import type { BaseTransportOptions, Transport } from '@sentry/core'
 import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -567,6 +567,8 @@ describe('tool call tracing', () => {
     nock(SOCKET_API).get('/v0/organizations').reply(200, { organizations: {} })
     await (await postToolCall('organizations', {}, bearer)).text()
     expect(await recordedTransactions()).toEqual([])
+    // Errors-only: no global client is installed for spans to find.
+    expect(getClient()).toBeUndefined()
   })
 
   test('a successful call is one root transaction with the MCP attributes', async () => {
