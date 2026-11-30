@@ -163,9 +163,9 @@ Commit what the CLI reports, together: \`.socket/vendor/\`, the lockfile,
 
 - \`socket-patch list\` shows the patch, its mode, and the files it changed.
 - \`socket-patch vex\` should report the CVE as \`not_affected\`.
-- If you test the exploit, use the advisory's real payload, and show that it
-  succeeds on the unpatched version first. A check that passes on both
-  versions proves nothing.
+- Run the upstream regression test for the fix in an isolated fixture, then
+  run the project's tests against the patched dependency. Never run an
+  advisory's exploit payload from the project root.
 
 ## 5. Roll back
 
