@@ -68,3 +68,35 @@ jobs:
           path: ${{ env.SOCKET_MCP_TERMINAL_ARTIFACTS }}
           include-hidden-files: true
           if-no-files-found: ignore
+
+  conformance:
+    name: MCP conformance
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Install pnpm
+        run: npm install --global pnpm@12.14.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm run build
+      # Starts the built server in HTTP mode on localhost with a dummy Socket
+      # API token and runs @modelcontextprotocol/conformance against it. Fails
+      # on a scenario missing from .config/repo/conformance-baseline.yaml or on
+      # a baseline entry that now passes.
+      - name: Run MCP conformance suite
+        run: pnpm run conformance
+      - name: Upload conformance results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mcp-conformance
+          path: .cache/conformance
+          include-hidden-files: true
+          if-no-files-found: ignore
