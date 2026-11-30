@@ -550,6 +550,21 @@ describe('server errors outside tool handlers', () => {
   })
 })
 
+// Each transaction is its own root: a valid trace id, no parent, none shared.
+function expectSeparateRootTraces(transactions: SentryTransaction[]): void {
+  expect(transactions.map(t => t.transaction).sort()).toEqual([
+    'tools/call alerts',
+    'tools/call organizations',
+  ])
+  for (const transaction of transactions) {
+    expect(transaction.contexts?.trace?.trace_id).toMatch(/^[0-9a-f]{32}$/u)
+    expect(transaction.contexts?.trace?.parent_span_id).toBeUndefined()
+  }
+  expect(new Set(transactions.map(t => t.contexts?.trace?.trace_id)).size).toBe(
+    2,
+  )
+}
+
 describe('tool call tracing', () => {
   async function enableTracing(): Promise<void> {
     await closeErrorReporting()
@@ -632,10 +647,7 @@ describe('tool call tracing', () => {
     expect(
       transactions[1]!.contexts?.trace?.data?.['error.type'],
     ).toBeUndefined()
-    // Concurrent or back-to-back calls never share a trace.
-    expect(transactions[0]!.contexts?.trace?.trace_id).not.toBe(
-      transactions[1]!.contexts?.trace?.trace_id,
-    )
+    expectSeparateRootTraces(transactions)
     const serialized = envelopes.join('\n')
     for (const leak of [
       CALLER_TOKEN,
@@ -650,6 +662,48 @@ describe('tool call tracing', () => {
     ]) {
       expect(serialized).not.toContain(leak)
     }
+  })
+
+  test('overlapping calls are separate root transactions', async () => {
+    await enableTracing()
+    let alertsReached!: () => void
+    const reached = new Promise<void>(resolve => {
+      alertsReached = resolve
+    })
+    let releaseAlerts!: () => void
+    const released = new Promise<void>(resolve => {
+      releaseAlerts = resolve
+    })
+    nock(SOCKET_API)
+      .get(`/v0/orgs/${ORG_SLUG}/alerts`)
+      .query(true)
+      .reply(async () => {
+        alertsReached()
+        await released
+        return [502, BODY_CANARY]
+      })
+    nock(SOCKET_API).get('/v0/organizations').reply(200, { organizations: {} })
+
+    // alerts stays open upstream while organizations runs start to finish.
+    const alerts = postToolCall('alerts', { org_slug: ORG_SLUG }, bearer)
+    await reached
+    await (await postToolCall('organizations', {}, bearer)).text()
+    releaseAlerts()
+    await (await alerts).text()
+
+    const transactions = await recordedTransactions()
+    expectSeparateRootTraces(transactions)
+    const byName = new Map(transactions.map(t => [t.transaction, t]))
+    expect(
+      byName.get('tools/call alerts')?.contexts?.trace?.data?.[
+        'mcp.tool.result.is_error'
+      ],
+    ).toBe(true)
+    expect(
+      byName.get('tools/call organizations')?.contexts?.trace?.data?.[
+        'mcp.tool.result.is_error'
+      ],
+    ).toBe(false)
   })
 
   test('an unknown tool is traced as unknown', async () => {
