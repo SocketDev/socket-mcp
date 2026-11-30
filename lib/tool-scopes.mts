@@ -1,0 +1,65 @@
+/**
+ * @file The OAuth scopes each tool needs on the caller's token, and the reader
+ *   that finds the `tools/call` requests in a JSON-RPC body. The HTTP transport
+ *   checks these before the MCP handler runs, so a token missing a tool's scope
+ *   gets an HTTP 403 `insufficient_scope` challenge naming that scope, while
+ *   `initialize`, `tools/list` and tools that need no scope still work.
+ */
+
+import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
+
+// Each entry names the Socket API scope the tool's upstream endpoint enforces
+// on the token the tool forwards:
+// - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
+//   need `packages:list`. The OAuth deployment holds no operator key, so the
+//   caller's token is the only one depscore can send.
+// - organizations calls `/v0/organizations`, which takes any valid token.
+// - package_file_contents and package_file_grep read public blobs and send no
+//   caller token.
+export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
+  new Map([
+    ['alerts', ['alerts:list']],
+    ['depscore', ['packages:list']],
+    ['organizations', []],
+    ['package_file_contents', []],
+    ['package_file_grep', []],
+    ['package_files', ['packages:list']],
+    ['threat_feed', ['threat-feed:list']],
+  ])
+
+// The tool names a JSON-RPC body calls, for a single request or a batch.
+// Anything that is not a `tools/call` with a string `params.name` is skipped:
+// the MCP handler answers malformed requests itself.
+export function getToolCallNames(body: unknown): string[] {
+  const messages = Array.isArray(body) ? body : [body]
+  const names: string[] = []
+  for (const message of messages) {
+    if (!isPlainObject(message) || message['method'] !== 'tools/call') {
+      continue
+    }
+    const params = message['params']
+    const name = isPlainObject(params) ? params['name'] : undefined
+    if (typeof name === 'string') {
+      names.push(name)
+    }
+  }
+  return names
+}
+
+// The scopes a body's tool calls need, limited to `enforcedScopes` (the scopes
+// this resource advertises). A deployment that advertises no scopes enforces
+// none, so its tokens keep working whatever they carry. Unknown tool names
+// need nothing here; the MCP handler answers them as unknown tools.
+export function getRequiredToolScopes(
+  body: unknown,
+  enforcedScopes: readonly string[],
+): string[] {
+  const required = new Set<string>()
+  for (const name of getToolCallNames(body)) {
+    for (const scope of TOOL_REQUIRED_SCOPES.get(name) ?? []) {
+      required.add(scope)
+    }
+  }
+  // Listed in the resource's own order, so a batch's challenge is stable.
+  return enforcedScopes.filter(scope => required.has(scope))
+}

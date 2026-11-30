@@ -1,15 +1,18 @@
 import nock from 'nock'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { AuthInfo } from '@modelcontextprotocol/server'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { getRequestBaseUrl } from '../../../lib/http.mts'
 import {
   authenticateRequest,
+  authorizeToolCalls,
   buildProtectedResourceMetadata,
   getProtectedResourceMetadataUrl,
   splitScopes,
   splitTokenAudience,
   verifyAccessToken,
 } from '../../../lib/oauth.mts'
+import type { AuthenticatedRequest } from '../../../lib/oauth.mts'
 import {
   assertOAuthChallenge,
   assertOAuthError,
@@ -379,21 +382,128 @@ test('authenticateRequest returns invalid_token for an inactive token', async ()
   })
 })
 
-test('authenticateRequest returns insufficient_scope when scopes are missing', async () => {
+test('authenticateRequest accepts a valid token that lacks the resource scopes', async () => {
+  // Scopes are checked per tool call, so a narrower grant still connects.
   mockDiscovery()
   mockIntrospection()
   const captured = makeMockResponse()
+  const req: AuthenticatedRequest = makeRequest('Bearer token-with-wrong-scope')
   const result = await authenticateRequest(
-    makeRequest('Bearer token-with-wrong-scope'),
+    req,
     captured.res,
     resourceBaseUrl,
     makeConfig(),
   )
-  expect(result.ok).toBe(false)
-  assertOAuthError(captured, resourceMetadataUrl, {
-    status: 403,
-    error: 'insufficient_scope',
-    errorDescription: 'Missing required scopes: packages:list',
+  expect(result.ok).toBe(true)
+  expect(captured.getStatus()).toBe(0)
+  expect(req.auth?.scopes).toEqual(['packages:write'])
+})
+
+describe('authorizeToolCalls', () => {
+  const allScopes = ['packages:list', 'alerts:list', 'threat-feed:list']
+  const config = () => makeConfig({ requiredScopes: allScopes })
+  const authInfo = (scopes: string[]): AuthInfo => ({
+    token: 'narrow-token',
+    clientId: 'oauth-test-client',
+    scopes,
+  })
+  const call = (name: string, id = 1) => ({
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: { name, arguments: {} },
+  })
+
+  test('lets non-tool methods and scope-free tools through for any valid token', () => {
+    for (const body of [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      call('organizations'),
+      call('package_file_contents'),
+      call('package_file_grep'),
+      call('no_such_tool'),
+      undefined,
+    ]) {
+      const captured = makeMockResponse()
+      expect(
+        authorizeToolCalls(
+          captured.res,
+          authInfo([]),
+          body,
+          resourceBaseUrl,
+          config(),
+        ),
+      ).toBe(true)
+      expect(captured.getStatus()).toBe(0)
+    }
+  })
+
+  test('answers 403 insufficient_scope naming the scope the tool needs', () => {
+    const captured = makeMockResponse()
+    expect(
+      authorizeToolCalls(
+        captured.res,
+        authInfo(['threat-feed:list']),
+        call('alerts'),
+        resourceBaseUrl,
+        config(),
+      ),
+    ).toBe(false)
+    expect(captured.getStatus()).toBe(403)
+    expect(JSON.parse(captured.getBody())).toEqual({
+      error: 'insufficient_scope',
+      error_description: 'Missing required scopes: alerts:list',
+    })
+    expect(captured.getHeaders()['WWW-Authenticate']).toBe(
+      `Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list", resource_metadata="${resourceMetadataUrl}", scope="alerts:list"`,
+    )
+  })
+
+  test('lets a tool through when the token holds its scope', () => {
+    const captured = makeMockResponse()
+    expect(
+      authorizeToolCalls(
+        captured.res,
+        authInfo(['threat-feed:list']),
+        call('threat_feed'),
+        resourceBaseUrl,
+        config(),
+      ),
+    ).toBe(true)
+    expect(captured.getStatus()).toBe(0)
+  })
+
+  test('challenges a batch with the full set its calls need', () => {
+    const captured = makeMockResponse()
+    expect(
+      authorizeToolCalls(
+        captured.res,
+        authInfo(['threat-feed:list']),
+        [call('threat_feed', 1), call('alerts', 2), call('depscore', 3)],
+        resourceBaseUrl,
+        config(),
+      ),
+    ).toBe(false)
+    expect(captured.getStatus()).toBe(403)
+    // RFC 6750: scope is everything the request needs, the description only
+    // what is missing.
+    expect(captured.getHeaders()['WWW-Authenticate']).toBe(
+      `Bearer error="insufficient_scope", error_description="Missing required scopes: packages:list, alerts:list", resource_metadata="${resourceMetadataUrl}", scope="packages:list alerts:list threat-feed:list"`,
+    )
+  })
+
+  test('enforces only the scopes the resource advertises', () => {
+    const captured = makeMockResponse()
+    expect(
+      authorizeToolCalls(
+        captured.res,
+        authInfo([]),
+        call('alerts'),
+        resourceBaseUrl,
+        makeConfig({ requiredScopes: [] }),
+      ),
+    ).toBe(true)
+    expect(captured.getStatus()).toBe(0)
   })
 })
 

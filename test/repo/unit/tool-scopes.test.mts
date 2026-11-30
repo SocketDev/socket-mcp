@@ -1,0 +1,89 @@
+import { expect, test } from 'vitest'
+
+import { buildToolSpecs } from '../../../lib/server.mts'
+import {
+  getRequiredToolScopes,
+  getToolCallNames,
+  TOOL_REQUIRED_SCOPES,
+} from '../../../lib/tool-scopes.mts'
+
+const RESOURCE_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
+
+function call(name: unknown) {
+  return { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } }
+}
+
+test('every registered tool declares its scopes', () => {
+  // A new tool must say what it needs, or it would run with any valid token.
+  expect([...TOOL_REQUIRED_SCOPES.keys()].sort()).toEqual(
+    buildToolSpecs()
+      .map(spec => spec.name)
+      .sort(),
+  )
+})
+
+test('every declared scope is one the hosted resource advertises', () => {
+  for (const scopes of TOOL_REQUIRED_SCOPES.values()) {
+    for (const scope of scopes) {
+      expect(RESOURCE_SCOPES).toContain(scope)
+    }
+  }
+})
+
+test('the tool scope map matches the Socket API endpoints', () => {
+  expect(Object.fromEntries(TOOL_REQUIRED_SCOPES)).toEqual({
+    alerts: ['alerts:list'],
+    depscore: ['packages:list'],
+    organizations: [],
+    package_file_contents: [],
+    package_file_grep: [],
+    package_files: ['packages:list'],
+    threat_feed: ['threat-feed:list'],
+  })
+})
+
+test('getToolCallNames reads single and batched tools/call requests', () => {
+  expect(getToolCallNames(call('alerts'))).toEqual(['alerts'])
+  expect(
+    getToolCallNames([
+      call('alerts'),
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      call('threat_feed'),
+    ]),
+  ).toEqual(['alerts', 'threat_feed'])
+})
+
+test('getToolCallNames skips anything that is not a named tools/call', () => {
+  expect(getToolCallNames(undefined)).toEqual([])
+  expect(getToolCallNames(null)).toEqual([])
+  expect(getToolCallNames('tools/call')).toEqual([])
+  expect(getToolCallNames({ method: 'initialize' })).toEqual([])
+  expect(getToolCallNames({ method: 'tools/call' })).toEqual([])
+  expect(getToolCallNames({ method: 'tools/call', params: [] })).toEqual([])
+  expect(getToolCallNames(call(42))).toEqual([])
+  // Batches are one level deep in JSON-RPC; a nested array is not a request.
+  expect(getToolCallNames([[call('alerts')]])).toEqual([])
+})
+
+test('getRequiredToolScopes unions a batch in the resource order', () => {
+  expect(
+    getRequiredToolScopes(
+      [call('threat_feed'), call('alerts'), call('depscore'), call('alerts')],
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual(RESOURCE_SCOPES)
+  expect(getRequiredToolScopes(call('organizations'), RESOURCE_SCOPES)).toEqual(
+    [],
+  )
+  expect(getRequiredToolScopes(call('unknown_tool'), RESOURCE_SCOPES)).toEqual(
+    [],
+  )
+})
+
+test('getRequiredToolScopes enforces only advertised scopes', () => {
+  expect(getRequiredToolScopes(call('alerts'), ['packages:list'])).toEqual([])
+  expect(getRequiredToolScopes(call('depscore'), ['packages:list'])).toEqual([
+    'packages:list',
+  ])
+  expect(getRequiredToolScopes(call('alerts'), [])).toEqual([])
+})

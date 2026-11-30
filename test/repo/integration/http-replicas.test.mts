@@ -284,3 +284,208 @@ describe('the OAuth resource-server flow across replicas', () => {
     expect(upstream.isDone()).toBe(true)
   })
 })
+
+describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
+  const NARROW_TOKEN = 'threat-feed-only-token'
+  const FULL_TOKEN = 'all-scopes-token'
+
+  function toolCallBody(id: number, name: string, args: object) {
+    return {
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }
+  }
+
+  function challengeFor(replica: Replica, missing: string, scope: string) {
+    return `Bearer error="insufficient_scope", error_description="Missing required scopes: ${missing}", resource_metadata="${replica.endpoint}.well-known/oauth-protected-resource", scope="${scope}"`
+  }
+
+  // Start an OAuth-enabled replica whose issuer answers introspection by
+  // token: the narrow token holds only threat-feed:list, the full token holds
+  // all three resource scopes, and anything else is inactive.
+  async function startOAuthReplica(): Promise<Replica> {
+    stubOAuthEnv()
+    vi.resetModules()
+    mockIssuer()
+    const { setOauthEnabled } = await import('../../../lib/oauth.mts')
+    setOauthEnabled()
+    const replica = await startReplica()
+    nock(ISSUER)
+      .persist()
+      .post('/introspect')
+      .reply((_uri, body) => {
+        const token = new URLSearchParams(String(body)).get('token')
+        const scopes =
+          token === NARROW_TOKEN
+            ? 'threat-feed:list'
+            : token === FULL_TOKEN
+              ? RESOURCE_SCOPES
+              : undefined
+        if (token === 'expired-token') {
+          return [
+            200,
+            {
+              active: true,
+              aud: replica.endpoint,
+              client_id: 'chat-client',
+              exp: 1_000_000_000,
+              scope: RESOURCE_SCOPES,
+            },
+          ]
+        }
+        return [
+          200,
+          scopes === undefined
+            ? { active: false }
+            : {
+                active: true,
+                aud: replica.endpoint,
+                client_id: 'chat-client',
+                scope: scopes,
+              },
+        ]
+      })
+    return replica
+  }
+
+  test('a threat-feed:list token can initialize and list tools', async () => {
+    const replica = await startOAuthReplica()
+    const auth = { authorization: `Bearer ${NARROW_TOKEN}` }
+
+    const init = await post(replica, initializeBody(), auth)
+    expect(init.status).toBe(200)
+    expect(parseSseData(init.text())).toMatchObject({
+      id: 1,
+      result: { serverInfo: { name: 'socket' } },
+    })
+
+    const list = await post(
+      replica,
+      { jsonrpc: '2.0', id: 3, method: 'tools/list' },
+      auth,
+    )
+    expect(list.status).toBe(200)
+    const listed = parseSseData(list.text()) as {
+      result: { tools: Array<{ name: string }> }
+    }
+    expect(listed.result.tools.map(tool => tool.name)).toContain('alerts')
+    expect(listed.result.tools).toHaveLength(7)
+  })
+
+  test('a threat-feed:list token runs threat_feed over SSE', async () => {
+    const replica = await startOAuthReplica()
+    const upstream = nock('https://api.socket.dev')
+      .matchHeader('authorization', `Bearer ${NARROW_TOKEN}`)
+      .get('/v0/orgs/my-org/threat-feed')
+      .query(true)
+      .reply(200, { results: [{ id: 'feed-item' }] })
+
+    const call = await post(
+      replica,
+      toolCallBody(4, 'threat_feed', { org_slug: 'my-org' }),
+      { authorization: `Bearer ${NARROW_TOKEN}` },
+    )
+    expect(call.status).toBe(200)
+    expect(call.headers['content-type']).toContain('text/event-stream')
+    expect(parseSseData(call.text())).toMatchObject({
+      id: 4,
+      result: {
+        content: [{ type: 'text', text: expect.stringContaining('feed-item') }],
+      },
+    })
+    expect(upstream.isDone()).toBe(true)
+  })
+
+  test('a threat-feed:list token gets a 403 step-up challenge for alerts', async () => {
+    const replica = await startOAuthReplica()
+    const upstream = nock('https://api.socket.dev')
+      .get(/.*/u)
+      .reply(500, 'must not be called')
+
+    const call = await post(
+      replica,
+      toolCallBody(5, 'alerts', { org_slug: 'my-org' }),
+      { authorization: `Bearer ${NARROW_TOKEN}` },
+    )
+    expect(call.status).toBe(403)
+    expect(call.headers['www-authenticate']).toBe(
+      challengeFor(replica, 'alerts:list', 'alerts:list'),
+    )
+    expect(call.json()).toEqual({
+      error: 'insufficient_scope',
+      error_description: 'Missing required scopes: alerts:list',
+    })
+    expect(upstream.isDone()).toBe(false)
+  })
+
+  test('a threat-feed:list token gets a packages:list challenge for depscore', async () => {
+    const replica = await startOAuthReplica()
+
+    const call = await post(replica, depscoreCallBody(), {
+      authorization: `Bearer ${NARROW_TOKEN}`,
+    })
+    expect(call.status).toBe(403)
+    expect(call.headers['www-authenticate']).toBe(
+      challengeFor(replica, 'packages:list', 'packages:list'),
+    )
+  })
+
+  test('a batch is challenged for every scope its calls need', async () => {
+    const replica = await startOAuthReplica()
+
+    const call = await post(
+      replica,
+      [
+        toolCallBody(6, 'threat_feed', { org_slug: 'my-org' }),
+        toolCallBody(7, 'alerts', { org_slug: 'my-org' }),
+      ],
+      { authorization: `Bearer ${NARROW_TOKEN}` },
+    )
+    expect(call.status).toBe(403)
+    expect(call.headers['www-authenticate']).toBe(
+      challengeFor(replica, 'alerts:list', 'alerts:list threat-feed:list'),
+    )
+  })
+
+  test('a token with all three scopes runs alerts as before', async () => {
+    const replica = await startOAuthReplica()
+    const upstream = nock('https://api.socket.dev')
+      .matchHeader('authorization', `Bearer ${FULL_TOKEN}`)
+      .get('/v0/orgs/my-org/alerts')
+      .query(true)
+      .reply(200, { results: [{ id: 'alert-1' }] })
+
+    const call = await post(
+      replica,
+      toolCallBody(8, 'alerts', { org_slug: 'my-org' }),
+      { authorization: `Bearer ${FULL_TOKEN}` },
+    )
+    expect(call.status).toBe(200)
+    expect(parseSseData(call.text())).toMatchObject({
+      id: 8,
+      result: {
+        content: [{ type: 'text', text: expect.stringContaining('alert-1') }],
+      },
+    })
+    expect(upstream.isDone()).toBe(true)
+  })
+
+  test('an invalid or expired token still gets 401 invalid_token', async () => {
+    const replica = await startOAuthReplica()
+
+    for (const [token, description] of [
+      ['not-a-real-token', 'Invalid or expired token'],
+      ['expired-token', 'Token has expired'],
+    ] as const) {
+      const init = await post(replica, initializeBody(), {
+        authorization: `Bearer ${token}`,
+      })
+      expect(init.status).toBe(401)
+      expect(init.headers['www-authenticate']).toBe(
+        `Bearer error="invalid_token", error_description="${description}", resource_metadata="${replica.endpoint}.well-known/oauth-protected-resource", scope="${RESOURCE_SCOPES}"`,
+      )
+    }
+  })
+})

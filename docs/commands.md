@@ -73,7 +73,7 @@ Environment variables for HTTP mode:
 | `SOCKET_OAUTH_ISSUER`                      | With OAuth                    | None         | OAuth issuer URL. Must be `https` on a public host. See "Enabling OAuth" below.                                                                                                                                                                             |
 | `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`     | With OAuth                    | None         | Client ID used for RFC 7662 token introspection.                                                                                                                                                                                                            |
 | `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET` | With OAuth                    | None         | Client secret used for RFC 7662 token introspection.                                                                                                                                                                                                        |
-| `SOCKET_OAUTH_REQUIRED_SCOPES`             | No                            | None         | Scopes required on incoming access tokens, separated by spaces or commas. When unset, any active token passes.                                                                                                                                              |
+| `SOCKET_OAUTH_REQUIRED_SCOPES`             | No                            | None         | Scopes this resource advertises and enforces, separated by spaces or commas. Each tool call is checked only for the listed scopes that tool needs; any active token can run `initialize` and `tools/list`. When unset, any active token passes.             |
 | `SOCKET_API_BASE_URL`                      | No                            | None         | Override the upstream Socket API endpoint. Falls back to `https://api.socket.dev` when unset.                                                                                                                                                               |
 | `SOCKET_MCP_OAUTH_BASE_URL`                | No                            | API URL      | Override the issuer used by local stdio OAuth. By default, OAuth follows `SOCKET_API_BASE_URL`; an `api.` hostname maps to its matching `mcp.` resource host. Non-loopback URLs must use HTTPS.                                                             |
 | `SOCKET_DEBUG`                             | No                            | `false`      | Turns on verbose request and cache tracing on stderr, points `depscore` at `http://localhost:8866`, and permits a local OAuth issuer.                                                                                                                       |
@@ -138,6 +138,22 @@ A rejected request answers `401` with a `WWW-Authenticate` header naming that me
 WWW-Authenticate: Bearer error="invalid_token", error_description="Invalid or expired token",
   resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="packages:list"
 ```
+
+Scopes are checked per tool call, not per request. A valid token with only some of the scopes can still run `initialize`, `tools/list`, and the tools whose scopes it holds. A `tools/call` for a tool whose scope the token lacks answers HTTP `403` before any response starts. The challenge's `scope` lists every scope that tool needs, so the client can step up:
+
+```text
+WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list",
+  resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="alerts:list"
+```
+
+| Tool                                                          | Scope              |
+| ------------------------------------------------------------- | ------------------ |
+| `depscore`, `package_files`                                   | `packages:list`    |
+| `alerts`                                                      | `alerts:list`      |
+| `threat_feed`                                                 | `threat-feed:list` |
+| `organizations`, `package_file_contents`, `package_file_grep` | None               |
+
+Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. A batch whose calls need a missing scope gets one `403` for the whole batch.
 
 > [!IMPORTANT]
 > **Audience validation.** Every OAuth access token must include an `aud` claim naming this MCP resource. Tokens with a missing or different audience receive `401`. Authorize again with the resource URL from `GET /.well-known/oauth-protected-resource`; refreshing an older unbound grant will not add its audience. Custom authorization servers must include the resource in `aud` on introspection.
