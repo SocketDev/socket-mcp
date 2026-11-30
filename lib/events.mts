@@ -48,9 +48,13 @@ export const POLL_OVERLAP_MS = 5 * 60 * 1000
 // The API allows up to 5000 per page; a time-filtered poll rarely needs more
 // than one page.
 const PAGE_SIZE = 1000
-// shortcut: stops after 20 pages (20,000 alerts) per poll and logs it; raise
-// it if a single org can create more than that between two polls.
-const MAX_PAGES = 20
+// Pages fetched per tick. A poll with more pages continues on the next tick
+// from the page cursor, with the same time window, before the stream cursor
+// moves, so heartbeats keep flowing and no page is skipped.
+export const MAX_PAGES = 20
+// Per-request timeout for the alerts API. A timeout is a recoverable error,
+// and the next tick retries the same page and window.
+const REQUEST_TIMEOUT_MS = 30_000
 
 const ARG_NAMES = ['org_slug', 'severity', 'repo_slug', 'package'] as const
 
@@ -156,11 +160,18 @@ interface StreamParams {
 
 export type Alert = Record<string, unknown> & { id: string }
 
+export interface AlertBatch {
+  alerts: Alert[]
+  // Page cursor to continue the same query from; absent on the last page.
+  next?: string | undefined
+}
+
 export type AlertSource = (
   query: AlertQuery,
   token: string,
   userAgent: string,
-) => Promise<Alert[]>
+  page?: { cursor?: string | undefined; signal?: AbortSignal | undefined },
+) => Promise<AlertBatch>
 
 export interface EventsOptions {
   // Poll interval for `events/stream`.
@@ -242,23 +253,27 @@ function apiTime(iso: string): string {
 }
 
 /**
- * Live source: open alerts for the org, matching the query, every page. A
- * time window keeps each poll small, because the endpoint's order is not by
- * time, so a single page could miss new alerts.
+ * Live source: open alerts for the org, matching the query, up to MAX_PAGES
+ * pages from `page.cursor`. A time window keeps each poll small, because the
+ * endpoint's order is not by time, so a single page could miss new alerts.
+ * When more pages remain, the batch carries the cursor to continue from.
  */
 export const socketAlertSource: AlertSource = async (
   query,
   token,
   userAgent,
+  page = {},
 ) => {
   const alerts: Alert[] = []
-  let cursor: string | undefined
-  for (let page = 0; page < MAX_PAGES; page += 1) {
+  let cursor = page.cursor
+  for (let count = 0; count < MAX_PAGES; count += 1) {
     const body = await fetchAlerts({
       baseUrl: SOCKET_API_BASE_URL,
       orgSlug: query.org_slug,
       authToken: token,
       userAgent,
+      timeout: REQUEST_TIMEOUT_MS,
+      ...(page.signal ? { signal: page.signal } : {}),
       filters: {
         status: 'open',
         perPage: PAGE_SIZE,
@@ -280,15 +295,15 @@ export const socketAlertSource: AlertSource = async (
     alerts.push(...toAlerts(Array.isArray(items) ? items : []))
     const next = record['endCursor']
     if (typeof next !== 'string' || !next) {
-      return alerts
+      return { alerts }
     }
     cursor = next
   }
-  logger.warn(
+  logger.info(
     { org: query.org_slug, pages: MAX_PAGES },
-    'alerts poll stopped at the page limit',
+    'alerts poll continues on the next tick',
   )
-  return alerts
+  return { alerts, next: cursor }
 }
 
 // Keep objects that carry an `id` (or `key`), with the id as a string.
@@ -392,8 +407,14 @@ export function fileAlertSource(file: string): AlertSource {
     let text = ''
     try {
       text = await readFile(file, 'utf8')
-    } catch {
-      // No file yet means no alerts yet.
+    } catch (error) {
+      // Only a missing file means no alerts yet. Other errors go to tick(),
+      // which reports them and retries the same window.
+      if (
+        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      ) {
+        throw error
+      }
     }
     const parsed = text.split('\n').flatMap(line => {
       try {
@@ -402,7 +423,9 @@ export function fileAlertSource(file: string): AlertSource {
         return []
       }
     })
-    return toAlerts(parsed).filter(alert => matchesQuery(alert, query))
+    return {
+      alerts: toAlerts(parsed).filter(alert => matchesQuery(alert, query)),
+    }
   }
 }
 
@@ -452,7 +475,7 @@ export function registerEventHandlers(
       return streamAlerts(params, ctx, {
         pollMs,
         heartbeatMs,
-        poll: query => source(query, token ?? '', userAgent),
+        poll: (query, page) => source(query, token ?? '', userAgent, page),
       })
     },
   )
@@ -468,6 +491,10 @@ export function registerEventHandlers(
  *   baseline, then asks for patchable alerts updated since the previous poll,
  *   which also catches an existing alert that just gained a patch.
  *
+ * A poll with more than MAX_PAGES pages finishes over several ticks: each one
+ * continues from the page cursor with the same time window, and the stream
+ * cursor moves only after the last page.
+ *
  * The cursor is the start time of the last completed poll. A resume replays
  * from the cursor minus the overlap, so delivery is at least once, and the
  * client dedupes on `eventId`.
@@ -478,7 +505,10 @@ export async function streamAlerts(
   opts: {
     pollMs: number
     heartbeatMs: number
-    poll: (query: AlertQuery) => Promise<Alert[]>
+    poll: (
+      query: AlertQuery,
+      page: { cursor?: string | undefined; signal: AbortSignal },
+    ) => Promise<AlertBatch>
   },
 ): Promise<{ _meta: Record<string, unknown> }> {
   const { signal } = ctx.mcpReq
@@ -495,23 +525,46 @@ export async function streamAlerts(
   let cursor = params.cursor ?? startedAt
   let needsBaseline = patchEvent && !resumed
   const seen = new Set<string>()
+  // A poll that has more pages: its window, start time and page cursor.
+  let pending: {
+    query: AlertQuery
+    pollStart: string
+    page: string
+  } | null = null
 
-  const tick = async (): Promise<boolean> => {
-    const pollStart = new Date().toISOString()
-    const since = new Date(Date.parse(cursor) - POLL_OVERLAP_MS).toISOString()
-    const window = needsBaseline
-      ? {}
-      : patchEvent
-        ? { updatedSince: since }
-        : { createdSince: since }
-    let alerts: Alert[]
-    try {
-      alerts = await opts.poll({
+  // 'more' means the current poll has pages left.
+  const tick = async (): Promise<'closed' | 'done' | 'more'> => {
+    let query: AlertQuery
+    let pollStart: string
+    if (pending) {
+      ;({ query, pollStart } = pending)
+    } else {
+      pollStart = new Date().toISOString()
+      const since = new Date(Date.parse(cursor) - POLL_OVERLAP_MS).toISOString()
+      query = {
         ...params.arguments,
         patchOnly: patchEvent,
-        ...window,
+        ...(needsBaseline
+          ? {}
+          : patchEvent
+            ? { updatedSince: since }
+            : { createdSince: since }),
+      }
+    }
+    // A long poll must not starve heartbeats: clients drop a quiet stream.
+    const beat = setInterval(() => {
+      void notify('heartbeat', { cursor }).catch(() => {})
+    }, opts.heartbeatMs)
+    let batch: AlertBatch
+    try {
+      batch = await opts.poll(query, {
+        ...(pending ? { cursor: pending.page } : {}),
+        signal,
       })
     } catch (error) {
+      if (signal.aborted) {
+        return 'closed'
+      }
       const status = error instanceof UpstreamHttpError ? error.status : 0
       const payload = {
         error: {
@@ -522,12 +575,15 @@ export async function streamAlerts(
       }
       if (status === 401 || status === 403) {
         await notify('terminated', payload)
-        return false
+        return 'closed'
       }
+      // Keep `pending` and `cursor`: the next tick retries the same window.
       await notify('error', payload)
-      return true
+      return 'done'
+    } finally {
+      clearInterval(beat)
     }
-    const ordered = alerts.toSorted((a, b) =>
+    const ordered = batch.alerts.toSorted((a, b) =>
       timeOf(a, timeField).localeCompare(timeOf(b, timeField)),
     )
     for (const alert of ordered) {
@@ -557,10 +613,16 @@ export async function streamAlerts(
         cursor,
       })
     }
+    if (batch.next) {
+      pending = { query, pollStart, page: batch.next }
+      await notify('heartbeat', { cursor })
+      return 'more'
+    }
+    pending = null
     needsBaseline = false
     cursor = pollStart
     await notify('heartbeat', { cursor })
-    return true
+    return 'done'
   }
 
   logger.info({ event: params.name }, 'events stream opened')
@@ -569,18 +631,20 @@ export async function streamAlerts(
     truncated: false,
     heartbeatMs: opts.heartbeatMs,
   })
-  let open = await tick()
+  let state = await tick()
   let lastPoll = Date.now()
-  while (open && !signal.aborted) {
-    const untilPoll = Math.max(0, lastPoll + opts.pollMs - Date.now())
+  while (state !== 'closed' && !signal.aborted) {
+    // Pages left: continue right away instead of waiting a full interval.
+    const untilPoll =
+      state === 'more' ? 0 : Math.max(0, lastPoll + opts.pollMs - Date.now())
     try {
       await sleep(Math.min(opts.heartbeatMs, untilPoll), undefined, { signal })
     } catch {
       break
     }
-    if (Date.now() >= lastPoll + opts.pollMs) {
+    if (state === 'more' || Date.now() >= lastPoll + opts.pollMs) {
       lastPoll = Date.now()
-      open = await tick()
+      state = await tick()
     } else {
       await notify('heartbeat', { cursor })
     }

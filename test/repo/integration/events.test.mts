@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   ALERT_CREATED_EVENT,
   EVENTS_EXTENSION,
+  MAX_PAGES,
   PATCH_AVAILABLE_EVENT,
 } from '../../../lib/events.mts'
 import {
@@ -415,4 +416,147 @@ test('fake-alerts file applies the repo filter', async () => {
   ).toEqual(['demo:mine'])
   await client.close()
   rmSync(dir, { recursive: true, force: true })
+})
+
+// Replies MAX_PAGES full pages, then a last page with `last`, then `after`
+// for every later poll. Records every query.
+function overCap(
+  queries: Array<Record<string, string>>,
+  page: (n: number) => Record<string, unknown>,
+  last: Record<string, unknown>,
+  after: Record<string, unknown>,
+) {
+  const record = (q: object) => {
+    queries.push(q as Record<string, string>)
+    return true
+  }
+  let scope = nock(API)
+  for (let n = 1; n <= MAX_PAGES; n += 1) {
+    scope = scope
+      .get('/v0/orgs/my-org/alerts')
+      .query(record)
+      .reply(200, { items: [page(n)], endCursor: `c${n}` })
+  }
+  return scope
+    .get('/v0/orgs/my-org/alerts')
+    .query(record)
+    .reply(200, { items: [last] })
+    .get('/v0/orgs/my-org/alerts')
+    .query(record)
+    .times(2)
+    .reply(200, { items: [after] })
+}
+
+test('a poll over the page cap finishes before the cursor moves', async () => {
+  const future = () => new Date(Date.now() + 60_000).toISOString()
+  const queries: Array<Record<string, string>> = []
+  const scope = overCap(
+    queries,
+    n => alert(`p${n}`, future()),
+    alert('last-page', future()),
+    alert('later', future()),
+  )
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(client, { org_slug: 'my-org' })
+  await vi.waitFor(() => expect(scope.isDone()).toBe(true), { timeout: 5000 })
+  controller.abort()
+  await done
+
+  const first = queries.slice(0, MAX_PAGES + 1)
+  const gte = first[0]?.['filters.alertCreatedAt.gte']
+  // Every page of the first poll keeps the same window and follows the cursor.
+  first.forEach((q, i) => {
+    expect(q['filters.alertCreatedAt.gte']).toBe(gte)
+    expect(q['startAfterCursor']).toBe(i === 0 ? undefined : `c${i}`)
+  })
+  expect(queries[MAX_PAGES + 1]?.['startAfterCursor']).toBeUndefined()
+  const ids = notes
+    .filter(n => n.method === 'notifications/events/event')
+    .map(n => n.params['eventId'])
+  expect(ids).toContain('my-org:last-page')
+  expect(ids).toContain('my-org:later')
+  expect(ids).toHaveLength(MAX_PAGES + 2)
+  await client.close()
+})
+
+test('a patch baseline over the page cap covers every page', async () => {
+  const queries: Array<Record<string, string>> = []
+  const scope = overCap(
+    queries,
+    n => patchable(`old${n}`, `patch-${n}`),
+    patchable('old-last-page', 'patch-last'),
+    patchable('gained', 'patch-new'),
+  )
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(
+    client,
+    { org_slug: 'my-org' },
+    PATCH_AVAILABLE_EVENT,
+  )
+  await vi.waitFor(() => expect(scope.isDone()).toBe(true), { timeout: 5000 })
+  controller.abort()
+  await done
+
+  for (const q of queries.slice(0, MAX_PAGES + 1)) {
+    expect(q['filters.alertUpdatedAt.gte']).toBeUndefined()
+  }
+  expect(queries[MAX_PAGES]?.['startAfterCursor']).toBe(`c${MAX_PAGES}`)
+  expect(queries[MAX_PAGES + 1]?.['filters.alertUpdatedAt.gte']).toMatch(
+    /^\d{4}-/u,
+  )
+  // The alert on the last baseline page is part of the baseline, not new.
+  const ids = notes
+    .filter(n => n.method === 'notifications/events/event')
+    .map(n => n.params['eventId'])
+  expect(ids).toEqual(['my-org:gained'])
+  await client.close()
+})
+
+test('a fake-alerts file that cannot be read reports an error', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mcp-events-'))
+  // A directory where the file should be: reading it fails with EISDIR.
+  process.env['SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE'] = dir
+  setStaticApiKey('')
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(client, { org_slug: 'demo' })
+  await vi.waitFor(
+    () =>
+      expect(notes.some(n => n.method === 'notifications/events/error')).toBe(
+        true,
+      ),
+    { timeout: 5000 },
+  )
+  controller.abort()
+  await done
+  // The stream cursor never moved past the failed window.
+  const active = notes[0]?.params['cursor']
+  for (const n of notes.filter(
+    m => m.method === 'notifications/events/heartbeat',
+  )) {
+    expect(n.params['cursor']).toBe(active)
+  }
+  await client.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('events/stream heartbeats while a poll is in flight', async () => {
+  process.env['SOCKET_MCP_EVENTS_POLL_MS'] = '60000'
+  process.env['SOCKET_MCP_EVENTS_HEARTBEAT_MS'] = '20'
+  nock(API)
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .delay(2000)
+    .reply(200, { items: [] })
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(client, { org_slug: 'my-org' })
+  await vi.waitFor(
+    () =>
+      expect(
+        notes.filter(n => n.method === 'notifications/events/heartbeat').length,
+      ).toBeGreaterThan(3),
+    { timeout: 1000 },
+  )
+  controller.abort()
+  await done
+  await client.close()
 })

@@ -38,6 +38,10 @@ export interface FetchAlertsConfig {
   // Socket access token, sent as `Authorization: Bearer <token>` when set.
   authToken?: string | undefined
   extraHeaders?: Record<string, string> | undefined
+  // Cancels the request, for example when an events stream closes.
+  signal?: AbortSignal | undefined
+  // Per-request timeout in milliseconds.
+  timeout?: number | undefined
 }
 
 /**
@@ -100,7 +104,11 @@ export async function fetchAlerts(config: FetchAlertsConfig): Promise<unknown> {
   const qs = buildAlertsQuery(config.filters).toString()
   const url = `${baseUrl}/v0/orgs/${encodeURIComponent(config.orgSlug)}/alerts${qs ? `?${qs}` : ''}`
 
-  const res = await httpRequest(url, { headers: buildJsonApiHeaders(config) })
+  const res = await httpRequest(url, {
+    headers: buildJsonApiHeaders(config),
+    ...(config.signal ? { signal: config.signal } : {}),
+    ...(config.timeout ? { timeout: config.timeout } : {}),
+  })
   if (!res.ok) {
     throw new UpstreamHttpError(
       res.status,
