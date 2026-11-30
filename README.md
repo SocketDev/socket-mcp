@@ -187,6 +187,7 @@ Once installed, ask your AI assistant questions like:
 
 - [Service and tool reference](docs/service.md) lists every tool, input, result, authentication rule, and HTTP behavior.
 - [Server commands and workflows](docs/commands.md) covers local launch, self-hosting, environment variables, and the optional Claude Code hook.
+- [Client compatibility](docs/client-compatibility.md) records which MCP clients support resources, prompts, events, and skills over MCP.
 
 ### Tools exposed
 
@@ -321,6 +322,8 @@ Snapshot dated October 2, 2026; tests ran September 29–October 1. Each result 
 | Zed Agent 1.22.0, hosted HTTP                             | Works after explicit OAuth.                                                                                        | `organizations` and `depscore` passed after login, restart, and a six-minute idle check.                                                        | Intermittent timeouts after idle, cause under investigation; four client timeouts matched fast server HTTP 400 responses.                                                                                                                                                                                                                     |
 
 Only `organizations` and `depscore` were tested. Token refresh, server-side revocation, and all-tool coverage were not tested. Claude Desktop, VS Code, Windsurf, and Factory were not tested in this matrix.
+
+For which clients support MCP resources, prompts, events, and skills, see [Client compatibility](docs/client-compatibility.md).
 
 ## License
 
