@@ -141,6 +141,7 @@ async function callFailingAlerts(endpoint: string): Promise<string> {
       authorization: `Bearer ${CALLER_TOKEN}`,
       'content-type': 'application/json',
       'mcp-method': 'tools/call',
+      'mcp-protocol-version': '2026-07-28',
       'mcp-name': 'alerts',
     },
     body: JSON.stringify({

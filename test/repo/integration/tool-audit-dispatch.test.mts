@@ -250,6 +250,7 @@ describe('MCP dispatch audit over real HTTP transport', () => {
           accept: 'application/json, text/event-stream',
           'content-type': 'application/json',
           'mcp-method': 'tools/call',
+          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
           'mcp-name': name,
           ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
         },
