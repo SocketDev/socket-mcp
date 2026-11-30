@@ -142,6 +142,7 @@ async function postToolCall(
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
       'mcp-method': 'tools/call',
+      'mcp-protocol-version': '2026-07-28',
       'mcp-name': name,
       ...headers,
     },

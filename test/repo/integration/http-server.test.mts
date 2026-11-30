@@ -92,7 +92,11 @@ async function postModern(
       method,
       params: { ...params, _meta: MODERN_META },
     },
-    { 'mcp-method': method, ...extraHeaders },
+    {
+      'mcp-method': method,
+      'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+      ...extraHeaders,
+    },
   )
 }
 

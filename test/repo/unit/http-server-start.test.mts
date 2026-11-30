@@ -74,6 +74,7 @@ test('startHttpServer wires the MCP handler onto the listening server', async ()
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
       'mcp-method': 'tools/list',
+      'mcp-protocol-version': '2026-07-28',
     },
     body: JSON.stringify({
       jsonrpc: '2.0',
