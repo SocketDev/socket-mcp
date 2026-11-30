@@ -1,11 +1,4 @@
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -107,19 +100,17 @@ async function snapshotOutput(
   }
   const filename = `termless.${name}.svg`
   const baseline = join(process.cwd(), 'test/snapshots/termless', filename)
-  const dir = join(
-    process.env['SOCKET_MCP_TERMINAL_ARTIFACTS'] ??
-      join(process.cwd(), '.cache/terminal-screenshots'),
-    name,
-  )
-  await mkdir(dir, { recursive: true })
-  const actualPath = join(dir, 'actual.svg')
-  await writeFile(actualPath, renderScreenshot(frame))
+  const actual = renderScreenshot(frame)
   try {
-    await expect(await readFile(actualPath, 'utf8')).toMatchFileSnapshot(
-      baseline,
-    )
+    await expect(actual).toMatchFileSnapshot(baseline)
   } catch (error) {
+    const dir = join(
+      process.env['SOCKET_MCP_TERMINAL_ARTIFACTS'] ??
+        join(process.cwd(), '.cache/terminal-screenshots'),
+      name,
+    )
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'actual.svg'), actual)
     await writeFile(join(dir, 'output.txt'), frame.screen.getText())
     await copyFile(baseline, join(dir, 'expected.svg')).catch(
       (copyError: NodeJS.ErrnoException) => {
