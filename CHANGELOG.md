@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.6.0) - 2026-11-30
 
-- feat(http): trace tool calls to Sentry (#246) (03f98ae)
+### Features
+
+- **`http`** — trace tool calls to Sentry (#246) (03f98ae)
 
 ## [0.5.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.5.0) - 2026-11-25
 
