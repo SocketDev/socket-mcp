@@ -13,6 +13,7 @@ import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import {
   getMcpHttpMode,
+  getMcpHost,
   getMcpPort,
   getSocketApiToken,
   getSocketMcpSentryDsn,
@@ -46,6 +47,7 @@ export interface SocketMcpCliDeps {
   readonly apiToken: string | undefined
   readonly argv: readonly string[]
   readonly envHttpMode: boolean
+  readonly host: string | undefined
   readonly loadOAuthMetadata: () => Promise<unknown>
   readonly port: number
   readonly promptForApiKey: () => Promise<string>
@@ -78,6 +80,7 @@ export function createSocketMcpCliDeps(): SocketMcpCliDeps {
     apiToken: getSocketApiToken(),
     argv: process.argv,
     envHttpMode: getMcpHttpMode(),
+    host: getMcpHost(),
     loadOAuthMetadata,
     port: getMcpPort(),
     promptForApiKey: getApiKeyInteractively,
@@ -215,7 +218,7 @@ export async function runSocketMcpCli(deps: SocketMcpCliDeps): Promise<number> {
         tracesSampleRate: deps.sentryTracesSampleRate,
       })
     }
-    deps.startHttpServer(deps.port)
+    deps.startHttpServer(deps.port, deps.host)
     return 0
   }
 

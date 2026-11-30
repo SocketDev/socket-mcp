@@ -21,6 +21,7 @@ import { logger } from '../../../lib/logger.mts'
 // What startup did with the deps it was handed.
 interface Recorded {
   errorReporting: ErrorReportingConfig[]
+  httpHosts: Array<string | undefined>
   httpPorts: number[]
   prompted: number
   staticKeys: Array<{ key: string; shared: boolean | undefined }>
@@ -35,6 +36,7 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
 } {
   const recorded: Recorded = {
     errorReporting: [],
+    httpHosts: [],
     httpPorts: [],
     prompted: 0,
     staticKeys: [],
@@ -45,6 +47,7 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
     apiToken: 'static-token',
     argv: ['node', 'socket-mcp'],
     envHttpMode: false,
+    host: undefined,
     loadOAuthMetadata: () => Promise.resolve({}),
     port: 3000,
     promptForApiKey: () => {
@@ -66,8 +69,9 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
       recorded.errorReporting.push(config)
       return Promise.resolve()
     },
-    startHttpServer: port => {
+    startHttpServer: (port, host) => {
       recorded.httpPorts.push(port)
+      recorded.httpHosts.push(host)
     },
   }
   return { deps: { ...base, ...overrides }, recorded }
@@ -205,6 +209,15 @@ describe('transport selection', () => {
     })
     await expect(runSocketMcpCli(deps)).resolves.toBe(0)
     expect(recorded.httpPorts).toEqual([8080])
+  })
+
+  test('passes MCP_HOST through as the bind address', async () => {
+    const { deps, recorded } = recordingDeps({
+      envHttpMode: true,
+      host: '127.0.0.1',
+    })
+    await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+    expect(recorded.httpHosts).toEqual(['127.0.0.1'])
   })
 
   test('reports the failure and exits 1 when the stdio transport throws', async () => {

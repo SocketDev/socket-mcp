@@ -1,0 +1,57 @@
+# Known MCP conformance failures for scripts/conformance.mts
+# (@modelcontextprotocol/conformance, spec 2025-11-25).
+#
+# The CLI exits 1 on a failure that is not listed here (a regression) and on a
+# listed scenario that now passes (a stale entry: delete it). Every entry has a
+# one-line reason. socket-mcp advertises only the `tools` capability, and the
+# tools-call-* scenarios call fixture tools (test_image_content, ...) that only
+# the suite's reference server defines.
+server:
+  # No `logging` capability: logging/setLevel answers -32601.
+  - logging-set-level
+  # No `completions` capability: completion/complete answers -32601.
+  - completion-complete
+  # Fixture tool test_image_content does not exist; no tool returns images.
+  - tools-call-image
+  # Fixture tool test_audio_content does not exist; no tool returns audio.
+  - tools-call-audio
+  # Fixture tool test_embedded_resource does not exist; no tool embeds resources.
+  - tools-call-embedded-resource
+  # Fixture tool test_multiple_content_types does not exist; tools return text only.
+  - tools-call-mixed-content
+  # No `logging` capability, so the tool cannot emit log notifications.
+  - tools-call-with-logging
+  # Fixture tool test_tool_with_progress does not exist; tools send no progress.
+  - tools-call-with-progress
+  # Fixture tool test_sampling does not exist; the server never requests sampling.
+  - tools-call-sampling
+  # Fixture tool test_elicitation does not exist; the server never elicits.
+  - tools-call-elicitation
+  # Fixture tool for SEP-1034 elicitation defaults does not exist; no elicitation.
+  - elicitation-sep1034-defaults
+  # Fixture tool for SEP-1330 elicitation enums does not exist; no elicitation.
+  - elicitation-sep1330-enums
+  # No `resources` capability: resources/list answers -32601.
+  - resources-list
+  # No `resources` capability: resources/read answers -32601.
+  - resources-read-text
+  # No `resources` capability: resources/read answers -32601.
+  - resources-read-binary
+  # No `resources` capability: resources/templates/list answers -32601.
+  - resources-templates-read
+  # No `resources` capability: resources/subscribe answers -32601.
+  - resources-subscribe
+  # No `resources` capability: resources/unsubscribe answers -32601.
+  - resources-unsubscribe
+  # No `prompts` capability: prompts/list answers -32601.
+  - prompts-list
+  # No `prompts` capability: prompts/get answers -32601.
+  - prompts-get-simple
+  # No `prompts` capability: prompts/get answers -32601.
+  - prompts-get-with-args
+  # No `prompts` capability: prompts/get answers -32601.
+  - prompts-get-embedded-resource
+  # No `prompts` capability: prompts/get answers -32601.
+  - prompts-get-with-image
+  # Stateless serving issues no Mcp-Session-Id by design; the scenario only warns, and baseline mode counts a warning as a failure.
+  - server-sse-multiple-streams

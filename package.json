@@ -40,6 +40,7 @@
     "repo:type": "tsc --noEmit -p tsconfig.json",
     "repo:scan": "node scripts/scan.mts",
     "clean": "node scripts/clean.mts",
+    "conformance": "node scripts/conformance.mts",
     "cover": "vitest run --coverage --config .config/repo/vitest.config.mts",
     "debug-http": "node ./mock-client/http-client.mts",
     "debug-sdk": "node ./mock-client/stdio-client.mts",
@@ -71,6 +72,7 @@
   "devDependencies": {
     "@anthropic-ai/mcpb": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/conformance": "catalog:",
     "@modelcontextprotocol/core": "catalog:",
     "@modelcontextprotocol/node": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
