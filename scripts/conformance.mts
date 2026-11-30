@@ -69,6 +69,7 @@ function serverEnv(port: number): NodeJS.ProcessEnv {
   }
   return {
     ...env,
+    MCP_HOST: '127.0.0.1',
     MCP_HTTP_MODE: 'true',
     MCP_PORT: String(port),
     SOCKET_API_TOKEN: 'conformance-dummy-token',
@@ -86,7 +87,9 @@ async function waitForHealthy(
     }
     try {
       // oxlint-disable-next-line no-await-in-loop -- polling is sequential by design
-      const res = await fetch(new URL('/health', baseUrl))
+      const res = await fetch(new URL('/health', baseUrl), {
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      })
       if (res.ok) {
         return
       }

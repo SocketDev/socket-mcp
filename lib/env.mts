@@ -4,8 +4,8 @@
  *   the catalog-pinned `lib@5.28.0`. The functions fall into
  *   two groups:
  *
- *   1. mcp-specific (MCP_HTTP_MODE, MCP_PORT, TRUST_PROXY) — these will never live
- *      in the canonical socket-lib env surface; they belong here.
+ *   1. mcp-specific (MCP_HTTP_MODE, MCP_HOST, MCP_PORT, TRUST_PROXY) — these will
+ *      never live in the canonical socket-lib env surface; they belong here.
  *   2. naming drift (`getSocketApiUrl` → `getSocketApiBaseUrl` in lib@5.28+) and
  *      OAuth getters that haven't shipped upstream yet — re-exports / shims
  *      that keep the mcp call sites stable until lib catches up. When lib
@@ -47,6 +47,12 @@ export function getMcpHttpMode(): boolean {
 
 export function getMcpPort(): number {
   return envInt('MCP_PORT') ?? 3000
+}
+
+// Unset keeps Node's default of listening on every interface, which deployed
+// servers rely on. Set it (for example to 127.0.0.1) to bind one address.
+export function getMcpHost(): string | undefined {
+  return envString('MCP_HOST')
 }
 
 // API URL — bridge for naming drift. lib@5.28.0 exposes

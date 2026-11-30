@@ -5,6 +5,7 @@ import {
   envInt,
   envString,
   getMcpHttpMode,
+  getMcpHost,
   getMcpPort,
   getSocketApiToken,
   getSocketBlobCacheBytes,
@@ -29,6 +30,7 @@ const TOUCHED = [
   'TEST_ENV_BOOL',
   'TEST_ENV_INT',
   'TEST_ENV_STRING',
+  'MCP_HOST',
   'MCP_HTTP_MODE',
   'MCP_PORT',
   'SOCKET_BLOB_CACHE_BYTES',
@@ -102,7 +104,7 @@ describe('envString', () => {
   })
 })
 
-describe('getMcpHttpMode / getMcpPort / getTrustProxy', () => {
+describe('getMcpHttpMode / getMcpHost / getMcpPort / getTrustProxy', () => {
   test('http mode reflects MCP_HTTP_MODE', () => {
     expect(getMcpHttpMode()).toBe(false)
     process.env['MCP_HTTP_MODE'] = 'true'
@@ -113,6 +115,12 @@ describe('getMcpHttpMode / getMcpPort / getTrustProxy', () => {
     expect(getMcpPort()).toBe(3000)
     process.env['MCP_PORT'] = '8080'
     expect(getMcpPort()).toBe(8080)
+  })
+
+  test('host is unset by default and reads MCP_HOST', () => {
+    expect(getMcpHost()).toBeUndefined()
+    process.env['MCP_HOST'] = '127.0.0.1'
+    expect(getMcpHost()).toBe('127.0.0.1')
   })
 
   test('trust proxy reflects TRUST_PROXY', () => {

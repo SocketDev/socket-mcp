@@ -364,7 +364,7 @@ export async function routeRequest(
 // Boot the HTTP MCP server: build the MCP handler, create the Node HTTP
 // server, route requests through `routeRequest`, listen, and log the start
 // banner.
-export function startHttpServer(port: number): void {
+export function startHttpServer(port: number, host?: string): void {
   logger.info(`Starting HTTP server on port ${port}`)
 
   // One handler for the process. It calls `createConfiguredServer` per
@@ -389,7 +389,7 @@ export function startHttpServer(port: number): void {
     )
   })
 
-  httpServer.listen(port, () => {
+  const onListening = () => {
     const address = httpServer.address()
     if (typeof address === 'object' && address !== null) {
       listeningPort = address.port
@@ -398,5 +398,10 @@ export function startHttpServer(port: number): void {
       `Socket MCP HTTP server version ${VERSION} started successfully on port ${listeningPort}`,
     )
     logger.info(`Connect to: http://localhost:${listeningPort}/`)
-  })
+  }
+  if (host === undefined) {
+    httpServer.listen(port, onListening)
+  } else {
+    httpServer.listen(port, host, onListening)
+  }
 }

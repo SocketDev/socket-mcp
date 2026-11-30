@@ -35,14 +35,20 @@ vi.mock(import('node:http'), async importOriginal => {
 
 // Boot the server the way production does and wait for the socket to be up.
 async function bootServer(): Promise<number> {
-  startHttpServer(0)
+  return (await bootServerAddress()).port
+}
+
+async function bootServerAddress(
+  host?: string,
+): Promise<{ address: string; port: number }> {
+  startHttpServer(0, host)
   const server = createdServers.at(-1)!
   await once(server, 'listening')
   const address = server.address()
   if (typeof address !== 'object' || address === null) {
     throw new Error('Expected a listening TCP server')
   }
-  return address.port
+  return address
 }
 
 afterEach(async () => {
@@ -96,4 +102,12 @@ test('startHttpServer wires the MCP handler onto the listening server', async ()
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wire response is untyped JSON; the field read on the next line is asserted immediately.
   const message = res.json() as { result: { tools: Array<{ name: string }> } }
   expect(message.result.tools.map(tool => tool.name)).toContain('depscore')
+})
+
+test('startHttpServer binds only the given host when one is passed', async () => {
+  const { address, port } = await bootServerAddress('127.0.0.1')
+  expect(address).toBe('127.0.0.1')
+
+  const res = await httpRequest(`http://127.0.0.1:${port}/health`)
+  expect(res.status).toBe(200)
 })
