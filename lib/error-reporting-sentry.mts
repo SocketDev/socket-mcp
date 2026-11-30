@@ -27,6 +27,7 @@ import {
   linkedErrorsIntegration,
   Scope,
   setCurrentClient,
+  SPAN_STATUS_ERROR,
   startNewTrace,
   startSpan,
 } from '@sentry/core'
@@ -73,6 +74,7 @@ export const ALLOWED_TAG_KEYS: ReadonlySet<string> = new Set([
 // Attributes a `tools/call` transaction may carry. The SDK adds the
 // `sentry.*` ones itself.
 export const ALLOWED_SPAN_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
+  'error.type',
   'mcp.client.name',
   'mcp.client.version',
   'mcp.method.name',
@@ -201,7 +203,17 @@ export function createSentryReporter(
             try {
               return await run()
             } finally {
-              active.setAttribute('mcp.tool.result.is_error', isError())
+              const failed = isError()
+              active.setAttribute('mcp.tool.result.is_error', failed)
+              // Matches Sentry's MCP integration, so failure_rate() counts
+              // tool errors returned as results, not only throws.
+              if (failed) {
+                active.setAttribute('error.type', 'tool_error')
+                active.setStatus({
+                  code: SPAN_STATUS_ERROR,
+                  message: 'internal_error',
+                })
+              }
             }
           },
         ),

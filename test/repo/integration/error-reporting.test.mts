@@ -622,9 +622,14 @@ describe('tool call tracing', () => {
       'tools/call alerts',
       'tools/call organizations',
     ])
+    expect(transactions[0]!.contexts?.trace).toMatchObject({
+      status: 'internal_error',
+      data: { 'error.type': 'tool_error', 'mcp.tool.result.is_error': true },
+    })
+    expect(transactions[1]!.contexts?.trace?.status).toBe('ok')
     expect(
-      transactions[0]!.contexts?.trace?.data?.['mcp.tool.result.is_error'],
-    ).toBe(true)
+      transactions[1]!.contexts?.trace?.data?.['error.type'],
+    ).toBeUndefined()
     // Concurrent or back-to-back calls never share a trace.
     expect(transactions[0]!.contexts?.trace?.trace_id).not.toBe(
       transactions[1]!.contexts?.trace?.trace_id,
