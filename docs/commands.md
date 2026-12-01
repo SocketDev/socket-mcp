@@ -12,12 +12,12 @@ Self-hosting keeps every request inside your own infrastructure. It needs Node.j
 
 **Then pick a transport.** The server speaks the same MCP protocol either way; the difference is who launches it.
 
-|                        | Stdio (Option 2a)                                       | HTTP (Option 2b)                                                     |
-| ---------------------- | ------------------------------------------------------- | -------------------------------------------------------------------- |
-| Who starts the process | Your MCP client, on demand                              | You, as a long-running service                                       |
-| Who it serves          | One local user                                          | Any client that can reach the port                                   |
-| Where credentials live | Per-user browser OAuth session; token env is a fallback | The server env, or per-request `Authorization` headers               |
-| Reach for it when      | You are a developer wiring up your own editor           | You are deploying one instance for a team, or fronting it with OAuth |
+|                        | Stdio (Option 2a)                                       | HTTP (Option 2b)                                                                                            |
+| ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Who starts the process | Your MCP client, on demand                              | You, as a long-running service                                                                              |
+| Who it serves          | One local user                                          | Any client that can reach the port                                                                          |
+| Where credentials live | Per-user browser OAuth session; token env is a fallback | Each caller's own token, in the `Authorization` header of every request; the server env alone is not enough |
+| Reach for it when      | You are a developer wiring up your own editor           | You are deploying one instance for a team, or fronting it with OAuth                                        |
 
 Stdio is the default and the right answer for a single developer. Choose HTTP when more than one person, or something that is not a local process, needs to reach the server.
 
@@ -59,30 +59,55 @@ Run the server in HTTP mode:
 MCP_HTTP_MODE=true SOCKET_API_TOKEN=your-api-token socket-mcp --http
 ```
 
+Without OAuth, the server still asks for `SOCKET_API_TOKEN` at startup, but it never uses that token for a caller's requests. Every MCP request, `initialize` included, must carry the caller's own Socket API token in an `Authorization: Bearer <token>` header. A request without one gets `401`. Set the header in each MCP client's configuration:
+
+```json
+{
+  "mcpServers": {
+    "socket-mcp": {
+      "type": "http",
+      "url": "http://localhost:3000",
+      "headers": {
+        "Authorization": "Bearer your-socket-api-token"
+      }
+    }
+  }
+}
+```
+
+Claude Code:
+
+```sh
+claude mcp add --transport http socket-mcp http://localhost:3000 \
+  --header "Authorization: Bearer your-socket-api-token"
+```
+
+To let people sign in instead of copying a token into their client, enable OAuth (below). A shared or hosted deployment should always run with OAuth.
+
 The server listens on `http://localhost:3000/`. The MCP endpoint is `/` and the health endpoint is `/health`; every other path answers `404`.
 
 The transport is stateless. Each `POST /` is self-contained, with no session to open, no `Mcp-Session-Id` header, and nothing to expire, so you can put several instances behind a load balancer without session affinity. `GET` and `DELETE` on the MCP endpoint answer `405`. Clients written against the 2025 protocol, which open with an `initialize` handshake, are still served.
 
 Environment variables for HTTP mode:
 
-| Variable                                   | Required                      | Default        | Description                                                                                                                                                                                                                                                 |
-| ------------------------------------------ | ----------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_HTTP_MODE`                            | Yes, unless you pass `--http` | `false`        | Set to `true` to serve HTTP instead of stdio. The `--http` CLI flag does the same thing.                                                                                                                                                                    |
-| `MCP_HOST`                                 | No                            | All interfaces | Address to bind the HTTP server to, for example `127.0.0.1` to accept loopback connections only.                                                                                                                                                            |
-| `MCP_PORT`                                 | No                            | `3000`         | Port to bind the HTTP server to.                                                                                                                                                                                                                            |
-| `SOCKET_API_TOKEN`                         | Optional                      | None           | API token for outbound API calls. Use it only as a fallback for local stdio. `socket-mcp login` is the recommended local sign-in. HTTP OAuth does not need a startup token. See the alias list below.                                                       |
-| `SOCKET_OAUTH_ISSUER`                      | With OAuth                    | None           | OAuth issuer URL. Must be `https` on a public host. See "Enabling OAuth" below.                                                                                                                                                                             |
-| `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`     | With OAuth                    | None           | Client ID used for RFC 7662 token introspection.                                                                                                                                                                                                            |
-| `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET` | With OAuth                    | None           | Client secret used for RFC 7662 token introspection.                                                                                                                                                                                                        |
-| `SOCKET_OAUTH_REQUIRED_SCOPES`             | No                            | None           | Scopes this resource advertises and enforces, separated by spaces or commas. Each tool call is checked only for the listed scopes that tool needs; any active token can run `initialize` and `tools/list`. When unset, any active token passes.             |
-| `SOCKET_API_BASE_URL`                      | No                            | None           | Override the upstream Socket API endpoint. Falls back to `https://api.socket.dev` when unset.                                                                                                                                                               |
-| `SOCKET_MCP_OAUTH_BASE_URL`                | No                            | API URL        | Override the issuer used by local stdio OAuth. By default, OAuth follows `SOCKET_API_BASE_URL`; an `api.` hostname maps to its matching `mcp.` resource host. Non-loopback URLs must use HTTPS.                                                             |
-| `SOCKET_DEBUG`                             | No                            | `false`        | Turns on verbose request and cache tracing on stderr, points `depscore` at `http://localhost:8866`, and permits a local OAuth issuer.                                                                                                                       |
-| `SOCKET_MCP_APPS_CHALLENGE_TOKEN`          | For domain verification       | None           | Token the OpenAI plugin portal issues for domain verification. When set, `GET /.well-known/openai-apps-challenge` returns it as plain text; when unset, that path returns `404`.                                                                            |
-| `SOCKET_MCP_SENTRY_DSN`                    | No                            | None           | Sentry DSN for error reporting; it must use HTTPS. When unset, reporting is off: the Sentry SDK is never loaded and nothing is sent. When set, HTTP mode sends scrubbed events for server-side failures. See [Error reporting](service.md#error-reporting). |
-| `SOCKET_MCP_SENTRY_ENVIRONMENT`            | No                            | `production`   | Sentry `environment` reported events carry, such as `staging`. Read only when `SOCKET_MCP_SENTRY_DSN` is set.                                                                                                                                               |
-| `SOCKET_MCP_SENTRY_TRACES_SAMPLE_RATE`     | No                            | `0`            | Share of `tools/call` requests sent to Sentry as transactions, from 0 to 1. `0`, unset or out of range sends none. Read only when `SOCKET_MCP_SENTRY_DSN` is set. See [Tracing](service.md#tracing).                                                        |
-| `TRUST_PROXY`                              | No                            | `false`        | Trust `X-Forwarded-Host` and `X-Forwarded-Proto` when building OAuth metadata URLs. Enable only behind a reverse proxy that rewrites them.                                                                                                                  |
+| Variable                                   | Required                      | Default        | Description                                                                                                                                                                                                                                                     |
+| ------------------------------------------ | ----------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_HTTP_MODE`                            | Yes, unless you pass `--http` | `false`        | Set to `true` to serve HTTP instead of stdio. The `--http` CLI flag does the same thing.                                                                                                                                                                        |
+| `MCP_HOST`                                 | No                            | All interfaces | Address to bind the HTTP server to, for example `127.0.0.1` to accept loopback connections only.                                                                                                                                                                |
+| `MCP_PORT`                                 | No                            | `3000`         | Port to bind the HTTP server to.                                                                                                                                                                                                                                |
+| `SOCKET_API_TOKEN`                         | Optional                      | None           | API token for local stdio, as a fallback to `socket-mcp login`. In HTTP mode without OAuth the server asks for it at startup but never uses it for a caller's requests; each caller sends its own token. HTTP OAuth does not need it. See the alias list below. |
+| `SOCKET_OAUTH_ISSUER`                      | With OAuth                    | None           | OAuth issuer URL. Must be `https` on a public host. See "Enabling OAuth" below.                                                                                                                                                                                 |
+| `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`     | With OAuth                    | None           | Client ID used for RFC 7662 token introspection.                                                                                                                                                                                                                |
+| `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET` | With OAuth                    | None           | Client secret used for RFC 7662 token introspection.                                                                                                                                                                                                            |
+| `SOCKET_OAUTH_REQUIRED_SCOPES`             | No                            | None           | Scopes this resource advertises and enforces, separated by spaces or commas. Each tool call is checked only for the listed scopes that tool needs; any active token can run `initialize` and `tools/list`. When unset, any active token passes.                 |
+| `SOCKET_API_BASE_URL`                      | No                            | None           | Override the upstream Socket API endpoint. Falls back to `https://api.socket.dev` when unset.                                                                                                                                                                   |
+| `SOCKET_MCP_OAUTH_BASE_URL`                | No                            | API URL        | Override the issuer used by local stdio OAuth. By default, OAuth follows `SOCKET_API_BASE_URL`; an `api.` hostname maps to its matching `mcp.` resource host. Non-loopback URLs must use HTTPS.                                                                 |
+| `SOCKET_DEBUG`                             | No                            | `false`        | Turns on verbose request and cache tracing on stderr, points `depscore` at `http://localhost:8866`, and permits a local OAuth issuer.                                                                                                                           |
+| `SOCKET_MCP_APPS_CHALLENGE_TOKEN`          | For domain verification       | None           | Token the OpenAI plugin portal issues for domain verification. When set, `GET /.well-known/openai-apps-challenge` returns it as plain text; when unset, that path returns `404`.                                                                                |
+| `SOCKET_MCP_SENTRY_DSN`                    | No                            | None           | Sentry DSN for error reporting; it must use HTTPS. When unset, reporting is off: the Sentry SDK is never loaded and nothing is sent. When set, HTTP mode sends scrubbed events for server-side failures. See [Error reporting](service.md#error-reporting).     |
+| `SOCKET_MCP_SENTRY_ENVIRONMENT`            | No                            | `production`   | Sentry `environment` reported events carry, such as `staging`. Read only when `SOCKET_MCP_SENTRY_DSN` is set.                                                                                                                                                   |
+| `SOCKET_MCP_SENTRY_TRACES_SAMPLE_RATE`     | No                            | `0`            | Share of `tools/call` requests sent to Sentry as transactions, from 0 to 1. `0`, unset or out of range sends none. Read only when `SOCKET_MCP_SENTRY_DSN` is set. See [Tracing](service.md#tracing).                                                            |
+| `TRUST_PROXY`                              | No                            | `false`        | Trust `X-Forwarded-Host` and `X-Forwarded-Proto` when building OAuth metadata URLs. Enable only behind a reverse proxy that rewrites them.                                                                                                                      |
 
 The three OAuth variables are a set: configure all three or none. Setting only some of them makes the server print `Incomplete OAuth configuration for HTTP mode` and exit `1`, rather than quietly start unauthenticated.
 
@@ -161,7 +186,7 @@ Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. A batch whose
 
 Add `TRUST_PROXY=true` only when the server is deployed behind a trusted reverse proxy or load balancer that normalizes the forwarded host and protocol headers.
 
-Configure your MCP client to connect to the HTTP server:
+With OAuth enabled, configure your MCP client with the URL alone. It signs in through its OAuth flow and sends the access token itself:
 
 ```json
 {
@@ -173,6 +198,8 @@ Configure your MCP client to connect to the HTTP server:
   }
 }
 ```
+
+Without OAuth, use the configuration with the `Authorization` header shown at the top of this option.
 
 </details>
 
