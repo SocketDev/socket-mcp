@@ -25,9 +25,10 @@ Connect your MCP client to the hosted server at `https://mcp.socket.dev/` and au
 
 ### Option 1: Use the public Socket MCP server (recommended)
 
-The public server requires Socket sign-in through OAuth for every tool, including package scoring and package file reads. It has no anonymous mode. You do not need an API key.
+Connect to `https://mcp.socket.dev/` and sign in with Socket OAuth to use protected tools. If your client lists tools without prompting, start sign-in from the client. You do not need an API key. See [Compatibility](#compatibility).
 
-A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step; see [Compatibility](#compatibility).
+> [!NOTE]
+> **Starting with the next Socket MCP release after 0.6.0**, once it is deployed to the hosted server, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
 
 - [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=socket-mcp&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.socket.dev%2F%22%2C%22type%22%3A%22http%22%7D)
 - [Install in Cursor](https://cursor.com/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
@@ -335,7 +336,7 @@ Only `organizations` and `depscore` were tested. Token refresh, server-side revo
 
 ### Sign-in and scope step-up by client
 
-The hosted server needs sign-in before any tool works. If a saved token lacks a scope a tool needs, the server answers `403 insufficient_scope` and names the scopes to request. Clients that step up sign in again for the missing scope. With the others, clear the saved token and sign in again.
+Protected tools need sign-in. If a saved token lacks a scope a tool needs, the server answers `403 insufficient_scope` and names the scopes to request. Clients that step up sign in again for the missing scope. With the others, clear the saved token and sign in again.
 
 This table covers clients whose current official documentation describes this behavior.
 

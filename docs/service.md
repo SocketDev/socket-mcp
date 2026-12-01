@@ -163,9 +163,12 @@ Search a single file from a package for lines matching a JavaScript regular expr
 
 ### Authentication for organization-scoped tools
 
-The hosted server at `https://mcp.socket.dev/` has no anonymous mode: every request, `initialize` included, needs an OAuth access token, and that covers every tool. A request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request. See [HTTP mode with OAuth](#authentication-for-organization-scoped-tools) below.
+The hosted server supports anonymous tool discovery. Sign in with Socket OAuth to call protected tools.
 
-In a self-hosted process, `depscore`, `organizations`, `alerts`, `threat_feed`, and `package_files` use a Socket API token. `package_file_contents` and `package_file_grep` read by blob hash and do not send a token upstream; on an OAuth-enabled HTTP deployment the request still needs an access token to reach them.
+`depscore`, `organizations`, `alerts`, `threat_feed`, and `package_files` use a Socket API token. `package_file_contents` and `package_file_grep` use a blob hash and do not take a token.
+
+> [!NOTE]
+> **Starting with the next Socket MCP release after 0.6.0**, every tool call needs the caller's token, including `depscore`, `package_file_contents`, and `package_file_grep`, and `depscore` no longer falls back to the server's startup token. Once that release is deployed, the hosted server has no anonymous mode: every request, `initialize` included, needs an OAuth access token, and a request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request.
 
 How the server resolves a token depends on the transport:
 
