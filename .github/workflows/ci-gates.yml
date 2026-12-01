@@ -39,7 +39,7 @@ jobs:
     env:
       SOCKET_MCP_TERMINAL_ARTIFACTS: .cache/terminal-screenshots
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         os: [ubuntu-26.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
@@ -56,10 +56,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Run tests
-        run: pnpm test
+        run: pnpm run test:ci
       - name: Check terminal screenshots
         id: screenshots
-        run: pnpm exec vitest run --config .config/repo/vitest.e2e.config.mts test/e2e/termless.test.mts
+        run: pnpm run test:e2e:screenshots
       - name: Upload terminal screenshot differences
         if: failure() && steps.screenshots.outcome == 'failure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
