@@ -7,9 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.7.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.7.0) - 2026-12-01
 
-- fix(http): check OAuth scopes per tool call, not per request (#252) (6a28245)
-- feat(http)!: require a Socket API token on every request without OAuth (#256) (d233883)
-- fix(auth): require a caller token for every tool call (#255) (dfe8c90)
+### ⚠ Breaking changes
+
+- **Sign-in is required for every tool. There is no anonymous use, hosted or self-hosted.**
+  - **`auth`** — every `tools/call` needs the caller's own token, including `depscore`, `package_file_contents` and `package_file_grep`. A call without one gets `AUTH_REQUIRED`, and `depscore` no longer falls back to the server's `SOCKET_API_TOKEN` (#255) (dfe8c90)
+  - **`http`** — with OAuth off, a self-hosted HTTP server answers any request without `Authorization: Bearer <token>` with `401`, `initialize` and `tools/list` included. Each client must send its own Socket API token. `SOCKET_API_TOKEN` is never used on a caller's behalf (#256) (d233883)
+  - With OAuth on (the hosted server at mcp.socket.dev), an anonymous request gets `401` with a `WWW-Authenticate` challenge that names the OAuth metadata and the scopes to request. The hosted server must run with `SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID` and `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET` set so clients can sign in.
+  - Local stdio is unchanged.
+
+### Features
+
+- **`http`** — require a Socket API token on every request without OAuth (#256) (d233883)
+
+### Fixes
+
+- **`auth`** — require a caller token for every tool call (#255) (dfe8c90)
+- **`http`** — check OAuth scopes per tool call, not per request. A valid token that lacks a scope can now `initialize` and list tools, and only a call to a tool that needs the missing scope gets a `403 insufficient_scope` step-up challenge (#252) (6a28245)
+
+### Documentation
+
+- **`readme`** — warn Codex users against pinning narrow scopes (#250) (1aae396)
+- require sign-in for hosted MCP tools and add a client step-up table (#254) (36f4118)
+- note the HTTP sign-in breaking change and the hosted OAuth requirement (#258) (2731846)
 
 ## [0.6.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.6.0) - 2026-11-30
 
