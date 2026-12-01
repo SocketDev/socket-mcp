@@ -9,6 +9,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import {
   createSocketMcpCliDeps,
+  HTTP_API_TOKEN_AUTH_MSG,
   INCOMPLETE_OAUTH_CONFIG_MSG,
   logStdioTransportError,
   reportSocketMcpStartupFailure,
@@ -298,6 +299,35 @@ describe('auth preconditions', () => {
     expect(recorded.prompted).toBe(0)
     expect(recorded.staticKeys).toEqual([{ key: '', shared: true }])
     expect(recorded.httpPorts).toEqual([3000])
+  })
+
+  test('tells the operator how clients authenticate when HTTP runs without OAuth', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => logger)
+    try {
+      const { deps } = recordingDeps({ envHttpMode: true })
+      await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+      expect(info).toHaveBeenCalledWith(HTTP_API_TOKEN_AUTH_MSG)
+    } finally {
+      info.mockRestore()
+    }
+    expect(HTTP_API_TOKEN_AUTH_MSG).toContain("'Authorization: Bearer <token>'")
+    expect(HTTP_API_TOKEN_AUTH_MSG).toContain('401')
+    expect(HTTP_API_TOKEN_AUTH_MSG).toContain('SOCKET_OAUTH_ISSUER')
+  })
+
+  test('skips the API-token auth message when OAuth is serving the auth', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => logger)
+    try {
+      const { deps } = recordingDeps({
+        anyOAuthConfig: true,
+        envHttpMode: true,
+        setOauthEnabled: () => ({ issuer: 'https://issuer.example.test' }),
+      })
+      await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+      expect(info).not.toHaveBeenCalledWith(HTTP_API_TOKEN_AUTH_MSG)
+    } finally {
+      info.mockRestore()
+    }
   })
 
   test('exits 1 when OAuth metadata discovery fails', async () => {

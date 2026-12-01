@@ -363,7 +363,9 @@ describe('tool calls that fail on the server side', () => {
     const res = await postToolCall('depscore', {
       packages: [{ depname: PACKAGE_NAME, ecosystem: 'npm', version: '1.0.0' }],
     })
-    expect(await res.text()).toContain('Authentication is required')
+    // Refused at the transport, before the MCP handler: a caller error.
+    expect(res.status).toBe(401)
+    await res.text()
 
     // The caller sent no token, so depscore must not fall back to the
     // deployment's shared one: the upstream interceptor stays unused.
@@ -418,7 +420,6 @@ describe('tool calls the caller got wrong', () => {
     for (const [name, args, headers] of [
       ['alerts', { org_slug: 42 }, bearer],
       [unknownTool, {}, bearer],
-      ['organizations', {}, {}],
       ['alerts', { org_slug: ORG_SLUG }, bearer],
       ['alerts', { org_slug: ORG_SLUG }, bearer],
     ] as const) {
@@ -446,11 +447,6 @@ describe('tool calls the caller got wrong', () => {
         'auth.outcome': 'bearer_ok',
         'mcp.tool': 'unknown',
         'tool.outcome': 'unknown',
-      },
-      {
-        'auth.outcome': 'anonymous',
-        'mcp.tool': 'organizations',
-        'tool.outcome': 'denied',
       },
       {
         'auth.outcome': 'bearer_denied',
@@ -496,6 +492,7 @@ describe('server errors outside tool handlers', () => {
       headers: {
         accept: 'application/json, text/event-stream',
         'content-type': 'text/plain',
+        ...bearer,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })

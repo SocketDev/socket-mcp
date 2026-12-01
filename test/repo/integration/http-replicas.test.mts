@@ -154,7 +154,9 @@ describe('serving across replicas without session affinity', () => {
     const second = await startReplica()
     const upstream = mockDepscoreUpstream('replica-api-token')
 
-    const init = await post(first, initializeBody())
+    const init = await post(first, initializeBody(), {
+      authorization: 'Bearer replica-api-token',
+    })
     expect(init.status).toBe(200)
     expect(init.headers['mcp-session-id']).toBeUndefined()
 

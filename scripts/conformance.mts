@@ -6,12 +6,20 @@
  *   nothing leaves the machine. Known failures live in
  *   `.config/repo/conformance-baseline.yaml`, so the run fails only on a
  *   regression or a stale baseline entry. Results land in `.cache/conformance`.
+ *   The server serves no anonymous requests and the conformance client sends
+ *   no credentials, so the suite talks to a loopback proxy that adds a dummy
+ *   caller token and forwards everything else unchanged.
  *   Usage: pnpm run conformance [-- <extra conformance CLI flags>]
  */
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
+import {
+  request as httpRequest,
+  createServer as createHttpServer,
+} from 'node:http'
+import type { Server } from 'node:http'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -44,6 +52,10 @@ const CONFORMANCE_BIN = path.join(
 )
 
 const READY_TIMEOUT_MS = 15_000
+
+// The caller token the proxy adds. The server only checks that a request
+// carries one; no conformance scenario reaches the Socket API.
+const CLIENT_TOKEN = 'conformance-dummy-client-token'
 
 // Ask the OS for a free port, then release it for the server to bind.
 async function findFreePort(): Promise<number> {
@@ -102,6 +114,63 @@ async function waitForHealthy(
   throw new Error(`Server not healthy after ${READY_TIMEOUT_MS} ms`)
 }
 
+// A loopback proxy in front of the server that adds `Authorization: Bearer
+// <dummy>` to each request and forwards the method, path, headers and body,
+// streaming the response back. A Host or Origin naming the proxy itself is
+// rewritten to name the server, as if the client had connected directly; any
+// other value passes through untouched, so the DNS-rebinding scenario's
+// foreign Host and Origin still reach the server's own check.
+async function startAuthProxy(serverPort: number): Promise<Server> {
+  let proxyAuthority = ''
+  const serverAuthority = `127.0.0.1:${serverPort}`
+  const retarget = (value: string | undefined): string | undefined =>
+    value?.replace(proxyAuthority, serverAuthority)
+  const proxy = createHttpServer((req, res) => {
+    const headers = {
+      ...req.headers,
+      authorization: `Bearer ${CLIENT_TOKEN}`,
+    }
+    const host = retarget(req.headers.host)
+    if (host !== undefined) {
+      headers.host = host
+    }
+    const origin = retarget(req.headers.origin)
+    if (origin !== undefined) {
+      headers.origin = origin
+    }
+    const upstream = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: serverPort,
+        method: req.method,
+        path: req.url,
+        headers,
+      },
+      upstreamRes => {
+        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers)
+        upstreamRes.pipe(res)
+      },
+    )
+    upstream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(502)
+      }
+      res.end()
+    })
+    req.pipe(upstream)
+  })
+  await new Promise<void>((resolve, reject) => {
+    proxy.once('error', reject)
+    proxy.listen(0, '127.0.0.1', () => {
+      proxy.off('error', reject)
+      const address = proxy.address()
+      proxyAuthority = `127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
+      resolve()
+    })
+  })
+  return proxy
+}
+
 async function runConformance(
   baseUrl: string,
   extraArgs: readonly string[],
@@ -149,14 +218,23 @@ export async function main(extraArgs: readonly string[]): Promise<number> {
     env: serverEnv(port),
     stdio: ['ignore', 'inherit', 'inherit'],
   })
+  let proxy: Server | undefined
   try {
     await waitForHealthy(baseUrl, server)
-    logger.log(`Running MCP conformance (spec ${SPEC_VERSION}) on ${baseUrl}`)
-    return await runConformance(baseUrl, extraArgs)
+    proxy = await startAuthProxy(port)
+    const address = proxy.address()
+    const proxyPort = typeof address === 'object' && address ? address.port : 0
+    const proxyUrl = `http://127.0.0.1:${proxyPort}/`
+    logger.log(
+      `Running MCP conformance (spec ${SPEC_VERSION}) on ${proxyUrl} (adds a caller token, forwards to ${baseUrl})`,
+    )
+    return await runConformance(proxyUrl, extraArgs)
   } catch (error) {
     logger.fail(error instanceof Error ? error.message : String(error))
     return 1
   } finally {
+    proxy?.closeAllConnections()
+    proxy?.close()
     server.kill()
   }
 }

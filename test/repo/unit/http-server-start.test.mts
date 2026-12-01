@@ -78,6 +78,7 @@ test('startHttpServer wires the MCP handler onto the listening server', async ()
     method: 'POST',
     headers: {
       accept: 'application/json, text/event-stream',
+      authorization: 'Bearer start-http-server-token',
       'content-type': 'application/json',
       'mcp-method': 'tools/list',
       'mcp-protocol-version': '2026-07-28',

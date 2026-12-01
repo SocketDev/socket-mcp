@@ -264,18 +264,13 @@ describe('MCP dispatch audit over real HTTP transport', () => {
       }),
     })
 
-  test('uses anonymous or bearer identity from the real HTTP request context', async () => {
+  test('records bearer identity, and an anonymous request never reaches dispatch', async () => {
+    // With OAuth off, a request without a token is refused at the transport,
+    // so no tool call is dispatched and nothing is audited.
     const anonymousResponse = await postCall(0, 'does-not-exist', {})
-    expect(
-      anonymousResponse.status,
-      JSON.stringify(await anonymousResponse.json()),
-    ).toBe(200)
-    expect(readEvents()).toHaveLength(1)
-    expect(readEvents()[0]).toMatchObject({
-      requestId: 0,
-      outcome: 'unknown',
-      identity: { kind: 'anonymous' },
-    })
+    expect(anonymousResponse.status).toBe(401)
+    await anonymousResponse.text()
+    expect(readEvents()).toHaveLength(0)
 
     const callerToken = 'synthetic_caller_bearer_token'
     const bearerResponse = await postCall(
@@ -286,8 +281,8 @@ describe('MCP dispatch audit over real HTTP transport', () => {
     )
     expect(bearerResponse.status).toBe(200)
     const events = readEvents()
-    expect(events).toHaveLength(2)
-    expect(events[1]).toMatchObject({
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
       requestId: 1,
       outcome: 'invalid',
       identity: {
@@ -298,23 +293,15 @@ describe('MCP dispatch audit over real HTTP transport', () => {
     expect(tokenIdentity('synthetic_shared_fallback_key')).not.toBe(
       tokenIdentity(callerToken),
     )
-    expect(JSON.stringify(events[1])).not.toContain(callerToken)
-    expect(JSON.stringify(events[1])).not.toContain(SECRET_CANARY)
-
-    const deniedResponse = await postCall(2, 'organizations', {})
-    expect(deniedResponse.status).toBe(200)
-    expect(readEvents()).toHaveLength(3)
-    expect(readEvents()[2]).toMatchObject({
-      requestId: 2,
-      outcome: 'denied',
-      identity: { kind: 'anonymous' },
-    })
+    expect(JSON.stringify(events[0])).not.toContain(callerToken)
+    expect(JSON.stringify(events[0])).not.toContain(SECRET_CANARY)
   })
 
   // depscore, package_file_contents and package_file_grep used to run for a
   // caller with no token: depscore on the deploy's shared key, the blob tools
-  // with no credential at all. Each is now refused before its handler runs.
-  test.each([
+  // with no credential at all. The transport now refuses each with 401, and
+  // the dispatcher refuses any call that still arrives without a token.
+  const ANONYMOUS_TOOL_CALLS = [
     {
       name: 'depscore',
       args: { packages: [{ depname: 'synthetic-package', version: '1.0.0' }] },
@@ -324,8 +311,28 @@ describe('MCP dispatch audit over real HTTP transport', () => {
       name: 'package_file_grep',
       args: { hash: 'synthetic_blob_hash', pattern: 'synthetic' },
     },
-  ])(
-    'refuses an anonymous $name call before any upstream request',
+  ]
+
+  test.each(ANONYMOUS_TOOL_CALLS)(
+    'answers an anonymous $name call with 401 before any upstream request',
+    async ({ name, args }) => {
+      nock.disableNetConnect()
+      nock.enableNetConnect(/^127\.0\.0\.1(?::\d+)?$/u)
+      try {
+        const response = await postCall(3, name, args)
+        expect(response.status).toBe(401)
+        expect(response.headers.get('www-authenticate')).toBe('Bearer')
+        await response.text()
+        expect(readEvents()).toHaveLength(0)
+      } finally {
+        nock.cleanAll()
+        nock.enableNetConnect()
+      }
+    },
+  )
+
+  test.each(ANONYMOUS_TOOL_CALLS)(
+    'the dispatcher refuses an anonymous $name call that reaches it',
     async ({ name, args }) => {
       // A handler that ran would reach the Socket API or the blob host; with
       // outbound requests blocked it would answer a connection error, not
@@ -333,11 +340,19 @@ describe('MCP dispatch audit over real HTTP transport', () => {
       nock.disableNetConnect()
       nock.enableNetConnect(/^127\.0\.0\.1(?::\d+)?$/u)
       try {
-        const response = await postCall(3, name, args)
-        expect(response.status).toBe(200)
-        const body = await response.text()
-        expect(body).toContain('Authentication is required')
-        expect(body).toContain('"isError":true')
+        // An HTTP-transport server with the deploy's shared key set (this
+        // block's beforeEach) and no caller token on the request.
+        await withLinkedClient(
+          () => createConfiguredServer(undefined, 'http'),
+          async client => {
+            const result = await client.callTool({ name, arguments: args })
+            expect(result.isError).toBe(true)
+            const { 0: block } = result.content
+            expect(block?.type === 'text' ? block.text : '').toContain(
+              'Authentication is required',
+            )
+          },
+        )
         expect(readEvents()).toHaveLength(1)
         expect(readEvents()[0]).toMatchObject({
           tool: name,

@@ -41,6 +41,10 @@ const MODERN_META = {
   'io.modelcontextprotocol/protocolVersion': MODERN_PROTOCOL_VERSION,
 }
 
+// The caller's own Socket API token. With OAuth off, every MCP request must
+// carry one; a request without it gets 401 before reaching the MCP handler.
+const CLIENT_AUTH = { authorization: 'Bearer contract-test-token' }
+
 let httpServer: Server
 let endpoint: string
 let auditTempDirectory = ''
@@ -74,6 +78,7 @@ async function postJson(
     headers: {
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
+      ...CLIENT_AUTH,
       ...headers,
     },
     body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -141,6 +146,91 @@ afterEach(async () => {
     rmSync(auditTempDirectory, { recursive: true, force: true })
     auditTempDirectory = ''
   }
+})
+
+describe('sign-in with OAuth off', () => {
+  test.each([
+    {
+      label: 'a legacy initialize without MCP-Protocol-Version',
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: LEGACY_PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: { name: 'contract', version: '0.0.0' },
+        },
+      },
+      headers: {},
+    },
+    {
+      label: 'a legacy initialize with MCP-Protocol-Version',
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: LEGACY_PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: { name: 'contract', version: '0.0.0' },
+        },
+      },
+      headers: { 'mcp-protocol-version': LEGACY_PROTOCOL_VERSION },
+    },
+    {
+      label: 'a 2026-07-28 tools/list',
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: { _meta: MODERN_META },
+      },
+      headers: {
+        'mcp-method': 'tools/list',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+      },
+    },
+    {
+      label: 'a depscore tools/call',
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'depscore',
+          arguments: { packages: [{ depname: 'express', version: '4.18.2' }] },
+        },
+      },
+      headers: {},
+    },
+  ])('$label without a token gets 401', async ({ body, headers }) => {
+    const res = await httpRequest(endpoint, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    })
+    expect(res.status).toBe(401)
+    expect(res.headers['www-authenticate']).toBe('Bearer')
+    expect(res.json()).toEqual({
+      error: 'invalid_request',
+      error_description:
+        "Missing Socket API token. Send your own Socket API token as 'Authorization: Bearer <token>'.",
+    })
+  })
+
+  test('a non-Bearer credential gets the same 401', async () => {
+    const res = await postJson(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { authorization: 'Basic ZGVwbG95OnNoYXJlZA==' },
+    )
+    expect(res.status).toBe(401)
+    expect(res.headers['www-authenticate']).toBe('Bearer')
+  })
 })
 
 describe('stateless serving', () => {
@@ -211,7 +301,9 @@ describe('stateless serving', () => {
       { name: 'modern', version: '0.0.0' },
       { versionNegotiation: { mode: { pin: MODERN_PROTOCOL_VERSION } } },
     )
-    const transport = new StreamableHTTPClientTransport(new URL(endpoint))
+    const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+      requestInit: { headers: CLIENT_AUTH },
+    })
     try {
       await client.connect(transport)
       const listed = await client.listTools()
@@ -228,7 +320,9 @@ describe('stateless serving', () => {
       { name: 'modern-call', version: '0.0.0' },
       { versionNegotiation: { mode: { pin: MODERN_PROTOCOL_VERSION } } },
     )
-    const transport = new StreamableHTTPClientTransport(new URL(endpoint))
+    const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+      requestInit: { headers: CLIENT_AUTH },
+    })
     try {
       await client.connect(transport)
       const result = await client.callTool({
@@ -280,7 +374,9 @@ describe('2025-era compatibility', () => {
 
   test('a legacy client completes the handshake and lists tools', async () => {
     const client = new Client({ name: 'legacy', version: '0.0.0' })
-    const transport = new StreamableHTTPClientTransport(new URL(endpoint))
+    const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+      requestInit: { headers: CLIENT_AUTH },
+    })
     try {
       await client.connect(transport)
       const { tools } = await client.listTools()
@@ -303,7 +399,7 @@ describe('error and limit handling', () => {
 
   test('answers a GET with the adapter native 405', async () => {
     const res = await httpRequest(endpoint, {
-      headers: { accept: 'text/event-stream' },
+      headers: { accept: 'text/event-stream', ...CLIENT_AUTH },
     })
     expect(res.status).toBe(405)
     expect(res.json()).toMatchObject({
@@ -312,7 +408,10 @@ describe('error and limit handling', () => {
   })
 
   test('answers a session-teardown request with the adapter native 405', async () => {
-    const res = await httpRequest(endpoint, { method: 'DELETE' })
+    const res = await httpRequest(endpoint, {
+      method: 'DELETE',
+      headers: CLIENT_AUTH,
+    })
     expect(res.status).toBe(405)
     expect(res.json()).toMatchObject({
       error: { code: -32_000, message: 'Method not allowed.' },
@@ -320,7 +419,10 @@ describe('error and limit handling', () => {
   })
 
   test('answers a non-MCP method with our own 405', async () => {
-    const res = await httpRequest(endpoint, { method: 'PUT' })
+    const res = await httpRequest(endpoint, {
+      method: 'PUT',
+      headers: CLIENT_AUTH,
+    })
     expect(res.status).toBe(405)
     expect(res.text()).toBe('Method not allowed')
   })
