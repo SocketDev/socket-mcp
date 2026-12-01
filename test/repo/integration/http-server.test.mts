@@ -223,6 +223,16 @@ describe('sign-in with OAuth off', () => {
     })
   })
 
+  test('a Bearer header with extra text after the token gets the same 401', async () => {
+    const res = await postJson(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { authorization: 'Bearer contract-test-token extra' },
+    )
+    expect(res.status).toBe(401)
+    expect(res.headers['www-authenticate']).toBe('Bearer')
+    expect(res.json()).toMatchObject({ error: 'invalid_request' })
+  })
+
   test('a non-Bearer credential gets the same 401', async () => {
     const res = await postJson(
       { jsonrpc: '2.0', id: 1, method: 'tools/list' },

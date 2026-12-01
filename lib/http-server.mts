@@ -67,9 +67,10 @@ export function applyClientApiKey(req: AuthenticatedRequest): boolean {
     return false
   }
   // `authHeader` is trimmed and non-empty, so splitting on whitespace always
-  // yields a non-empty first element.
-  const { 0: type, 1: token } = authHeader.split(/\s+/u)
-  if (type!.toLowerCase() !== 'bearer' || !token) {
+  // yields a non-empty first element. Exactly one credential may follow the
+  // scheme: extra text after the token is malformed, not ignored.
+  const { 0: type, 1: token, 2: extra } = authHeader.split(/\s+/u)
+  if (type!.toLowerCase() !== 'bearer' || !token || extra !== undefined) {
     return false
   }
   req.auth = { token, clientId: 'socket-api-key', scopes: [] }

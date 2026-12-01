@@ -40,6 +40,14 @@ test('applyClientApiKey is case-insensitive on the scheme', () => {
   expect(req.auth?.token).toBe('sk-xyz')
 })
 
+test('applyClientApiKey rejects extra text after the token', () => {
+  for (const header of ['Bearer sk-abc extra', 'Bearer sk-abc sk-def']) {
+    const req = reqWith(header)
+    expect(applyClientApiKey(req)).toBe(false)
+    expect(req.auth).toBeUndefined()
+  }
+})
+
 test('applyClientApiKey ignores a missing Authorization header', () => {
   const req = reqWith()
   expect(applyClientApiKey(req)).toBe(false)
