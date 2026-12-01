@@ -347,7 +347,7 @@ This table covers clients whose current official documentation describes this be
 | VS Code (GitHub Copilot) | Yes, since 1.101 ([release notes](https://code.visualstudio.com/updates/v1_101))                                               | Yes, since 1.106 ([release notes](https://code.visualstudio.com/updates/v1_106))                                                                                        | Sign out from the Accounts menu, or run **Authentication: Remove Dynamic Authentication Providers**                    |
 | Codex CLI                | Yes ([docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli))                                                            | No ([openai/codex#20518](https://github.com/openai/codex/issues/20518))                                                                                                 | `codex mcp logout socket-mcp`, then `codex mcp login socket-mcp`; see [Manual install - Codex CLI](#install)           |
 
-Other clients that support OAuth 2.1 with dynamic client registration should work the same way. If one can't sign in or keeps failing with `403`, clear its saved Socket MCP sign-in, sign in again, and [report an issue](https://github.com/SocketDev/socket-mcp/issues).
+Other clients that support OAuth 2.1 with dynamic client registration should work the same way. If your client reports `403 insufficient_scope`, clear its saved Socket MCP sign-in and authorize again. If the error persists, [report an issue](https://github.com/SocketDev/socket-mcp/issues).
 
 ## License
 
