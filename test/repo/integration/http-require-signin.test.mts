@@ -5,7 +5,8 @@
  *   401 and an RFC 6750 challenge that points at the protected-resource
  *   metadata and names the resource's scopes. The MCP handler never runs and
  *   nothing reaches the Socket API or the blob host. A token carrying the
- *   three required scopes is served; one missing any of them gets 403.
+ *   three required scopes is served; one missing a scope can still connect,
+ *   and only the tools that need that scope get 403.
  */
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
@@ -296,40 +297,61 @@ describe('signed-in requests on the hosted transport', () => {
   })
 
   test.each([
-    'packages:list alerts:list',
-    'alerts:list threat-feed:list',
-    'packages:list threat-feed:list',
-  ])('a token with only "%s" gets 403 insufficient_scope', async granted => {
-    await startOAuthServer()
-    nock(ISSUER).post('/introspect').reply(200, {
-      active: true,
-      aud: endpoint,
-      client_id: 'chat-client',
-      scope: granted,
-    })
-    const upstream = nock('https://api.socket.dev')
-      .post('/v0/purl')
-      .query(true)
-      .reply(200, '{}')
+    [
+      'alerts:list threat-feed:list',
+      'depscore',
+      DEPSCORE_ARGS,
+      'packages:list',
+    ],
+    [
+      'packages:list threat-feed:list',
+      'alerts',
+      { org_slug: 'my-org' },
+      'alerts:list',
+    ],
+    [
+      'packages:list alerts:list',
+      'threat_feed',
+      { org_slug: 'my-org' },
+      'threat-feed:list',
+    ],
+  ] as const)(
+    'a token with only "%s" connects, and %s gets 403 insufficient_scope',
+    async (granted, tool, args, missing) => {
+      await startOAuthServer()
+      nock(ISSUER).post('/introspect').twice().reply(200, {
+        active: true,
+        aud: endpoint,
+        client_id: 'chat-client',
+        scope: granted,
+      })
+      const upstream = nock('https://api.socket.dev')
+        .get(/.*/u)
+        .reply(200, '{}')
+        .post(/.*/u)
+        .query(true)
+        .reply(200, '{}')
+      const auth = { authorization: 'Bearer narrow-token' }
 
-    const res = await post(toolCallBody('depscore', DEPSCORE_ARGS), {
-      authorization: 'Bearer narrow-token',
-    })
+      // Scopes are checked per tool call, so the handshake still succeeds.
+      const init = await post(initializeBody(LEGACY_PROTOCOL_VERSION), auth)
+      expect(init.status).toBe(200)
 
-    expect(res.status).toBe(403)
-    const challenge = String(res.headers['www-authenticate'])
-    expect(challenge).toMatch(/error="insufficient_scope"/u)
-    expect(challenge).toContain(`scope="${RESOURCE_SCOPES}"`)
-    expect(challenge).toContain(
-      `resource_metadata="${endpoint}.well-known/oauth-protected-resource"`,
-    )
-    const missing = RESOURCE_SCOPES.split(' ').find(
-      scope => !granted.split(' ').includes(scope),
-    )
-    expect(res.json()).toMatchObject({
-      error: 'insufficient_scope',
-      error_description: `Missing required scopes: ${missing}`,
-    })
-    expect(upstream.isDone()).toBe(false)
-  })
+      const res = await post(toolCallBody(tool, args), auth)
+      expect(res.status).toBe(403)
+      const challenge = String(res.headers['www-authenticate'])
+      expect(challenge).toMatch(/error="insufficient_scope"/u)
+      // RFC 6750: scope names what this tool needs, not every resource scope.
+      expect(challenge).toContain(`scope="${missing}"`)
+      expect(challenge).toContain(
+        `resource_metadata="${endpoint}.well-known/oauth-protected-resource"`,
+      )
+      expect(res.json()).toMatchObject({
+        error: 'insufficient_scope',
+        error_description: `Missing required scopes: ${missing}`,
+      })
+      // Neither the GET nor the POST interceptor was used.
+      expect(upstream.pendingMocks()).toHaveLength(2)
+    },
+  )
 })

@@ -169,7 +169,7 @@ How the server resolves a token depends on the transport:
 
 - **stdio mode** uses the saved browser OAuth session created by `socket-mcp login`. It refreshes the session while the process runs. A token environment variable remains a fallback and takes precedence when set, but the CLI warns against raw-token use. Accepted names, in priority order, are `SOCKET_API_TOKEN`, `SOCKET_API_KEY`, `SOCKET_CLI_API_TOKEN`, `SOCKET_CLI_API_KEY`, `SOCKET_SECURITY_API_TOKEN`, and `SOCKET_SECURITY_API_KEY`.
 - **HTTP mode without OAuth** accepts a Socket API token in an `Authorization: Bearer <token>` header on each request. Tools scoped to an organization use the caller's token and do not fall back to a shared operator token. `depscore` can fall back to the server's startup token because package scores are public data.
-- **HTTP mode with OAuth** requires an OAuth access token on every MCP request. The server validates it through introspection and uses that caller credential for Socket API calls. A raw Socket API token is rejected with a `401` challenge.
+- **HTTP mode with OAuth** requires an OAuth access token on every MCP request. The server validates it through introspection and uses that caller credential for Socket API calls. A raw Socket API token is rejected with a `401` challenge. Scopes are checked per tool: a token without a tool's scope gets a `403 insufficient_scope` challenge for that tool only. See [Enabling OAuth](commands.md) for the scope each tool needs.
 
 When a token is missing, every affected tool returns the same message:
 

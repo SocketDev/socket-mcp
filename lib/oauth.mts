@@ -34,6 +34,7 @@ import {
 } from './oauth-config.mts'
 import type { OAuthConfig } from './oauth-config.mts'
 import { loadOAuthMetadata } from './oauth-discovery.mts'
+import { getRequiredToolScopes } from './tool-scopes.mts'
 
 export {
   buildOAuthScopeParameter,
@@ -68,8 +69,9 @@ export const OAUTH_PROTECTED_RESOURCE_METADATA_PATH =
   '/.well-known/oauth-protected-resource'
 
 // Run the bearer-token validation pipeline for incoming MCP requests:
-// presence check → format check → introspection → audience → expiry → scope
-// check. Each failure step emits the matching RFC 6750 / RFC 7662 error.
+// presence check → format check → introspection → audience → expiry. Each
+// failure step emits the matching RFC 6750 / RFC 7662 error. Scope checks run
+// per tool call in `authorizeToolCalls`.
 export async function authenticateRequest(
   req: AuthenticatedRequest,
   res: ServerResponse,
@@ -164,26 +166,56 @@ export async function authenticateRequest(
     return { ok: false }
   }
 
-  const missingScopes = options.requiredScopes.filter(
-    required => !authInfo.scopes.includes(required),
-  )
-  if (missingScopes.length > 0) {
-    writeOAuthError(
-      res,
-      403,
-      'insufficient_scope',
-      `Missing required scopes: ${missingScopes.join(', ')}`,
-      resourceMetadataUrl,
-      scope,
-    )
-    return { ok: false }
-  }
-
+  // Scopes are not checked here. A valid token may hold any subset of the
+  // resource's scopes and still run initialize, tools/list and the tools that
+  // need none; `authorizeToolCalls` checks each tool's scopes once the body
+  // is read.
   req.auth = authInfo
   return {
     ok: true,
     authInfo,
   }
+}
+
+// Check a parsed JSON-RPC body's tool calls against the token's scopes, before
+// the MCP handler runs and before any response header or SSE stream starts.
+// A token missing a scope gets an RFC 6750 §3.1 HTTP 403 `insufficient_scope`
+// challenge, which is what starts step-up authorization in MCP clients; a
+// JSON-RPC error inside a 200 would not. `scope` names every scope the calls
+// need, not only the missing ones, so a client asking for exactly that set
+// gets a token that works. A batch is answered as one: if any call in it lacks
+// a scope, the whole batch gets the 403.
+//
+// `baseUrl` must be the one `authenticateRequest` checked the token's audience
+// against. A host spoofed through X-Forwarded-Host never gets this far with a
+// valid token, so the challenge's resource_metadata names the real resource.
+// Returns false after writing the 403.
+export function authorizeToolCalls(
+  res: ServerResponse,
+  authInfo: AuthInfo,
+  body: unknown,
+  baseUrl: URL,
+  options: OAuthConfig = defaultOAuthConfig,
+): boolean {
+  const requiredScopes = getRequiredToolScopes(
+    body,
+    buildResourceScopes(options),
+  )
+  const missingScopes = requiredScopes.filter(
+    required => !authInfo.scopes.includes(required),
+  )
+  if (missingScopes.length === 0) {
+    return true
+  }
+  writeOAuthError(
+    res,
+    403,
+    'insufficient_scope',
+    `Missing required scopes: ${missingScopes.join(', ')}`,
+    getProtectedResourceMetadataUrl(baseUrl),
+    requiredScopes.join(' '),
+  )
+  return false
 }
 
 // RFC 9728 protected-resource metadata. `authorization_servers` publishes the

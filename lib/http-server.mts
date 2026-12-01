@@ -32,7 +32,11 @@ import {
   dispatchUnvalidatedRoute,
 } from './http-public-routes.mts'
 import { logger } from './logger.mts'
-import { authenticateRequest, isOauthEnabled } from './oauth.mts'
+import {
+  authenticateRequest,
+  authorizeToolCalls,
+  isOauthEnabled,
+} from './oauth.mts'
 import type { AuthenticatedRequest } from './oauth.mts'
 import { VERSION } from './version.mts'
 
@@ -128,10 +132,13 @@ export function handleMcpHandlerError(error: unknown): void {
 // buffered here under MAX_POST_BODY_BYTES and handed over pre-parsed — with a
 // parsed body the adapter reads nothing from `req`. Per-request auth rides on
 // `req.auth`, which the adapter forwards to handlers as `ctx.http.authInfo`.
+// `authorizeBody` sees the parsed body before the adapter does, while no
+// header has gone out, and returns false once it has written its own answer.
 export async function handleMcpRequest(
   mcpHandler: NodeMcpRequestHandler,
   req: IncomingMessage,
   res: ServerResponse,
+  authorizeBody?: ((body: unknown) => boolean) | undefined,
 ): Promise<void> {
   let parsedBody: unknown
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -189,6 +196,9 @@ export async function handleMcpRequest(
         return
       }
     }
+  }
+  if (authorizeBody && !authorizeBody(parsedBody)) {
+    return
   }
   // The adapter's request shape types `method` and `url` as plain optional
   // strings while @types/node types them `string | undefined`, which
@@ -343,19 +353,20 @@ export async function routeRequest(
 
   // Every MCP request needs the caller's own credential; there is no
   // anonymous mode. On an OAuth-enabled deployment, OAuth is the only way in:
-  // every Bearer token goes through introspection, expiry, audience, and scope
-  // checks. A token prefix is not authentication, so a raw Socket API key is
-  // accepted only when OAuth is off — and then a request without one gets the
-  // same bare 401 Bearer challenge, for every MCP method.
+  // every Bearer token goes through introspection, expiry and audience
+  // checks, and each tool call is then checked against the token's scopes. A
+  // token prefix is not authentication, so a raw Socket API key is accepted
+  // only when OAuth is off — and then a request without one gets the same
+  // bare 401 Bearer challenge, for every MCP method.
+  let authorizeBody: ((body: unknown) => boolean) | undefined
   if (isOauthEnabled()) {
-    const authResult = await authenticateRequest(
-      req,
-      res,
-      getRequestBaseUrl(req, port),
-    )
+    const baseUrl = getRequestBaseUrl(req, port)
+    const authResult = await authenticateRequest(req, res, baseUrl)
     if (!authResult.ok) {
       return
     }
+    const { authInfo } = authResult
+    authorizeBody = body => authorizeToolCalls(res, authInfo, body, baseUrl)
   } else if (!applyClientApiKey(req)) {
     writeOAuthChallenge(res, API_TOKEN_REQUIRED_MSG)
     return
@@ -368,7 +379,7 @@ export async function routeRequest(
     req.method === 'GET' ||
     req.method === 'POST'
   ) {
-    await handleMcpRequest(mcpHandler, req, res)
+    await handleMcpRequest(mcpHandler, req, res, authorizeBody)
   } else {
     res.writeHead(405)
     res.end('Method not allowed')

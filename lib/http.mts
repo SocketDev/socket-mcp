@@ -276,9 +276,10 @@ export function writeOAuthChallenge(
 // RFC 6750 §3 OAuth error responses: the JSON body carries
 // error / error_description and the WWW-Authenticate header signals the
 // realm, the optional resource_metadata URL for discovery, and the optional
-// `scope` parameter. `scope` is a space-delimited list of the scopes the
-// resource requires; on an `insufficient_scope` 403 it is what tells the
-// client which scopes to ask for in a step-up authorization request.
+// `scope` parameter. `scope` is a space-delimited list of scopes: on a 401 it
+// is every scope the resource advertises, and on an `insufficient_scope` 403
+// it is every scope the called tools need, which tells the client what to ask
+// for in a step-up authorization request.
 export function writeOAuthError(
   res: ServerResponse,
   statusCode: number,
