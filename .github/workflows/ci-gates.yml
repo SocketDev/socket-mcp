@@ -16,10 +16,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
+  test:
+    name: "${{ matrix.suite == 'check' && 'Check' || matrix.suite == 'conformance' && 'MCP conformance' || format('Test ({0})', matrix.os) }}"
+    env:
+      SOCKET_MCP_TERMINAL_ARTIFACTS: .cache/terminal-screenshots
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-26.04, suite: check }
+          - { os: ubuntu-26.04, suite: test }
+          - { os: macos-26, suite: test }
+          - { os: windows-2025, suite: test }
+          - { os: ubuntu-26.04, suite: conformance }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.suite == 'check' && 15 || matrix.suite == 'conformance' && 5 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,68 +43,36 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Check and build
+        if: matrix.suite == 'check'
         run: pnpm run check
-
-  test:
-    name: 'Test (${{ matrix.os }})'
-    env:
-      SOCKET_MCP_TERMINAL_ARTIFACTS: .cache/terminal-screenshots
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-26.04, macos-26, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .node-version
-      - name: Install pnpm
-        run: npm install --global pnpm@12.14.0
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
       - name: Run tests
+        if: matrix.suite == 'test'
         run: pnpm run test:ci
       - name: Check terminal screenshots
+        if: matrix.suite == 'test'
         id: screenshots
         run: pnpm run test:e2e:screenshots
       - name: Upload terminal screenshot differences
-        if: failure() && steps.screenshots.outcome == 'failure'
+        if: failure() && matrix.suite == 'test' && steps.screenshots.outcome == 'failure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: terminal-screenshots-${{ matrix.os }}
           path: ${{ env.SOCKET_MCP_TERMINAL_ARTIFACTS }}
           include-hidden-files: true
           if-no-files-found: ignore
-
-  conformance:
-    name: MCP conformance
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .node-version
-      - name: Install pnpm
-        run: npm install --global pnpm@12.14.0
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build
+      - name: Build for conformance
+        if: matrix.suite == 'conformance'
         run: pnpm run build
       # Starts the built server in HTTP mode on localhost with a dummy Socket
       # API token and runs @modelcontextprotocol/conformance against it. Fails
       # on a scenario missing from .config/repo/conformance-baseline.yaml or on
       # a baseline entry that now passes.
       - name: Run MCP conformance suite
+        if: matrix.suite == 'conformance'
+        id: conformance
         run: pnpm run conformance
       - name: Upload conformance results
-        if: always()
+        if: ${{ !cancelled() && matrix.suite == 'conformance' && steps.conformance.outcome != '' && steps.conformance.outcome != 'skipped' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: mcp-conformance
