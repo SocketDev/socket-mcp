@@ -28,8 +28,8 @@ import { VERSION } from './version.mts'
 
 // How a tool call's credentials fared, as far as this server can tell:
 // `operator` is the local stdio user, `anonymous` an HTTP caller without a
-// token, `operator_denied` an anonymous call whose fallback to the deploy's
-// shared token was rejected upstream, `bearer_ok` a caller token upstream did
+// token (refused before any tool runs), `operator_denied` a stdio call whose
+// local credential was rejected upstream, `bearer_ok` a caller token upstream did
 // not reject, and `bearer_denied` one it answered 401 or 403. `unknown` marks
 // server errors raised outside any one tool call.
 export type AuthOutcome =
@@ -336,9 +336,9 @@ export function resolveAuthOutcome(
     case 'operator':
       return deniedUpstream ? 'operator_denied' : 'operator'
     case 'anonymous':
-      // An anonymous call reaches upstream only on the deploy's shared token,
-      // so a rejection there is the operator's credential failing.
-      return deniedUpstream ? 'operator_denied' : 'anonymous'
+      // An anonymous call never reaches upstream: `tools/call` refuses it
+      // before any handler runs, so there is no upstream answer to blame.
+      return 'anonymous'
   }
 }
 

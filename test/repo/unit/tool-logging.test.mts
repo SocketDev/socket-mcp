@@ -6,7 +6,7 @@ describe('withToolLogging', () => {
   test('passes a successful result through unchanged', async () => {
     const ok = { content: [{ type: 'text' as const, text: 'hi' }] }
     const wrapped = withToolLogging('demo', async () => ok)
-    const result = await wrapped({ foo: 1 }, { authInfo: {} })
+    const result = await wrapped({ foo: 1 }, { accessToken: 'tok' })
     expect(result).toBe(ok)
   })
 
@@ -14,7 +14,7 @@ describe('withToolLogging', () => {
     const wrapped = withToolLogging('boom', async () => {
       throw new Error('kaboom')
     })
-    await expect(wrapped({}, {})).rejects.toThrow(/kaboom/)
+    await expect(wrapped({}, { accessToken: 'tok' })).rejects.toThrow(/kaboom/)
   })
 
   test('passes an isError result through (logged, not thrown)', async () => {
@@ -23,7 +23,7 @@ describe('withToolLogging', () => {
       isError: true,
     }
     const wrapped = withToolLogging('err', async () => errResult)
-    const result = await wrapped({}, {})
+    const result = await wrapped({}, { accessToken: 'tok' })
     expect(result).toBe(errResult)
   })
 })

@@ -4,11 +4,7 @@ import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import { fetchAlerts } from './alerts.mts'
 import { logger } from './logger.mts'
-import {
-  authRequiredResult,
-  resolveScopedAuthToken,
-  SOCKET_API_BASE_URL,
-} from './server.mts'
+import { SOCKET_API_BASE_URL } from './server.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
@@ -103,17 +99,12 @@ export function defineAlertsTool(): ValidatedToolSpec {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const args = rawArgs as unknown as AlertsArgs
       logger.info({ tool: 'alerts' }, 'tool invoked')
-      const accessToken = resolveScopedAuthToken(extra.authInfo?.token)
-      if (!accessToken) {
-        logger.error({ tool: 'alerts' }, 'authentication required')
-        return authRequiredResult()
-      }
       try {
         const data = await fetchAlerts({
           baseUrl: SOCKET_API_BASE_URL,
           orgSlug: args.org_slug,
           userAgent: resolveMcpUserAgent(extra.userAgent),
-          authToken: accessToken,
+          authToken: extra.accessToken,
           filters: {
             ...(args.severity ? { severity: args.severity } : {}),
             ...(args.status ? { status: args.status } : {}),

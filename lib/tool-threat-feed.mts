@@ -3,11 +3,7 @@ import { Type } from '@sinclair/typebox'
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import { logger } from './logger.mts'
-import {
-  authRequiredResult,
-  resolveScopedAuthToken,
-  SOCKET_API_BASE_URL,
-} from './server.mts'
+import { SOCKET_API_BASE_URL } from './server.mts'
 import { fetchThreatFeed } from './threat-feed.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
@@ -118,17 +114,12 @@ export function defineThreatFeedTool(): ValidatedToolSpec {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const args = rawArgs as unknown as ThreatFeedArgs
       logger.info({ tool: 'threat_feed' }, 'tool invoked')
-      const accessToken = resolveScopedAuthToken(extra.authInfo?.token)
-      if (!accessToken) {
-        logger.error({ tool: 'threat_feed' }, 'authentication required')
-        return authRequiredResult()
-      }
       try {
         const data = await fetchThreatFeed({
           baseUrl: SOCKET_API_BASE_URL,
           orgSlug: args.org_slug,
           userAgent: resolveMcpUserAgent(extra.userAgent),
-          authToken: accessToken,
+          authToken: extra.accessToken,
           filters: {
             ...(args.filter ? { filter: args.filter } : {}),
             ...(args.ecosystem ? { ecosystem: args.ecosystem } : {}),
