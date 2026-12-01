@@ -5,12 +5,6 @@ All notable changes to `@socketsecurity/mcp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
-
-### Breaking changes
-
-- **`http`** — the HTTP server no longer serves anonymous requests. With OAuth off, every MCP request must carry the caller's own Socket API token as `Authorization: Bearer <token>`, or it gets `401`. Anonymous callers lose package scoring and every other tool; the server's `SOCKET_API_TOKEN` is never used on a caller's behalf. A shared or hosted deployment must enable OAuth (`SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET`). (#255, #256)
-
 ## [0.6.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.6.0) - 2026-11-30
 
 ### Features
