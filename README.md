@@ -25,10 +25,13 @@ Connect your MCP client to the hosted server at `https://mcp.socket.dev/` and au
 
 ### Option 1: Use the public Socket MCP server (recommended)
 
-The public server requires Socket sign-in through OAuth for every tool call, including package scoring. Some MCP clients need an explicit sign-in step. You do not need an API key.
+Connect to `https://mcp.socket.dev/` and sign in with Socket OAuth to use protected tools. If your client lists tools without prompting, start sign-in from the client. You do not need an API key. See [Compatibility](#compatibility).
+
+> [!NOTE]
+> **Starting with the next Socket MCP release after 0.6.0**, once it is deployed to the hosted server, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
 
 - [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=socket-mcp&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.socket.dev%2F%22%2C%22type%22%3A%22http%22%7D)
-- [Install in Cursor](https://cursor.com/en/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
+- [Install in Cursor](https://cursor.com/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
 
 <details><summary><b>Manual install - Claude Desktop / Claude Code</b></summary>
 
@@ -67,13 +70,20 @@ url = "https://mcp.socket.dev/"
 scopes = ["packages:list", "alerts:list", "threat-feed:list"]
 ```
 
-If Codex reports `403 insufficient_scope`, clear the token, remove the `scopes` line from `[mcp_servers.socket-mcp]` in `~/.codex/config.toml`, and sign in again:
+If Codex reports `403 insufficient_scope`, the saved token is missing a scope. There are two common causes:
+
+- A pinned `scopes` list that leaves a scope out.
+- An older sign-in. Some earlier sign-ins granted only `packages:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of `alerts:list` and `threat-feed:list` and Codex keeps failing at startup.
+
+Signing in again doesn't fix this while Codex holds the old token. Clear it first, remove any pinned `scopes` line, then sign in:
 
 ```sh
 codex mcp logout socket-mcp
-# delete `scopes = [...]` under [mcp_servers.socket-mcp] in ~/.codex/config.toml
+# If present, delete `scopes = [...]` under [mcp_servers.socket-mcp] in ~/.codex/config.toml
 codex mcp login socket-mcp
 ```
+
+Complete the browser authorization when it opens.
 
 With dynamic client registration, each sign-in creates a new OAuth client with Socket.
 
@@ -144,7 +154,7 @@ droid mcp add socket https://mcp.socket.dev/ --type http
 
 To self-host with an API key instead, see Option 2 below and register the stdio command with `droid mcp add`.
 
-Alternatively, type `/mcp` within the Factory droid to manage MCP servers from an interactive UI. Learn more in the [Factory MCP documentation](https://docs.factory.ai/cli/configuration/mcp).
+Alternatively, type `/mcp` within the Factory droid to manage MCP servers from an interactive UI. Learn more in the [Factory MCP documentation](https://docs.factory.com/harness/mcp).
 
 </details>
 
@@ -323,6 +333,21 @@ Snapshot dated October 2, 2026; tests ran September 29–October 1. Each result 
 | Zed Agent 1.22.0, hosted HTTP                             | Works after explicit OAuth.                                                                                        | `organizations` and `depscore` passed after login, restart, and a six-minute idle check.                                                        | Intermittent timeouts after idle, cause under investigation; four client timeouts matched fast server HTTP 400 responses.                                                                                                                                                                                                                     |
 
 Only `organizations` and `depscore` were tested. Token refresh, server-side revocation, and all-tool coverage were not tested. Claude Desktop, VS Code, Windsurf, and Factory were not tested in this matrix.
+
+### Sign-in and scope step-up by client
+
+Protected tools need sign-in. If a saved token lacks a scope a tool needs, the server answers `403 insufficient_scope` and names the scopes to request. Clients that step up sign in again for the missing scope. With the others, clear the saved token and sign in again.
+
+This table covers clients whose current official documentation describes this behavior.
+
+| Client                   | OAuth sign-in with dynamic client registration                                                                                 | Step-up on `403 insufficient_scope`                                                                                                                                     | Clear the token or work around                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Claude Code              | Yes ([docs](https://code.claude.com/docs/en/mcp))                                                                              | No automatic retry. The call fails with a message naming the scope, and `/mcp` shows the server as needing authentication ([docs](https://code.claude.com/docs/en/mcp)) | `/mcp` → **Re-authenticate**, or `claude mcp logout socket-mcp`. A pinned `oauth.scopes` list must include every scope |
+| Claude Desktop and web   | Yes ([custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)) | Yes: Claude asks you to authorize again, then retries the call ([docs](https://claude.com/docs/connectors/building/lazy-authentication))                                | Disconnect the connector in Claude's settings, then connect again                                                      |
+| VS Code (GitHub Copilot) | Yes, since 1.101 ([release notes](https://code.visualstudio.com/updates/v1_101))                                               | Yes, since 1.106 ([release notes](https://code.visualstudio.com/updates/v1_106))                                                                                        | Sign out from the Accounts menu, or run **Authentication: Remove Dynamic Authentication Providers**                    |
+| Codex CLI                | Yes ([docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli))                                                            | No ([openai/codex#20518](https://github.com/openai/codex/issues/20518))                                                                                                 | `codex mcp logout socket-mcp`, then `codex mcp login socket-mcp`; see [Manual install - Codex CLI](#install)           |
+
+Other clients that support OAuth 2.1 with dynamic client registration should work the same way. If your client reports `403 insufficient_scope`, clear its saved Socket MCP sign-in and authorize again. If the error persists, [report an issue](https://github.com/SocketDev/socket-mcp/issues).
 
 ## License
 
