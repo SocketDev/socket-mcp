@@ -175,11 +175,16 @@ describe('resolveAuthOutcome', () => {
     expect(resolveAuthOutcome(bearer, 'upstream_denied')).toBe('bearer_denied')
   })
 
-  test('blames the deploy token when an anonymous call is rejected upstream', () => {
+  test('never blames the deploy token for an anonymous call', () => {
+    // An anonymous call is refused before any upstream request, so the
+    // deployment's shared token is never the credential that failed.
     expect(resolveAuthOutcome({ kind: 'anonymous' }, undefined)).toBe(
       'anonymous',
     )
     expect(resolveAuthOutcome({ kind: 'anonymous' }, 'upstream_denied')).toBe(
+      'anonymous',
+    )
+    expect(resolveAuthOutcome({ kind: 'operator' }, 'upstream_denied')).toBe(
       'operator_denied',
     )
     expect(resolveAuthOutcome({ kind: 'operator' }, 'thrown')).toBe('operator')

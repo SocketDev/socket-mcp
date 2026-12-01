@@ -7,11 +7,7 @@ import { getSocketInternalUserAgent } from './env.mts'
 import { fetchFileList } from './files.mts'
 import { debug, logger } from './logger.mts'
 import { buildPurl } from './purl.mts'
-import {
-  authRequiredResult,
-  resolveScopedAuthToken,
-  SOCKET_API_BASE_URL,
-} from './server.mts'
+import { SOCKET_API_BASE_URL } from './server.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { prependMcpUserAgent } from './user-agent.mts'
 import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
@@ -336,17 +332,12 @@ export function definePackageFilesTool(): ValidatedToolSpec {
         platform,
       )
       logger.info({ tool: 'package_files' }, 'tool invoked')
-      const accessToken = resolveScopedAuthToken(extra.authInfo?.token)
-      if (!accessToken) {
-        logger.error({ tool: 'package_files' }, 'authentication required')
-        return authRequiredResult()
-      }
       try {
         const result = await fetchFileList(purlWithQualifiers, {
           baseUrl: SOCKET_API_BASE_URL,
           includeHashes: true,
           userAgent: prependMcpUserAgent(INTERNAL_USER_AGENT, extra.userAgent),
-          authToken: accessToken,
+          authToken: extra.accessToken,
           onRequest: () => debug({ tool: 'package_files' }, 'request'),
         })
         if (result.fileCount === 0) {

@@ -71,16 +71,17 @@ export interface ToolOkResult {
 // in one place.
 export const SOCKET_API_BASE_URL = getSocketApiUrl() || 'https://api.socket.dev'
 
-// The single auth-missing message every tool returns when no token is
-// available — kept here so the wording stays identical across tools.
+// The auth-missing message `tools/call` returns when no caller token is
+// available. Every tool needs one, so the dispatcher answers it before any
+// handler runs.
 export const AUTH_REQUIRED_MSG =
   'Authentication is required. Run `socket-mcp login` for local stdio, or send your Socket API token as an `Authorization: Bearer <token>` header (or connect through OAuth) in HTTP mode.'
 
 // Boot-time static API key. In stdio mode this is the local user's credential
 // (a saved OAuth token or SOCKET_API_TOKEN), so it is safe to use for any tool.
 // In HTTP mode it is the deploy operator's token, shared across every caller —
-// `staticApiKeyShared` records that distinction so per-tenant tools never hand
-// the operator's private data to an arbitrary caller.
+// `staticApiKeyShared` records that distinction so no tool ever acts on the
+// operator's credential for a caller who sent none.
 let staticApiKey: string = ''
 let staticApiKeyShared = false
 
@@ -92,8 +93,8 @@ const TOOLS_LIST_CACHE_TTL_MS = 60 * 60 * 1000
 
 export type ToolAuditTransport = 'stdio' | 'http' | 'anonymous'
 
-// Shared "auth missing" tool result — every tool returns the same shape so
-// clients get a consistent error.
+// The "auth missing" tool result `tools/call` answers when no caller token
+// resolves.
 export function authRequiredResult(): ToolErrorResult {
   return markToolOutcome(errorResult(AUTH_REQUIRED_MSG), 'denied')
 }
@@ -256,7 +257,19 @@ export function createConfiguredServer(
           args,
           { inputValidated, requestId },
         )
-        const result = await handler(args, toToolHandlerExtra(ctx, userAgent))
+        // Every tool needs the caller's own token. There is no anonymous
+        // path: without one, no handler runs and nothing reaches upstream.
+        const accessToken = resolveAuthToken(ctx.http?.authInfo?.token)
+        if (!accessToken) {
+          const denied = authRequiredResult()
+          handlerResult = denied
+          outcome = classifyToolOutcome(denied)
+          return denied
+        }
+        const result = await handler(
+          args,
+          toToolHandlerExtra(accessToken, userAgent),
+        )
         handlerResult = result
         outcome = classifyToolOutcome(result)
         return result
@@ -328,10 +341,8 @@ export function errorResult(text: string): ToolErrorResult {
   }
 }
 
-// Adapt the SDK's per-request handler context to the local `ToolHandlerExtra`
-// shape the tool modules read. `ctx.http` is only populated on an HTTP
-// transport, so stdio callers get the MCP user agent without auth info and
-// fall back to the boot-time static key inside the tool body.
+// The MCP user agent for one request, carrying the HTTP client's own
+// User-Agent when there is one.
 export function getMcpRequestUserAgent(
   ctx?: McpRequestContext | undefined,
 ): string {
@@ -398,10 +409,6 @@ export function readEnvelopeClientInfo(ctx: ServerContext): unknown {
     : undefined
 }
 
-// Resolve the access token a PUBLIC-data tool (depscore) should use: the
-// per-request token takes precedence, then the boot-time static key. Falling
-// back to a shared deploy key is fine here because package scores are not
-// tenant-scoped. Returns undefined when neither is available.
 export function reportToolAuditFailure(message: string): void {
   try {
     writeSync(2, message)
@@ -410,20 +417,12 @@ export function reportToolAuditFailure(message: string): void {
   }
 }
 
+// Resolve the access token a tool call runs with. The per-request token always
+// wins. The static key is an acceptable fallback only when it is the local
+// user's own token (stdio mode); in HTTP mode it belongs to the deploy
+// operator, so using it would let an anonymous caller act as the operator.
+// Returns undefined in that case, and `tools/call` answers AUTH_REQUIRED.
 export function resolveAuthToken(
-  authInfoToken: string | undefined,
-): string | undefined {
-  return authInfoToken || staticApiKey || undefined
-}
-
-// Resolve the access token a PER-TENANT tool (organizations, alerts,
-// threat_feed, package_files) should use. The per-request token always wins.
-// The static key is only an acceptable fallback when it is the local user's
-// own token (stdio mode); in HTTP mode the static key belongs to the deploy
-// operator, so returning it would expose the operator's private org data to
-// every caller. Returns undefined in that case so the tool emits
-// AUTH_REQUIRED instead of silently acting as the operator.
-export function resolveScopedAuthToken(
   authInfoToken: string | undefined,
 ): string | undefined {
   if (authInfoToken) {
@@ -486,12 +485,13 @@ export function toPlainSchemaSpec(spec: ValidatedToolSpec): ValidatedToolSpec {
   return { ...spec, inputSchema }
 }
 
+// The per-call context a tool handler receives: the token `tools/call`
+// resolved for this caller and the MCP user agent.
 export function toToolHandlerExtra(
-  ctx: ServerContext,
+  accessToken: string,
   userAgent = buildMcpUserAgent(),
 ): ToolHandlerExtra {
-  const authInfo = ctx.http?.authInfo
-  return { ...(authInfo ? { authInfo } : {}), userAgent }
+  return { accessToken, userAgent }
 }
 
 /**

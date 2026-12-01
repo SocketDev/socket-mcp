@@ -16,7 +16,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { reportServerError } from './error-reporting.mts'
 import type { ServerErrorReport } from './error-reporting.mts'
 import { createConfiguredServer } from './server.mts'
-import { getRequestBaseUrl, getRequestHeaderValue, writeJson } from './http.mts'
+import {
+  getRequestBaseUrl,
+  getRequestHeaderValue,
+  writeJson,
+  writeOAuthChallenge,
+} from './http.mts'
 import {
   patchAcceptHeader,
   validateOriginAndHost,
@@ -50,24 +55,30 @@ export class PayloadTooLargeError extends Error {
   }
 }
 
+// The 401 description a non-OAuth deployment answers when a request carries
+// no usable Socket API token.
+export const API_TOKEN_REQUIRED_MSG =
+  "Missing Socket API token. Send your own Socket API token as 'Authorization: Bearer <token>'."
+
 // Non-OAuth HTTP mode: forward a client-supplied Socket API key (sent as
-// `Authorization: Bearer <token>`) to the tool layer via `req.auth`, so
-// per-tenant tools act on the caller's behalf instead of the deploy's static
-// key. A missing or malformed header leaves `req.auth` unset, which makes
-// per-tenant tools return AUTH_REQUIRED while public tools (depscore) still
-// fall back to the static key.
-export function applyClientApiKey(req: AuthenticatedRequest): void {
+// `Authorization: Bearer <token>`) to the tool layer via `req.auth`, so tools
+// act on the caller's behalf. Answers whether a token was applied; a missing
+// or malformed header leaves `req.auth` unset, and `routeRequest` refuses the
+// request. The deploy's static key is never used on a caller's behalf.
+export function applyClientApiKey(req: AuthenticatedRequest): boolean {
   const authHeader = getRequestHeaderValue(req.headers.authorization).trim()
   if (!authHeader) {
-    return
+    return false
   }
   // `authHeader` is trimmed and non-empty, so splitting on whitespace always
-  // yields a non-empty first element.
-  const { 0: type, 1: token } = authHeader.split(/\s+/u)
-  if (type!.toLowerCase() !== 'bearer' || !token) {
-    return
+  // yields a non-empty first element. Exactly one credential may follow the
+  // scheme: extra text after the token is malformed, not ignored.
+  const { 0: type, 1: token, 2: extra } = authHeader.split(/\s+/u)
+  if (type!.toLowerCase() !== 'bearer' || !token || extra !== undefined) {
+    return false
   }
   req.auth = { token, clientId: 'socket-api-key', scopes: [] }
+  return true
 }
 
 // Build one request's last-resort rejection handler. A `routeRequest`
@@ -340,11 +351,13 @@ export async function routeRequest(
 
   patchAcceptHeader(req)
 
-  // On an OAuth-enabled deployment, OAuth is the only way in: every Bearer
-  // token goes through introspection, expiry and audience checks, and each
-  // tool call is then checked against the token's scopes. A token prefix is
-  // not authentication, so a raw Socket API key is accepted only when OAuth
-  // is off.
+  // Every MCP request needs the caller's own credential; there is no
+  // anonymous mode. On an OAuth-enabled deployment, OAuth is the only way in:
+  // every Bearer token goes through introspection, expiry and audience
+  // checks, and each tool call is then checked against the token's scopes. A
+  // token prefix is not authentication, so a raw Socket API key is accepted
+  // only when OAuth is off — and then a request without one gets the same
+  // bare 401 Bearer challenge, for every MCP method.
   let authorizeBody: ((body: unknown) => boolean) | undefined
   if (isOauthEnabled()) {
     const baseUrl = getRequestBaseUrl(req, port)
@@ -354,8 +367,9 @@ export async function routeRequest(
     }
     const { authInfo } = authResult
     authorizeBody = body => authorizeToolCalls(res, authInfo, body, baseUrl)
-  } else {
-    applyClientApiKey(req)
+  } else if (!applyClientApiKey(req)) {
+    writeOAuthChallenge(res, API_TOKEN_REQUIRED_MSG)
+    return
   }
 
   // GET and DELETE reach the MCP handler too: it answers the 2025-era session
@@ -375,7 +389,7 @@ export async function routeRequest(
 // Boot the HTTP MCP server: build the MCP handler, create the Node HTTP
 // server, route requests through `routeRequest`, listen, and log the start
 // banner.
-export function startHttpServer(port: number): void {
+export function startHttpServer(port: number, host?: string): void {
   logger.info(`Starting HTTP server on port ${port}`)
 
   // One handler for the process. It calls `createConfiguredServer` per
@@ -400,7 +414,7 @@ export function startHttpServer(port: number): void {
     )
   })
 
-  httpServer.listen(port, () => {
+  const onListening = () => {
     const address = httpServer.address()
     if (typeof address === 'object' && address !== null) {
       listeningPort = address.port
@@ -409,5 +423,10 @@ export function startHttpServer(port: number): void {
       `Socket MCP HTTP server version ${VERSION} started successfully on port ${listeningPort}`,
     )
     logger.info(`Connect to: http://localhost:${listeningPort}/`)
-  })
+  }
+  if (host === undefined) {
+    httpServer.listen(port, onListening)
+  } else {
+    httpServer.listen(port, host, onListening)
+  }
 }

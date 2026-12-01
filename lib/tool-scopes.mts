@@ -11,11 +11,11 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 // Each entry names the Socket API scope the tool's upstream endpoint enforces
 // on the token the tool forwards:
 // - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
-//   need `packages:list`. The OAuth deployment holds no operator key, so the
-//   caller's token is the only one depscore can send.
+//   need `packages:list`. Every tool sends the caller's own token; there is no
+//   shared-key fallback.
 // - organizations calls `/v0/organizations`, which takes any valid token.
-// - package_file_contents and package_file_grep read public blobs and send no
-//   caller token.
+// - package_file_contents and package_file_grep read public blobs: the
+//   dispatcher still requires a caller token, but no scope.
 export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
   new Map([
     ['alerts', ['alerts:list']],

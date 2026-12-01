@@ -5,6 +5,7 @@ import type { NodeMcpRequestHandler } from '@modelcontextprotocol/node'
 import { describe, expect, test } from 'vitest'
 
 import {
+  API_TOKEN_REQUIRED_MSG,
   applyClientApiKey,
   handleMcpRequest,
   routeRequest,
@@ -28,7 +29,7 @@ function reqWith(authorization?: string | undefined): AuthenticatedRequest {
 
 test('applyClientApiKey forwards a Bearer token onto req.auth', () => {
   const req = reqWith('Bearer sk-abc')
-  applyClientApiKey(req)
+  expect(applyClientApiKey(req)).toBe(true)
   expect(req.auth?.token).toBe('sk-abc')
   expect(req.auth?.clientId).toBe('socket-api-key')
 })
@@ -39,18 +40,30 @@ test('applyClientApiKey is case-insensitive on the scheme', () => {
   expect(req.auth?.token).toBe('sk-xyz')
 })
 
+test('applyClientApiKey rejects extra text after the token', () => {
+  for (const header of ['Bearer sk-abc extra', 'Bearer sk-abc sk-def']) {
+    const req = reqWith(header)
+    expect(applyClientApiKey(req)).toBe(false)
+    expect(req.auth).toBeUndefined()
+  }
+})
+
 test('applyClientApiKey ignores a missing Authorization header', () => {
   const req = reqWith()
-  applyClientApiKey(req)
+  expect(applyClientApiKey(req)).toBe(false)
   expect(req.auth).toBeUndefined()
 })
 
 test('applyClientApiKey ignores a non-bearer scheme', () => {
   const exampleCredentials = Buffer.from('example:example').toString('base64')
   const req = reqWith(`Basic ${exampleCredentials}`)
-  applyClientApiKey(req)
+  expect(applyClientApiKey(req)).toBe(false)
   expect(req.auth).toBeUndefined()
 })
+
+// The caller's own Socket API token. With OAuth off, a request to `/` without
+// one is refused before the MCP handler.
+const CLIENT_AUTH = { authorization: 'Bearer test-api-key' }
 
 function throwingMcpHandler(message: string): NodeMcpRequestHandler {
   return () => Promise.reject(new Error(message))
@@ -181,7 +194,11 @@ describe('routeRequest', () => {
       plainReq({
         url: '/',
         method: 'GET',
-        headers: { origin: 'https://claude.ai', host: 'mcp.socket.dev' },
+        headers: {
+          origin: 'https://claude.ai',
+          host: 'mcp.socket.dev',
+          ...CLIENT_AUTH,
+        },
       }),
       res,
       3000,
@@ -232,7 +249,7 @@ describe('routeRequest', () => {
       plainReq({
         url: '/',
         method: 'PUT',
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', ...CLIENT_AUTH },
       }),
       res,
       3000,
@@ -249,7 +266,7 @@ describe('routeRequest', () => {
       plainReq({
         url: '/',
         method: 'GET',
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', ...CLIENT_AUTH },
       }),
       res,
       3000,
@@ -263,7 +280,12 @@ describe('routeRequest', () => {
   test('dispatches a session-teardown request to the MCP handler', async () => {
     const { res } = makeRes()
     const { calls, handler } = recordingMcpHandler()
-    await routeRequest(handler, bodyReq('', { method: 'DELETE' }), res, 3000)
+    await routeRequest(
+      handler,
+      bodyReq('', { method: 'DELETE', headers: CLIENT_AUTH }),
+      res,
+      3000,
+    )
     expect(calls[0]!.method).toBe('DELETE')
     expect(calls).toHaveLength(1)
   })
@@ -274,7 +296,9 @@ describe('routeRequest', () => {
     // No prior initialize, no Mcp-Session-Id — the stateless contract.
     await routeRequest(
       handler,
-      bodyReq('{"jsonrpc":"2.0","method":"tools/list","id":1}'),
+      bodyReq('{"jsonrpc":"2.0","method":"tools/list","id":1}', {
+        headers: CLIENT_AUTH,
+      }),
       res,
       3000,
     )
@@ -289,7 +313,12 @@ describe('routeRequest', () => {
   test('answers a POST with malformed JSON with 400 and a parse error', async () => {
     const { captured, res } = makeRes()
     const { calls, handler } = recordingMcpHandler()
-    await routeRequest(handler, bodyReq('not json at all'), res, 3000)
+    await routeRequest(
+      handler,
+      bodyReq('not json at all', { headers: CLIENT_AUTH }),
+      res,
+      3000,
+    )
     expect(captured.statusCode).toBe(400)
     expect(JSON.parse(captured.body!).error.code).toBe(-32_700)
     expect(calls).toHaveLength(0)
@@ -307,6 +336,26 @@ describe('routeRequest', () => {
       3000,
     )
     expect(calls[0]!.auth?.token).toBe('sktsec_t_example')
+  })
+
+  test('challenges a request without a Socket API key and never reaches the handler', async () => {
+    const { captured, res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      bodyReq(
+        '{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}',
+      ),
+      res,
+      3000,
+    )
+    expect(captured.statusCode).toBe(401)
+    expect(captured.headers['WWW-Authenticate']).toBe('Bearer')
+    expect(JSON.parse(captured.body!)).toEqual({
+      error: 'invalid_request',
+      error_description: API_TOKEN_REQUIRED_MSG,
+    })
+    expect(calls).toHaveLength(0)
   })
 })
 

@@ -57,9 +57,9 @@ Add the server:
 codex mcp add socket-mcp --url https://mcp.socket.dev/
 ```
 
-Codex starts sign-in during this command. You may see an `invalid_scope` page before Codex automatically retries with the three MCP read permissions. Complete the browser authorization on the retry.
+Codex starts sign-in during this command and asks for the scopes the server advertises. You may see an `invalid_scope` page before Codex automatically retries with the three MCP read permissions. Complete the browser authorization on the retry.
 
-To avoid that initial error page, you can instead add the server directly to `~/.codex/config.toml`:
+Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list all three scopes, and update the list whenever Socket MCP adds a scope:
 
 ```toml
 [mcp_servers.socket-mcp]
@@ -67,9 +67,11 @@ url = "https://mcp.socket.dev/"
 scopes = ["packages:list", "alerts:list", "threat-feed:list"]
 ```
 
-Then run:
+If Codex reports `403 insufficient_scope`, clear the token, remove the `scopes` line from `[mcp_servers.socket-mcp]` in `~/.codex/config.toml`, and sign in again:
 
 ```sh
+codex mcp logout socket-mcp
+# delete `scopes = [...]` under [mcp_servers.socket-mcp] in ~/.codex/config.toml
 codex mcp login socket-mcp
 ```
 

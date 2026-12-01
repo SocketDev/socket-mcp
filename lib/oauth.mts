@@ -102,7 +102,7 @@ export async function authenticateRequest(
 
   // `authHeader` is trimmed and non-empty, so splitting on whitespace always
   // yields a non-empty first element.
-  const { 0: type, 1: token } = authHeader.split(/\s+/u)
+  const { 0: type, 1: token, 2: extra } = authHeader.split(/\s+/u)
   if (type!.toLowerCase() !== 'bearer') {
     writeOAuthChallenge(
       res,
@@ -112,7 +112,9 @@ export async function authenticateRequest(
     )
     return { ok: false }
   }
-  if (!token) {
+  // Exactly one credential may follow the scheme: extra text after the token
+  // is malformed, not ignored.
+  if (!token || extra !== undefined) {
     writeOAuthError(
       res,
       401,

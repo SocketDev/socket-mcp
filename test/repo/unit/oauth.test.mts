@@ -293,6 +293,26 @@ test('authenticateRequest rejects a Bearer scheme with no token as invalid_reque
   })
 })
 
+test('authenticateRequest rejects extra text after the token without introspecting', async () => {
+  // No discovery or introspection mock: reaching either would fail the case.
+  for (const header of ['Bearer good-token extra', 'Bearer a b c']) {
+    const captured = makeMockResponse()
+    const result = await authenticateRequest(
+      makeRequest(header),
+      captured.res,
+      resourceBaseUrl,
+      makeConfig(),
+    )
+    expect(result.ok).toBe(false)
+    assertOAuthError(captured, resourceMetadataUrl, {
+      status: 401,
+      error: 'invalid_request',
+      errorDescription:
+        "Invalid Authorization header format, expected 'Bearer TOKEN'",
+    })
+  }
+})
+
 test('authenticateRequest matches the Bearer scheme case-insensitively', async () => {
   // A lowercase scheme with no token is still a malformed Bearer request, not
   // an unsupported scheme, so it keeps its error code.

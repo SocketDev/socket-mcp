@@ -9,6 +9,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import {
   createSocketMcpCliDeps,
+  HTTP_API_TOKEN_AUTH_MSG,
   INCOMPLETE_OAUTH_CONFIG_MSG,
   logStdioTransportError,
   reportSocketMcpStartupFailure,
@@ -21,6 +22,7 @@ import { logger } from '../../../lib/logger.mts'
 // What startup did with the deps it was handed.
 interface Recorded {
   errorReporting: ErrorReportingConfig[]
+  httpHosts: Array<string | undefined>
   httpPorts: number[]
   prompted: number
   staticKeys: Array<{ key: string; shared: boolean | undefined }>
@@ -35,6 +37,7 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
 } {
   const recorded: Recorded = {
     errorReporting: [],
+    httpHosts: [],
     httpPorts: [],
     prompted: 0,
     staticKeys: [],
@@ -45,6 +48,7 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
     apiToken: 'static-token',
     argv: ['node', 'socket-mcp'],
     envHttpMode: false,
+    host: undefined,
     loadOAuthMetadata: () => Promise.resolve({}),
     port: 3000,
     promptForApiKey: () => {
@@ -66,8 +70,9 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
       recorded.errorReporting.push(config)
       return Promise.resolve()
     },
-    startHttpServer: port => {
+    startHttpServer: (port, host) => {
       recorded.httpPorts.push(port)
+      recorded.httpHosts.push(host)
     },
   }
   return { deps: { ...base, ...overrides }, recorded }
@@ -207,6 +212,15 @@ describe('transport selection', () => {
     expect(recorded.httpPorts).toEqual([8080])
   })
 
+  test('passes MCP_HOST through as the bind address', async () => {
+    const { deps, recorded } = recordingDeps({
+      envHttpMode: true,
+      host: '127.0.0.1',
+    })
+    await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+    expect(recorded.httpHosts).toEqual(['127.0.0.1'])
+  })
+
   test('reports the failure and exits 1 when the stdio transport throws', async () => {
     const { deps } = recordingDeps({
       serveStdio: () => {
@@ -285,6 +299,35 @@ describe('auth preconditions', () => {
     expect(recorded.prompted).toBe(0)
     expect(recorded.staticKeys).toEqual([{ key: '', shared: true }])
     expect(recorded.httpPorts).toEqual([3000])
+  })
+
+  test('tells the operator how clients authenticate when HTTP runs without OAuth', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => logger)
+    try {
+      const { deps } = recordingDeps({ envHttpMode: true })
+      await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+      expect(info).toHaveBeenCalledWith(HTTP_API_TOKEN_AUTH_MSG)
+    } finally {
+      info.mockRestore()
+    }
+    expect(HTTP_API_TOKEN_AUTH_MSG).toContain("'Authorization: Bearer <token>'")
+    expect(HTTP_API_TOKEN_AUTH_MSG).toContain('401')
+    expect(HTTP_API_TOKEN_AUTH_MSG).toContain('SOCKET_OAUTH_ISSUER')
+  })
+
+  test('skips the API-token auth message when OAuth is serving the auth', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => logger)
+    try {
+      const { deps } = recordingDeps({
+        anyOAuthConfig: true,
+        envHttpMode: true,
+        setOauthEnabled: () => ({ issuer: 'https://issuer.example.test' }),
+      })
+      await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+      expect(info).not.toHaveBeenCalledWith(HTTP_API_TOKEN_AUTH_MSG)
+    } finally {
+      info.mockRestore()
+    }
   })
 
   test('exits 1 when OAuth metadata discovery fails', async () => {

@@ -349,16 +349,6 @@ describe('handleDepscore', () => {
     nock.enableNetConnect()
   })
 
-  test('returns AUTH_REQUIRED when no token is resolvable', async () => {
-    const result = await handleDepscore(
-      [{ depname: 'express', version: '4.18.2' }],
-      undefined,
-      undefined,
-    )
-    expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(/Authentication is required/)
-  })
-
   test('renders a single-document JSON response', async () => {
     nock(API)
       .post('/v0/purl')
@@ -599,16 +589,32 @@ describe('depscore tool spec', () => {
     nock.enableNetConnect()
   })
 
-  test('handler delegates to handleDepscore', async () => {
+  test('handler delegates to handleDepscore with the resolved token', async () => {
     nock.disableNetConnect()
+    // The header matcher is the assertion: the request matches only when the
+    // handler sends the token `tools/call` resolved, never a fallback.
+    nock(API)
+      .matchHeader('authorization', 'Bearer caller-token')
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        JSON.stringify({
+          type: 'npm',
+          name: 'x',
+          version: '2.0.0',
+          score: { overall: 0.5 },
+        }),
+        { 'content-type': 'application/json' },
+      )
     const spec = defineDepscoreTool()
     expect(spec.name).toBe('depscore')
     const result = await spec.handler(
       { packages: [{ depname: 'x', version: '2.0.0' }] },
-      {},
+      { accessToken: 'caller-token' },
     )
-    // No token in extra and no static key -> AUTH_REQUIRED.
-    expect(result.isError).toBe(true)
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toMatch(/pkg:npm\/x@2.0.0/)
   })
 
   test('requires only depname on a packages[] entry', () => {
@@ -642,7 +648,7 @@ describe('depscore tool spec', () => {
 
     const result = await defineDepscoreTool().handler(
       { packages: [{ depname: 'lodash' }] },
-      { authInfo: { token: 'tok' } },
+      { accessToken: 'tok' },
     )
     expect(result.isError).toBeUndefined()
     expect(result.content[0]!.text).toMatch(/pkg:npm\/lodash@4.17.21/)

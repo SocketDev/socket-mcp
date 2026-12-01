@@ -13,6 +13,7 @@ import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import {
   getMcpHttpMode,
+  getMcpHost,
   getMcpPort,
   getSocketApiToken,
   getSocketMcpSentryDsn,
@@ -46,6 +47,7 @@ export interface SocketMcpCliDeps {
   readonly apiToken: string | undefined
   readonly argv: readonly string[]
   readonly envHttpMode: boolean
+  readonly host: string | undefined
   readonly loadOAuthMetadata: () => Promise<unknown>
   readonly port: number
   readonly promptForApiKey: () => Promise<string>
@@ -69,6 +71,12 @@ export interface SocketMcpCliDeps {
 export const INCOMPLETE_OAUTH_CONFIG_MSG =
   'Incomplete OAuth configuration for HTTP mode. Set SOCKET_OAUTH_ISSUER, SOCKET_OAUTH_INTROSPECTION_CLIENT_ID, and SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET together.'
 
+// Logged when HTTP mode starts with OAuth off: every MCP request must carry
+// the caller's own Socket API token, so say how a client authenticates and
+// how to switch the deployment to OAuth instead.
+export const HTTP_API_TOKEN_AUTH_MSG =
+  "OAuth is off: every MCP request must send the caller's own Socket API token as 'Authorization: Bearer <token>'. Requests without one get 401. SOCKET_API_TOKEN is never used on a caller's behalf. To sign clients in with OAuth instead, set SOCKET_OAUTH_ISSUER, SOCKET_OAUTH_INTROSPECTION_CLIENT_ID and SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET."
+
 // Snapshot the real environment and wire the real effects. Reading the env
 // here rather than inside `runSocketMcpCli` is what lets a test drive startup
 // without touching `process.env`.
@@ -78,6 +86,7 @@ export function createSocketMcpCliDeps(): SocketMcpCliDeps {
     apiToken: getSocketApiToken(),
     argv: process.argv,
     envHttpMode: getMcpHttpMode(),
+    host: getMcpHost(),
     loadOAuthMetadata,
     port: getMcpPort(),
     promptForApiKey: getApiKeyInteractively,
@@ -215,7 +224,10 @@ export async function runSocketMcpCli(deps: SocketMcpCliDeps): Promise<number> {
         tracesSampleRate: deps.sentryTracesSampleRate,
       })
     }
-    deps.startHttpServer(deps.port)
+    if (!oauthResult) {
+      logger.info(HTTP_API_TOKEN_AUTH_MSG)
+    }
+    deps.startHttpServer(deps.port, deps.host)
     return 0
   }
 
