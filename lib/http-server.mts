@@ -49,9 +49,9 @@ export class PayloadTooLargeError extends Error {
 // Non-OAuth HTTP mode: forward a client-supplied Socket API key (sent as
 // `Authorization: Bearer <token>`) to the tool layer via `req.auth`, so
 // per-tenant tools act on the caller's behalf instead of the deploy's static
-// key. A missing or malformed header leaves `req.auth` unset, which makes
-// per-tenant tools return AUTH_REQUIRED while public tools (depscore) still
-// fall back to the static key.
+// key. A missing or malformed header leaves `req.auth` unset, and every tool
+// call then answers AUTH_REQUIRED: the deploy's static key is never used on a
+// caller's behalf.
 export function applyClientApiKey(req: AuthenticatedRequest): void {
   const authHeader = getRequestHeaderValue(req.headers.authorization).trim()
   if (!authHeader) {

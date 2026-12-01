@@ -355,22 +355,20 @@ describe('tool calls that fail on the server side', () => {
     })
   })
 
-  test('a rejected deploy token on an anonymous call is reported', async () => {
-    nock(SOCKET_API).post('/v0/purl').query(true).reply(401, BODY_CANARY)
+  test('an anonymous call never reaches upstream on the deploy token and sends no event', async () => {
+    const upstream = nock(SOCKET_API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(401, BODY_CANARY)
     const res = await postToolCall('depscore', {
       packages: [{ depname: PACKAGE_NAME, ecosystem: 'npm', version: '1.0.0' }],
     })
-    await res.text()
+    expect(await res.text()).toContain('Authentication is required')
 
-    const events = await recordedEvents()
-    expect(events).toHaveLength(1)
-    expect(events[0]!.tags).toMatchObject({
-      'auth.outcome': 'operator_denied',
-      'failure.cause': 'upstream_denied',
-      'mcp.tool': 'depscore',
-      'tool.outcome': 'denied',
-      'upstream.status': '401',
-    })
+    // The caller sent no token, so depscore must not fall back to the
+    // deployment's shared one: the upstream interceptor stays unused.
+    expect(upstream.isDone()).toBe(false)
+    expect(await recordedEvents()).toHaveLength(0)
     expect(envelopes.join('\n')).not.toContain(DEPLOY_TOKEN)
   })
 

@@ -6,8 +6,7 @@ import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
 
-const withToken: ToolHandlerExtra = { authInfo: { token: 'tok' } }
-const noToken: ToolHandlerExtra = {}
+const withToken: ToolHandlerExtra = { accessToken: 'tok' }
 
 beforeEach(() => {
   nock.disableNetConnect()
@@ -19,12 +18,6 @@ afterEach(() => {
 })
 
 describe('organizations tool handler', () => {
-  test('returns AUTH_REQUIRED when no token is resolvable', async () => {
-    const result = await defineOrganizationsTool().handler({}, noToken)
-    expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(/Authentication is required/)
-  })
-
   test('renders the fetched organizations as pretty JSON', async () => {
     nock(API)
       .get('/v0/organizations')

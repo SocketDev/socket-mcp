@@ -6,8 +6,7 @@ import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
 
-const withToken: ToolHandlerExtra = { authInfo: { token: 'tok' } }
-const noToken: ToolHandlerExtra = {}
+const withToken: ToolHandlerExtra = { accessToken: 'tok' }
 
 beforeEach(() => {
   nock.disableNetConnect()
@@ -19,15 +18,6 @@ afterEach(() => {
 })
 
 describe('threat_feed tool handler', () => {
-  test('returns AUTH_REQUIRED when no token is resolvable', async () => {
-    const result = await defineThreatFeedTool().handler(
-      { org_slug: 'my-org' },
-      noToken,
-    )
-    expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(/Authentication is required/)
-  })
-
   test('forwards filters and renders the response', async () => {
     nock(API)
       .matchHeader('authorization', 'Bearer tok')

@@ -11,12 +11,8 @@ import { getSocketApiUrl } from './env.mts'
 import { buildSocketHeaders } from './http.mts'
 import { logger } from './logger.mts'
 import { buildPurl } from './purl.mts'
-import {
-  markToolOutcome,
-  markUpstreamHttpOutcome,
-  UpstreamHttpError,
-} from './tool-outcome.mts'
-import { AUTH_REQUIRED_MSG, errorResult, resolveAuthToken } from './server.mts'
+import { markUpstreamHttpOutcome, UpstreamHttpError } from './tool-outcome.mts'
+import { errorResult } from './server.mts'
 import type { ToolErrorResult, ToolOkResult } from './server.mts'
 import { buildSocketReportUrl } from './socket-url.mts'
 import { defineToolSchema } from './tool-validation.mts'
@@ -35,7 +31,9 @@ export interface DepscoreAlertTypeMetadata {
 }
 
 export interface DepscoreRequestOptions {
-  accessTokenFromAuth?: string | undefined
+  // The caller's token, resolved by `tools/call`. depscore has no anonymous
+  // path: it never falls back to the deployment's shared token.
+  accessToken: string
   platform?: string | undefined
   userAgent?: string | undefined
 }
@@ -149,7 +147,7 @@ export function defineDepscoreTool(): ValidatedToolSpec {
       const platform = args['platform'] as string | undefined
       return handleDepscoreRequest(packages, {
         platform,
-        accessTokenFromAuth: extra.authInfo?.token,
+        accessToken: extra.accessToken,
         userAgent: extra.userAgent,
       })
     },
@@ -317,9 +315,9 @@ export function formatScoreLine(
 export async function handleDepscore(
   packages: DepscorePackageInput[],
   platform: string | undefined,
-  accessTokenFromAuth: string | undefined,
+  accessToken: string,
 ): Promise<ToolOkResult | ToolErrorResult> {
-  return handleDepscoreRequest(packages, { platform, accessTokenFromAuth })
+  return handleDepscoreRequest(packages, { platform, accessToken })
 }
 
 export async function handleDepscoreRequest(
@@ -327,17 +325,11 @@ export async function handleDepscoreRequest(
   config: DepscoreRequestOptions,
 ): Promise<ToolOkResult | ToolErrorResult> {
   config = { __proto__: null, ...config } as DepscoreRequestOptions
-  const { accessTokenFromAuth, platform, userAgent } = config
+  const { accessToken, platform, userAgent } = config
   logger.info(
     { tool: 'depscore', packageCount: Math.min(packages.length, 10_000) },
     'request received',
   )
-  const accessToken = resolveAuthToken(accessTokenFromAuth)
-  if (!accessToken) {
-    logger.error({ tool: 'depscore' }, 'authentication required')
-    return markToolOutcome(errorResult(AUTH_REQUIRED_MSG), 'denied')
-  }
-
   const components = buildPackageComponents(packages)
 
   let response

@@ -14,8 +14,7 @@ import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
 const API = 'https://api.socket.dev'
 const BLOB_HOST = 'https://socketusercontent.com'
 
-const withToken: ToolHandlerExtra = { authInfo: { token: 'tok' } }
-const noToken: ToolHandlerExtra = {}
+const withToken: ToolHandlerExtra = { accessToken: 'tok' }
 
 function fileListPath(purl: string): string {
   return `/v0/purl/file-list/${encodeURIComponent(purl)}`
@@ -79,15 +78,6 @@ describe('package_files tool description', () => {
 })
 
 describe('package_files tool handler', () => {
-  test('returns AUTH_REQUIRED when no token is resolvable', async () => {
-    const result = await definePackageFilesTool().handler(
-      { depname: 'lodash', version: '4.17.21' },
-      noToken,
-    )
-    expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(/Authentication is required/)
-  })
-
   test('renders the file tree with a header on success', async () => {
     nock(API)
       .get(fileListPath('pkg:npm/lodash@4.17.21'))

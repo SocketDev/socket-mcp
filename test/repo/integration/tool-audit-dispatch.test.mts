@@ -7,6 +7,7 @@ import path from 'node:path'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
+import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import {
@@ -119,6 +120,8 @@ async function withLinkedClient(
 
 describe('MCP dispatch audit over linked SDK transport', () => {
   test('classifies an invalid regex without fetching a blob', async () => {
+    // stdio's static key is the local user's own credential.
+    setStaticApiKey('synthetic_local_user_key')
     await withLinkedClient(
       () => createConfiguredServer(undefined, 'stdio'),
       async client => {
@@ -237,31 +240,31 @@ describe('MCP dispatch audit over real HTTP transport', () => {
     endpoint = `http://127.0.0.1:${port}/`
   })
 
-  test('uses anonymous or bearer identity from the real HTTP request context', async () => {
-    const postCall = async (
-      id: number,
-      name: string,
-      args: Record<string, unknown>,
-      token?: string,
-    ) =>
-      await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json, text/event-stream',
-          'content-type': 'application/json',
-          'mcp-method': 'tools/call',
-          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
-          'mcp-name': name,
-          ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id,
-          method: 'tools/call',
-          params: { name, arguments: args, _meta: MODERN_META },
-        }),
-      })
+  const postCall = async (
+    id: number,
+    name: string,
+    args: Record<string, unknown>,
+    token?: string,
+  ) =>
+    await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        'mcp-method': 'tools/call',
+        'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+        'mcp-name': name,
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name, arguments: args, _meta: MODERN_META },
+      }),
+    })
 
+  test('uses anonymous or bearer identity from the real HTTP request context', async () => {
     const anonymousResponse = await postCall(0, 'does-not-exist', {})
     expect(
       anonymousResponse.status,
@@ -307,4 +310,44 @@ describe('MCP dispatch audit over real HTTP transport', () => {
       identity: { kind: 'anonymous' },
     })
   })
+
+  // depscore, package_file_contents and package_file_grep used to run for a
+  // caller with no token: depscore on the deploy's shared key, the blob tools
+  // with no credential at all. Each is now refused before its handler runs.
+  test.each([
+    {
+      name: 'depscore',
+      args: { packages: [{ depname: 'synthetic-package', version: '1.0.0' }] },
+    },
+    { name: 'package_file_contents', args: { hash: 'synthetic_blob_hash' } },
+    {
+      name: 'package_file_grep',
+      args: { hash: 'synthetic_blob_hash', pattern: 'synthetic' },
+    },
+  ])(
+    'refuses an anonymous $name call before any upstream request',
+    async ({ name, args }) => {
+      // A handler that ran would reach the Socket API or the blob host; with
+      // outbound requests blocked it would answer a connection error, not
+      // AUTH_REQUIRED.
+      nock.disableNetConnect()
+      nock.enableNetConnect(/^127\.0\.0\.1(?::\d+)?$/u)
+      try {
+        const response = await postCall(3, name, args)
+        expect(response.status).toBe(200)
+        const body = await response.text()
+        expect(body).toContain('Authentication is required')
+        expect(body).toContain('"isError":true')
+        expect(readEvents()).toHaveLength(1)
+        expect(readEvents()[0]).toMatchObject({
+          tool: name,
+          outcome: 'denied',
+          identity: { kind: 'anonymous' },
+        })
+      } finally {
+        nock.cleanAll()
+        nock.enableNetConnect()
+      }
+    },
+  )
 })

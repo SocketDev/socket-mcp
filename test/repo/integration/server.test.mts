@@ -14,7 +14,6 @@ import {
   getMcpRequestUserAgent,
   getStaticApiKey,
   resolveAuthToken,
-  resolveScopedAuthToken,
   setStaticApiKey,
   toToolHandlerExtra,
 } from '../../../lib/server.mts'
@@ -52,37 +51,27 @@ afterEach(() => {
 })
 
 test('resolveAuthToken prefers the per-request token', () => {
-  setStaticApiKey('static-key', { shared: true })
-  expect(resolveAuthToken('req-token')).toBe('req-token')
+  setStaticApiKey('operator-key', { shared: true })
+  expect(resolveAuthToken('caller-token')).toBe('caller-token')
 })
 
-test('resolveAuthToken falls back to the static key for public data', () => {
-  setStaticApiKey('static-key', { shared: true })
-  expect(resolveAuthToken(undefined)).toBe('static-key')
+test('resolveAuthToken uses the static key in stdio mode (user-owned)', () => {
+  setStaticApiKey('user-key', { shared: false })
+  expect(resolveAuthToken(undefined)).toBe('user-key')
+})
+
+test('resolveAuthToken refuses a shared deploy key in HTTP mode', () => {
+  setStaticApiKey('operator-key', { shared: true })
+  expect(resolveAuthToken(undefined)).toBeUndefined()
 })
 
 test('resolveAuthToken returns undefined when nothing is set', () => {
   expect(resolveAuthToken(undefined)).toBeUndefined()
 })
 
-test('resolveScopedAuthToken prefers the per-request token', () => {
-  setStaticApiKey('operator-key', { shared: true })
-  expect(resolveScopedAuthToken('caller-token')).toBe('caller-token')
-})
-
-test('resolveScopedAuthToken uses the static key in stdio mode (user-owned)', () => {
-  setStaticApiKey('user-key', { shared: false })
-  expect(resolveScopedAuthToken(undefined)).toBe('user-key')
-})
-
-test('resolveScopedAuthToken refuses a shared deploy key in HTTP mode', () => {
-  setStaticApiKey('operator-key', { shared: true })
-  expect(resolveScopedAuthToken(undefined)).toBeUndefined()
-})
-
 test('setStaticApiKey defaults shared to false', () => {
   setStaticApiKey('user-key')
-  expect(resolveScopedAuthToken(undefined)).toBe('user-key')
+  expect(resolveAuthToken(undefined)).toBe('user-key')
 })
 
 test('getStaticApiKey returns the most recently set value', () => {
@@ -215,22 +204,16 @@ describe('createConfiguredServer', () => {
 })
 
 describe('toToolHandlerExtra', () => {
-  test('forwards the HTTP transport authInfo to the tool layer', () => {
-    const authInfo = { token: 'tok', clientId: 'c', scopes: [] }
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double / fixture cast: the mock provides only the members the code under test touches.
-    const ctx = { http: { authInfo } } as unknown as Parameters<
-      typeof toToolHandlerExtra
-    >[0]
-    expect(toToolHandlerExtra(ctx, 'socket-mcp/test')).toEqual({
-      authInfo,
+  test('hands the tool layer the resolved token and user agent', () => {
+    expect(toToolHandlerExtra('tok', 'socket-mcp/test')).toEqual({
+      accessToken: 'tok',
       userAgent: 'socket-mcp/test',
     })
   })
 
-  test('hands stdio callers the MCP user agent without auth info', () => {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double / fixture cast: the mock provides only the members the code under test touches.
-    const ctx = {} as unknown as Parameters<typeof toToolHandlerExtra>[0]
-    expect(toToolHandlerExtra(ctx)).toMatchObject({
+  test('defaults to the MCP user agent', () => {
+    expect(toToolHandlerExtra('tok')).toMatchObject({
+      accessToken: 'tok',
       userAgent: expect.stringMatching(/^socket-mcp\//u),
     })
   })

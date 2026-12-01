@@ -55,14 +55,15 @@ export interface ToolAnnotations {
 }
 
 /**
- * Per-request context the handler receives. `authInfo.token` carries the
- * per-request OAuth bearer (HTTP mode); stdio mode receives `undefined` and
- * falls back to the boot-time static key inside the tool body. The `unknown`
- * extras come from the SDK's pre-built `CallToolRequestSchema` and aren't read
- * by socket-mcp tools today.
+ * Per-request context the handler receives. `accessToken` is the token
+ * `tools/call` resolved for this caller — the request's bearer in HTTP mode,
+ * the local user's own credential in stdio mode. A call with no token never
+ * reaches a handler, so every tool can rely on it. The `unknown` extras come
+ * from the SDK's pre-built `CallToolRequestSchema` and aren't read by
+ * socket-mcp tools today.
  */
 export interface ToolHandlerExtra {
-  authInfo?: { token?: string | undefined } | undefined
+  accessToken: string
   userAgent?: string | undefined
   [key: string]: unknown
 }

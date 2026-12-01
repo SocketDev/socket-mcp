@@ -4,11 +4,7 @@ import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import { logger } from './logger.mts'
 import { fetchOrganizations } from './organizations.mts'
-import {
-  authRequiredResult,
-  resolveScopedAuthToken,
-  SOCKET_API_BASE_URL,
-} from './server.mts'
+import { SOCKET_API_BASE_URL } from './server.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
@@ -32,16 +28,11 @@ export function defineOrganizationsTool(): ValidatedToolSpec {
     },
     async handler(_args, extra) {
       logger.info({ tool: 'organizations' }, 'tool invoked')
-      const accessToken = resolveScopedAuthToken(extra.authInfo?.token)
-      if (!accessToken) {
-        logger.error({ tool: 'organizations' }, 'authentication required')
-        return authRequiredResult()
-      }
       try {
         const data = await fetchOrganizations({
           baseUrl: SOCKET_API_BASE_URL,
           userAgent: resolveMcpUserAgent(extra.userAgent),
-          authToken: accessToken,
+          authToken: extra.accessToken,
         })
         return {
           __proto__: null,
