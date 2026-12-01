@@ -187,6 +187,12 @@ Reuse saved authorization while it remains valid. If a browser reports connectio
 
 See the [self-hosted server instructions](docs/commands.md#self-hosted-server) for installation, stdio and HTTP setup, environment variables, and OAuth configuration.
 
+> [!WARNING]
+> **Breaking change (next release, after 0.6.0): the HTTP server no longer serves anonymous requests.** With OAuth off, every MCP request (`initialize`, `tools/list` and every tool call, `depscore` included) must carry the caller's own Socket API token as `Authorization: Bearer <token>`. A request without one gets `401`. The server's own `SOCKET_API_TOKEN` is never used on a caller's behalf, so anonymous clients that relied on it for package scoring must now send their own token. Local stdio is unchanged.
+
+> [!IMPORTANT]
+> **A shared or hosted deployment must enable OAuth.** Set `SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID` and `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET` together. Clients then sign in through their MCP client's OAuth flow, and an anonymous request gets `401` with a `WWW-Authenticate` challenge that points at the server's OAuth metadata. Without OAuth, the server runs in raw API-token mode and offers no sign-in. The public server at `https://mcp.socket.dev/` runs with OAuth enabled.
+
 ## Usage
 
 Once installed, ask your AI assistant questions like:
