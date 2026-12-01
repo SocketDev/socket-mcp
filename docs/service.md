@@ -163,7 +163,9 @@ Search a single file from a package for lines matching a JavaScript regular expr
 
 ### Authentication for organization-scoped tools
 
-The tools that call the Socket API need credentials. `depscore`, `organizations`, `alerts`, `threat_feed`, and `package_files` use a Socket API token. `package_file_contents` and `package_file_grep` use a blob hash and do not take a token.
+The hosted server at `https://mcp.socket.dev/` has no anonymous mode: every request, `initialize` included, needs an OAuth access token, and that covers every tool. A request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request. See [HTTP mode with OAuth](#authentication-for-organization-scoped-tools) below.
+
+In a self-hosted process, `depscore`, `organizations`, `alerts`, `threat_feed`, and `package_files` use a Socket API token. `package_file_contents` and `package_file_grep` read by blob hash and do not send a token upstream; on an OAuth-enabled HTTP deployment the request still needs an access token to reach them.
 
 How the server resolves a token depends on the transport:
 
