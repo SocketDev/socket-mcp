@@ -187,6 +187,8 @@ Reuse saved authorization while it remains valid. If a browser reports connectio
 
 See the [self-hosted server instructions](docs/commands.md#self-hosted-server) for installation, stdio and HTTP setup, environment variables, and OAuth configuration.
 
+HTTP mode listens on `127.0.0.1` only. To accept connections from other machines, pass `--host 0.0.0.0` or set `MCP_HOST=0.0.0.0`, and enable OAuth first if other people will connect.
+
 > [!WARNING]
 > **After 0.6.0, self-hosted HTTP clients must authenticate every MCP request.** With OAuth off, configure each client to send its own Socket API token as `Authorization: Bearer <token>`, starting with `initialize`. Requests without it return `401`, even when the server has `SOCKET_API_TOKEN` set. Local stdio setup is unchanged.
 
