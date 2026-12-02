@@ -49,8 +49,13 @@ export function getMcpPort(): number {
   return envInt('MCP_PORT') ?? 3000
 }
 
-// Unset keeps Node's default of listening on every interface, which deployed
-// servers rely on. Set it (for example to 127.0.0.1) to bind one address.
+// HTTP mode binds loopback unless the operator opts in to another address,
+// so a local `--http` server is not reachable from the network by default.
+export const DEFAULT_MCP_HOST = '127.0.0.1'
+
+// The raw MCP_HOST value, undefined when unset. The CLI resolves the bind
+// address from `--host`, then this, then `DEFAULT_MCP_HOST`. Set it to
+// 0.0.0.0 (or ::) to listen on every interface.
 export function getMcpHost(): string | undefined {
   return envString('MCP_HOST')
 }

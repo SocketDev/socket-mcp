@@ -12,6 +12,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import {
+  DEFAULT_MCP_HOST,
   getMcpHttpMode,
   getMcpHost,
   getMcpPort,
@@ -47,6 +48,8 @@ export interface SocketMcpCliDeps {
   readonly apiToken: string | undefined
   readonly argv: readonly string[]
   readonly envHttpMode: boolean
+  // MCP_HOST, undefined when unset. `--host` overrides it; with neither, HTTP
+  // mode binds `DEFAULT_MCP_HOST` (loopback).
   readonly host: string | undefined
   readonly loadOAuthMetadata: () => Promise<unknown>
   readonly port: number
@@ -103,6 +106,32 @@ export function createSocketMcpCliDeps(): SocketMcpCliDeps {
   }
 }
 
+export const MISSING_HOST_VALUE_MSG =
+  '--host needs an address, for example `--host 0.0.0.0` to listen on every interface.'
+
+/**
+ * Read `--host <address>` or `--host=<address>` from argv. Answers undefined
+ * when the flag is absent and null when it is present without a value.
+ */
+export function parseHostFlag(
+  argv: readonly string[],
+): string | null | undefined {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!
+    if (arg === '--host') {
+      const value = argv[i + 1]
+      return value === undefined || value === '' || value.startsWith('--')
+        ? null
+        : value
+    }
+    if (arg.startsWith('--host=')) {
+      const value = arg.slice('--host='.length)
+      return value === '' ? null : value
+    }
+  }
+  return undefined
+}
+
 // The stdio transport's `onerror` sink.
 export function logStdioTransportError(error: unknown): void {
   logger.error(`Socket MCP stdio error: ${errorMessage(error)}`)
@@ -153,6 +182,14 @@ export async function runSocketMcpCli(deps: SocketMcpCliDeps): Promise<number> {
   // MCP_HTTP_MODE is the env-driven default; the `--http` CLI flag overrides
   // it.
   const useHttp = deps.envHttpMode || deps.argv.includes('--http')
+
+  // `--host` beats MCP_HOST; with neither, HTTP mode binds loopback only.
+  const hostFlag = parseHostFlag(deps.argv)
+  if (useHttp && hostFlag === null) {
+    logger.error(MISSING_HOST_VALUE_MSG)
+    return 1
+  }
+  const httpHost = hostFlag ?? deps.host ?? DEFAULT_MCP_HOST
 
   // OAuth is an HTTP-mode-only posture, so a truthy result also means
   // `useHttp`.
@@ -227,7 +264,7 @@ export async function runSocketMcpCli(deps: SocketMcpCliDeps): Promise<number> {
     if (!oauthResult) {
       logger.info(HTTP_API_TOKEN_AUTH_MSG)
     }
-    deps.startHttpServer(deps.port, deps.host)
+    deps.startHttpServer(deps.port, httpHost)
     return 0
   }
 

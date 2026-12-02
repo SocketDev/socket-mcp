@@ -12,6 +12,8 @@ import {
   HTTP_API_TOKEN_AUTH_MSG,
   INCOMPLETE_OAUTH_CONFIG_MSG,
   logStdioTransportError,
+  MISSING_HOST_VALUE_MSG,
+  parseHostFlag,
   reportSocketMcpStartupFailure,
   runSocketMcpCli,
 } from '../../../lib/cli.mts'
@@ -212,13 +214,50 @@ describe('transport selection', () => {
     expect(recorded.httpPorts).toEqual([8080])
   })
 
+  test('binds loopback when neither MCP_HOST nor --host is set', async () => {
+    const { deps, recorded } = recordingDeps({ envHttpMode: true })
+    await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+    expect(recorded.httpHosts).toEqual(['127.0.0.1'])
+  })
+
   test('passes MCP_HOST through as the bind address', async () => {
     const { deps, recorded } = recordingDeps({
       envHttpMode: true,
-      host: '127.0.0.1',
+      host: '0.0.0.0',
     })
     await expect(runSocketMcpCli(deps)).resolves.toBe(0)
-    expect(recorded.httpHosts).toEqual(['127.0.0.1'])
+    expect(recorded.httpHosts).toEqual(['0.0.0.0'])
+  })
+
+  test('--host overrides MCP_HOST', async () => {
+    const { deps, recorded } = recordingDeps({
+      argv: ['node', 'socket-mcp', '--http', '--host', '0.0.0.0'],
+      host: '127.0.0.2',
+    })
+    await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+    expect(recorded.httpHosts).toEqual(['0.0.0.0'])
+  })
+
+  test('accepts --host=<address>', async () => {
+    const { deps, recorded } = recordingDeps({
+      argv: ['node', 'socket-mcp', '--http', '--host=::'],
+    })
+    await expect(runSocketMcpCli(deps)).resolves.toBe(0)
+    expect(recorded.httpHosts).toEqual(['::'])
+  })
+
+  test('refuses --host without an address and exits 1', async () => {
+    const { deps, recorded } = recordingDeps({
+      argv: ['node', 'socket-mcp', '--http', '--host'],
+    })
+    const errors = captureErrors()
+    try {
+      await expect(runSocketMcpCli(deps)).resolves.toBe(1)
+      expect(errors.read()).toContain(MISSING_HOST_VALUE_MSG)
+      expect(recorded.httpHosts).toEqual([])
+    } finally {
+      errors.restore()
+    }
   })
 
   test('reports the failure and exits 1 when the stdio transport throws', async () => {
@@ -374,5 +413,22 @@ describe('reportSocketMcpStartupFailure', () => {
       process.exitCode = priorExitCode
       errors.restore()
     }
+  })
+})
+
+describe('parseHostFlag', () => {
+  test('answers undefined when the flag is absent', () => {
+    expect(parseHostFlag(['node', 'socket-mcp', '--http'])).toBeUndefined()
+  })
+
+  test('reads the separate and = forms', () => {
+    expect(parseHostFlag(['--host', '0.0.0.0'])).toBe('0.0.0.0')
+    expect(parseHostFlag(['--host=::1'])).toBe('::1')
+  })
+
+  test('answers null when the value is missing', () => {
+    expect(parseHostFlag(['--host'])).toBeNull()
+    expect(parseHostFlag(['--host='])).toBeNull()
+    expect(parseHostFlag(['--host', '--http'])).toBeNull()
   })
 })
