@@ -12,12 +12,10 @@ import {
 } from '@modelcontextprotocol/server'
 import type { AuthInfo } from '@modelcontextprotocol/server'
 import { errorMessage } from '@socketsecurity/lib/errors/message'
-import { httpRequest } from '@socketsecurity/lib/http-request/request'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { reportServerError } from './error-reporting.mts'
 import {
-  assertSafeHttpUrl,
   getRequestHeaderValue,
   parseJsonObject,
   writeJson,
@@ -34,6 +32,7 @@ import {
 } from './oauth-config.mts'
 import type { OAuthConfig } from './oauth-config.mts'
 import { loadOAuthMetadata } from './oauth-discovery.mts'
+import { safeHttpRequest } from './outbound-http.mts'
 import { getRequiredToolScopes } from './tool-scopes.mts'
 
 export {
@@ -298,13 +297,12 @@ export async function verifyAccessToken(
 
   // The introspection endpoint comes from the issuer's metadata response — a
   // malicious/MITM'd issuer could point it at an internal host. SSRF-guard it
-  // before sending the bearer token there.
-  const introspectionUrl = assertSafeHttpUrl(
-    oauthMetadata.introspection_endpoint,
-    'OAuth introspection_endpoint',
-    ALLOW_LOCAL_OAUTH,
-  ).href
-  const response = await httpRequest(introspectionUrl, {
+  // before sending the bearer token there: the URL, the address it resolves
+  // to (pinned for the connection), and no redirects, since a redirect would
+  // carry the token and the client secret somewhere unvetted.
+  const response = await safeHttpRequest(oauthMetadata.introspection_endpoint, {
+    label: 'OAuth introspection_endpoint',
+    allowLocalhost: ALLOW_LOCAL_OAUTH,
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',

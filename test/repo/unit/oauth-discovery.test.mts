@@ -169,3 +169,17 @@ test('loadOAuthMetadata probes a path-bearing issuer at the path-inserted URL', 
   const metadata = await loadOAuthMetadata(makeConfig({ issuer: tenantIssuer }))
   expect(metadata?.issuer).toBe(tenantIssuer)
 })
+
+test('loadOAuthMetadata refuses a discovery redirect to an internal address', async () => {
+  // SEC-976: the probe used to follow redirects unchecked. Each hop is now
+  // re-vetted, so a 302 to the cloud metadata service fails the probe instead.
+  nock(issuerBaseUrl)
+    .get(oauthWellKnownPath)
+    .reply(302, '', { location: 'http://169.254.169.254/latest/meta-data/' })
+  nock(issuerBaseUrl)
+    .get(openidConfigurationPath)
+    .reply(302, '', { location: 'https://[::ffff:127.0.0.1]/' })
+  await expect(loadOAuthMetadata(makeConfig())).rejects.toThrow(
+    /redirect target resolves to a private\/loopback host and is refused \(link-local\).*redirect target resolves to a private\/loopback host and is refused \(IPv4-mapped loopback\)/s,
+  )
+})
