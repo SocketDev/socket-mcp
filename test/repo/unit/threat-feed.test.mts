@@ -33,7 +33,8 @@ describe('buildThreatFeedQuery', () => {
       ecosystem: 'npm',
     })
     expect(qs.get('per_page')).toBe('30')
-    expect(qs.get('page_cursor')).toBe('c1')
+    expect(qs.get('startAfterCursor')).toBe('c1')
+    expect(qs.has('page_cursor')).toBe(false)
     expect(qs.get('sort')).toBe('created_at')
     expect(qs.get('direction')).toBe('asc')
     expect(qs.get('updated_after')).toBe('2026-01-01T00:00:00Z')

@@ -90,7 +90,7 @@ const threatFeedSchema = defineToolSchema(
       cursor: Type.Optional(
         Type.String({
           description:
-            'Pagination cursor — the `nextPageCursor` from a previous response',
+            'Pagination cursor — the `endCursor` from a previous response',
         }),
       ),
     },
@@ -103,7 +103,7 @@ export function defineThreatFeedTool(): ValidatedToolSpec {
     name: 'threat_feed',
     title: 'Threat Feed Tool',
     description:
-      "Look up items in the Socket organization threat feed with the `threat_feed` tool. Requires `org_slug` — call the `organizations` tool first if you don't have it. Returns recently flagged packages (malware, typosquats, obfuscated code, etc.) along with a `nextPageCursor` for pagination. Use `filter` to narrow the threat category (default `mal` for malware), `ecosystem` to scope to a registry, or `name`/`version` to look up a specific package. Pass the previous response's cursor as `cursor` to fetch the next page.",
+      "Look up items in the Socket organization threat feed with the `threat_feed` tool. Requires `org_slug` — call the `organizations` tool first if you don't have it. Returns recently flagged packages (malware, typosquats, obfuscated code, etc.) along with an `endCursor` for pagination. Use `filter` to narrow the threat category (default `mal` for malware), `ecosystem` to scope to a registry, or `name`/`version` to look up a specific package. Pass the previous response's `endCursor` as `cursor` to fetch the next page.",
     ...threatFeedSchema,
     annotations: {
       readOnlyHint: true,
