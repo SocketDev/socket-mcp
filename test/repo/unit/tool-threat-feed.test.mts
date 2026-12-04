@@ -23,7 +23,7 @@ describe('threat_feed tool handler', () => {
       .matchHeader('authorization', 'Bearer tok')
       .get('/v0/orgs/my-org/threat-feed')
       .query({ filter: 'mal', ecosystem: 'npm' })
-      .reply(200, { results: [{ id: 'a' }], nextPageCursor: 'c2' })
+      .reply(200, { results: [{ id: 'a' }], endCursor: 'c2' })
 
     const result = await defineThreatFeedTool().handler(
       { org_slug: 'my-org', filter: 'mal', ecosystem: 'npm' },
@@ -32,7 +32,7 @@ describe('threat_feed tool handler', () => {
     expect(result.isError).toBeUndefined()
     expect(JSON.parse(result.content[0]!.text)).toEqual({
       results: [{ id: 'a' }],
-      nextPageCursor: 'c2',
+      endCursor: 'c2',
     })
   })
 
@@ -46,13 +46,13 @@ describe('threat_feed tool handler', () => {
         filter: 'typ',
         is_human_reviewed: 'true',
         name: 'reqeusts',
-        page_cursor: 'cursor-2',
+        startAfterCursor: 'cursor-2',
         per_page: '50',
         sort: 'created_at',
         updated_after: '2026-01-01T00:00:00Z',
         version: '1.0.0',
       })
-      .reply(200, { results: [], nextPageCursor: undefined })
+      .reply(200, { results: [], endCursor: undefined })
 
     // The interceptor's query matcher is the assertion: it only matches when
     // every snake_case tool argument reaches its curated query parameter.

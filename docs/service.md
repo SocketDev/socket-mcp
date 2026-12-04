@@ -101,7 +101,7 @@ List the latest security alerts for one Socket organization: supply-chain, vulne
 
 ### threat_feed
 
-Look up items in a Socket organization's threat feed: packages recently flagged as malware, typosquats, obfuscated code, and similar. Backed by `GET /v0/orgs/{org_slug}/threat-feed`. The response carries a `nextPageCursor`; pass it as `cursor` to page forward.
+Look up items in a Socket organization's threat feed: packages recently flagged as malware, typosquats, obfuscated code, and similar. Backed by `GET /v0/orgs/{org_slug}/threat-feed`. The response carries an `endCursor`; pass it as `cursor` to page forward.
 
 | Parameter           | Type    | Required | Default      | Description                                                                                                        |
 | ------------------- | ------- | -------- | ------------ | ------------------------------------------------------------------------------------------------------------------ |
@@ -116,7 +116,7 @@ Look up items in a Socket organization's threat feed: packages recently flagged 
 | `updated_after`     | String  | No       | -            | ISO timestamp; only items updated after this                                                                       |
 | `created_after`     | String  | No       | -            | ISO timestamp; only items created after this                                                                       |
 | `per_page`          | Integer | No       | `30`         | Results per page (1–100)                                                                                           |
-| `cursor`            | String  | No       | -            | Pagination cursor - the `nextPageCursor` from a previous response                                                  |
+| `cursor`            | String  | No       | -            | Pagination cursor - the `endCursor` from a previous response                                                       |
 
 ### package_files
 
