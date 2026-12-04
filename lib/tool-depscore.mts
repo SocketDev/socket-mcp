@@ -47,6 +47,14 @@ const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
   : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
+// `poll` waits for packages Socket hasn't scanned yet; `timeoutSec` stays
+// under httpRequest's 30s default timeout.
+const SOCKET_API_POLL_URL = (() => {
+  const url = new URL(SOCKET_API_URL)
+  url.searchParams.set('poll', 'true')
+  url.searchParams.set('timeoutSec', '20')
+  return url.toString()
+})()
 const SOCKET_ALERT_TYPES_URL = new URL(
   '/v0/alert-types',
   SOCKET_API_URL,
@@ -391,7 +399,13 @@ export async function handleDepscoreRequest(
   try {
     const contentTypeValue = response.headers['content-type'] || ''
     const isNdjson = contentTypeValue.includes('x-ndjson')
-    const alertTypes = collectDepscoreAlertTypes(responseText, isNdjson)
+    const bodyText = await pollUnscored(
+      responseText,
+      isNdjson,
+      accessToken,
+      userAgent,
+    )
+    const alertTypes = collectDepscoreAlertTypes(bodyText, isNdjson)
     const alertMetadata = await fetchDepscoreAlertTypeMetadata(
       alertTypes,
       accessToken,
@@ -399,8 +413,8 @@ export async function handleDepscoreRequest(
     )
 
     const parseResult = isNdjson
-      ? parseNdjsonPackageBody(responseText, platform, alertMetadata)
-      : parseSinglePackageBody(responseText, alertMetadata)
+      ? parseNdjsonPackageBody(bodyText, platform, alertMetadata)
+      : parseSinglePackageBody(bodyText, alertMetadata)
 
     if (!Array.isArray(parseResult)) {
       // Only control frames (every purl unresolved) is the caller's outcome;
@@ -431,6 +445,75 @@ export async function handleDepscoreRequest(
       e,
     )
   }
+}
+
+function hasOverallScore(doc: unknown): boolean {
+  const score: unknown = isObject(doc) ? Reflect.get(doc, 'score') : undefined
+  return isObject(score) && Reflect.get(score, 'overall') !== undefined
+}
+
+// Wait for the packages the first lookup left unscored. Only those are
+// polled: poll=true answers pendingScan for many already-scored packages
+// while Socket re-analyzes them, so each answer is kept only with a score.
+async function pollUnscored(
+  responseText: string,
+  isNdjson: boolean,
+  accessToken: string,
+  userAgent: string | undefined,
+): Promise<string> {
+  const lines = isNdjson ? responseText.split(/\r?\n/) : [responseText]
+  const unscored = new Map<string, number>()
+  for (let i = 0, { length } = lines; i < length; i += 1) {
+    let doc: unknown
+    try {
+      doc = JSON.parse(lines[i]!)
+    } catch {
+      continue
+    }
+    if (!isObject(doc) || Reflect.get(doc, '_type') || hasOverallScore(doc)) {
+      continue
+    }
+    const inputPurl: unknown = Reflect.get(doc, 'inputPurl')
+    if (typeof inputPurl === 'string') {
+      unscored.set(inputPurl, i)
+    }
+  }
+  if (!unscored.size) {
+    return responseText
+  }
+
+  try {
+    const response = await httpRequest(SOCKET_API_POLL_URL, {
+      method: 'POST',
+      headers: buildSocketHeaders(accessToken, userAgent),
+      body: JSON.stringify({
+        components: [...unscored.keys()].map(purl => ({ purl })),
+      }),
+    })
+    if (response.status !== 200) {
+      return responseText
+    }
+    const fallbackLines = response.text().split(/\r?\n/)
+    for (let i = 0, { length } = fallbackLines; i < length; i += 1) {
+      let doc: unknown
+      try {
+        doc = JSON.parse(fallbackLines[i]!)
+      } catch {
+        continue
+      }
+      const inputPurl: unknown = isObject(doc)
+        ? Reflect.get(doc, 'inputPurl')
+        : undefined
+      const index =
+        typeof inputPurl === 'string' ? unscored.get(inputPurl) : undefined
+      if (index !== undefined && hasOverallScore(doc)) {
+        lines[index] = fallbackLines[i]!.trim()
+      }
+    }
+  } catch {
+    logger.warn({ tool: 'depscore' }, 'poll for unscored packages failed')
+  }
+  return lines.join('\n')
 }
 
 // Parse an NDJSON response body — one JSON document per line — into result
