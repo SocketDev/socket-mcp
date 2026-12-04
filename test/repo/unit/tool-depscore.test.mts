@@ -358,6 +358,8 @@ describe('handleDepscore', () => {
         fixable: 'false',
         licenseattrib: 'false',
         licensedetails: 'false',
+        poll: 'true',
+        timeoutSec: '20',
       })
       .reply(
         200,

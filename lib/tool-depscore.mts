@@ -41,10 +41,12 @@ export interface DepscoreRequestOptions {
 // Default Socket API URL. SOCKET_DEBUG=true points at localhost for local
 // stack development; the default targets production. Both env vars resolved
 // via shared helpers. Alert summaries list returned types and severities
-// without including the full alert payload in the tool response.
+// without including the full alert payload in the tool response. `poll`
+// waits for packages Socket hasn't scanned yet; `timeoutSec` stays under
+// httpRequest's 30s default timeout.
 const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
-  ? 'http://localhost:8866/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
-  : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
+  ? 'http://localhost:8866/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false&poll=true&timeoutSec=20'
+  : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false&poll=true&timeoutSec=20'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
 const SOCKET_ALERT_TYPES_URL = new URL(
