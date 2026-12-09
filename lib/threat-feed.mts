@@ -6,7 +6,7 @@ import { UpstreamHttpError } from './tool-outcome.mts'
 export interface ThreatFeedFilters {
   // 1..100. API caps at 100 and defaults to 30.
   perPage?: number | undefined
-  // Pagination cursor from a previous response.
+  // Pagination cursor from a previous response's endCursor.
   cursor?: string | undefined
   // Sort field: id | created_at | updated_at (default updated_at).
   sort?: 'id' | 'created_at' | 'updated_at' | undefined
@@ -56,7 +56,7 @@ export function buildThreatFeedQuery(
     params.set('per_page', String(f.perPage))
   }
   if (f.cursor) {
-    params.set('page_cursor', f.cursor)
+    params.set('startAfterCursor', f.cursor)
   }
   if (f.sort) {
     params.set('sort', f.sort)

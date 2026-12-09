@@ -292,7 +292,7 @@
             "type": "integer"
           },
           "cursor": {
-            "description": "Pagination cursor — the `nextPageCursor` from a previous response",
+            "description": "Pagination cursor — the `endCursor` from a previous response",
             "type": "string"
           }
         },
