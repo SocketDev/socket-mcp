@@ -183,7 +183,7 @@ Authentication is required. Run `socket-mcp login` for local stdio, or send your
 token as an `Authorization: Bearer <token>` header (or connect through OAuth) in HTTP mode.
 ```
 
-For local stdio in environments that cannot use browser sign-in, generate a token from the [Socket dashboard](https://socket.dev/) under API tokens, then export it before launching the server. HTTP clients send the token in each request's header instead:
+For local stdio in environments that cannot use browser sign-in, generate a token from the [Socket dashboard](https://socket.dev/) under API tokens, then export it before launching the server. In HTTP mode without OAuth, configure each client to send its own API token in the Authorization header.
 
 ```sh
 export SOCKET_API_TOKEN="your-socket-api-token"
