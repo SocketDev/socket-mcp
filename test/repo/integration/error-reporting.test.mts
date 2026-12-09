@@ -230,6 +230,58 @@ afterEach(async () => {
 })
 
 describe('tool calls that fail on the server side', () => {
+  test('an invalid Swift package fails the whole batch without reporting a thrown error', async () => {
+    const upstream = nock(SOCKET_API).post('/v0/purl').query(true).reply(200)
+    const res = await postToolCall(
+      'depscore',
+      {
+        packages: [
+          { depname: 'valid-npm' },
+          { ecosystem: 'swift', depname: 'example', version: '1.2.3' },
+        ],
+      },
+      bearer,
+    )
+
+    expect(res.status).toBe(200)
+    const body = await res.text()
+    expect(body).toContain('"isError":true')
+    expect(body).toContain('example')
+    expect(body).toContain('namespace')
+    expect(upstream.isDone()).toBe(false)
+    expect(await recordedEvents()).toEqual([])
+  })
+
+  test.each([
+    [{}, '/packages'],
+    [{ packages: null }, '/packages'],
+    [{ packages: '[{"depname":"example"}]' }, '/packages'],
+    [{ packages: [null] }, '/packages/0'],
+    [{ packages: [{}] }, '/packages/0/depname'],
+    [{ packages: [{ depname: null }] }, '/packages/0/depname'],
+    [{ packages: [{ depname: 42 }] }, '/packages/0/depname'],
+    [
+      { packages: [{ depname: 'example', ecosystem: null }] },
+      '/packages/0/ecosystem',
+    ],
+    [
+      { packages: [{ depname: 'example', version: 42 }] },
+      '/packages/0/version',
+    ],
+  ] as const)(
+    'rejects invalid depscore arguments at %j',
+    async (args, field) => {
+      const res = await postToolCall('depscore', args, bearer)
+
+      expect(res.status).toBe(200)
+      const body = await res.text()
+      expect(body).toContain('"isError":true')
+      expect(body).toContain('Invalid tool arguments')
+      expect(body).toContain(field)
+      expect(await recordedEvents()).toEqual([])
+    },
+  )
+
   test('a throwing handler sends one event tagged with tool, client and auth', async () => {
     // depscore's first statement logs the request; make that dependency throw
     // so the handler itself throws.

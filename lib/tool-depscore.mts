@@ -1,5 +1,6 @@
 import { Type } from '@sinclair/typebox'
 
+import { PurlError } from '@socketregistry/packageurl-js'
 import { joinAnd } from '@socketsecurity/lib-stable/arrays/join'
 import { getSocketDebug } from '@socketsecurity/lib/env/socket'
 import { envAsBoolean } from '@socketsecurity/lib-stable/env/boolean'
@@ -11,7 +12,11 @@ import { getSocketApiUrl } from './env.mts'
 import { buildSocketHeaders } from './http.mts'
 import { logger } from './logger.mts'
 import { buildPurl } from './purl.mts'
-import { markUpstreamHttpOutcome, UpstreamHttpError } from './tool-outcome.mts'
+import {
+  markToolOutcome,
+  markUpstreamHttpOutcome,
+  UpstreamHttpError,
+} from './tool-outcome.mts'
 import { errorResult } from './server.mts'
 import type { ToolErrorResult, ToolOkResult } from './server.mts'
 import { buildSocketReportUrl } from './socket-url.mts'
@@ -111,12 +116,31 @@ const depscoreSchema = defineToolSchema(
 // stripping semver range prefixes from versions.
 export function buildPackageComponents(
   packages: DepscorePackageInput[],
-): Array<{ purl: string }> {
-  return packages.map(pkg => {
+): Array<{ purl: string }> | ToolErrorResult {
+  const components: Array<{ purl: string }> = []
+  for (const pkg of packages) {
     // Strip ^ and ~ range prefixes — depscore is a single-version lookup.
     const cleanedVersion = (pkg.version ?? 'unknown').replace(/[\^~]/g, '')
     const ecosystem = pkg.ecosystem ?? 'npm'
-    const purl = buildPurl(ecosystem, pkg.depname, cleanedVersion)
+    let purl: string
+    try {
+      purl = buildPurl(ecosystem, pkg.depname, cleanedVersion)
+    } catch (error) {
+      if (!(error instanceof PurlError || error instanceof URIError)) {
+        throw error
+      }
+      const reason =
+        error instanceof PurlError
+          ? error.message
+          : 'Invalid Unicode or percent encoding in the package identifier.'
+      const name = JSON.stringify(pkg.depname.slice(0, 120))
+      return markToolOutcome(
+        errorResult(
+          `Invalid package ${name} at packages[${components.length}]. ${reason}`,
+        ),
+        'invalid',
+      )
+    }
     if (
       cleanedVersion !== '1.0.0' &&
       cleanedVersion !== 'unknown' &&
@@ -124,8 +148,10 @@ export function buildPackageComponents(
     ) {
       logger.info({ tool: 'depscore' }, 'using explicit package version')
     }
-    return { __proto__: null, purl }
-  })
+    const component = { __proto__: null, purl }
+    components.push(component)
+  }
+  return components
 }
 
 export function defineDepscoreTool(): ValidatedToolSpec {
@@ -331,6 +357,9 @@ export async function handleDepscoreRequest(
     'request received',
   )
   const components = buildPackageComponents(packages)
+  if (!Array.isArray(components)) {
+    return components
+  }
 
   let response
   try {

@@ -1,4 +1,4 @@
-import { PackageURL } from '@socketregistry/packageurl-js'
+import { PackageURL, PurlError } from '@socketregistry/packageurl-js'
 
 /**
  * Build a PURL using packageurl-js for correct encoding across all ecosystems.
@@ -21,9 +21,11 @@ export function buildPurl(
   const rawEcoLower = ecosystem.toLowerCase()
   const ecoLower = rawEcoLower === 'packagist' ? 'composer' : rawEcoLower
   const type = ecoLower === 'openvsx' ? 'vscode' : ecoLower
-  const separator = purlNamespaceSeparator(ecoLower, depname)
-  const namespace = separator < 0 ? undefined : depname.slice(0, separator)
-  const name = separator < 0 ? depname : depname.slice(separator + 1)
+  const packageName =
+    ecoLower === 'swift' ? normalizeSwiftRepository(depname) : depname
+  const separator = purlNamespaceSeparator(ecoLower, packageName)
+  const namespace = separator < 0 ? undefined : packageName.slice(0, separator)
+  const name = separator < 0 ? packageName : packageName.slice(separator + 1)
 
   const merged: Record<string, string> = { ...qualifiers }
   if (ecoLower === 'openvsx' && !merged['repository_url']) {
@@ -51,6 +53,18 @@ export function buildPurl(
   return purl.toString()
 }
 
+function normalizeSwiftRepository(depname: string): string {
+  const match =
+    /^(?:https?:\/\/)?([\w.-]+\/[^/\s?#@:]+\/[^/\s?#@:]+)\/?$/iu.exec(depname)
+  const repository = match?.[1]
+  if (!repository) {
+    throw new PurlError(
+      'Swift requires a namespace with the source host and owner. Use host/owner/repo or an HTTP(S) repository URL and provide a concrete version.',
+    )
+  }
+  return repository.replace(/\.git$/u, '')
+}
+
 export function purlNamespaceSeparator(
   ecosystem: string,
   depname: string,
@@ -63,6 +77,7 @@ export function purlNamespaceSeparator(
       return colon < 0 ? depname.indexOf('/') : colon
     }
     case 'golang':
+    case 'swift':
       return depname.lastIndexOf('/')
     case 'openvsx':
     case 'vscode':

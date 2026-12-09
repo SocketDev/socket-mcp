@@ -349,6 +349,73 @@ describe('handleDepscore', () => {
     nock.enableNetConnect()
   })
 
+  test.each([
+    {
+      ecosystem: 'swift',
+      depname: 'example',
+      version: '1.2.3',
+      field: 'namespace',
+    },
+    {
+      ecosystem: 'swift',
+      depname: 'owner/repo',
+      version: '1.2.3',
+      field: 'namespace',
+    },
+    { ecosystem: 'swift', depname: 'github.com/owner/repo', field: 'version' },
+    { ecosystem: 'maven', depname: 'artifact', field: 'namespace' },
+    { ecosystem: 'git', depname: 'repo', field: 'namespace' },
+    { ecosystem: 'vscode-extension', depname: 'extension', field: 'namespace' },
+    { ecosystem: 'cran', depname: 'example', field: 'version' },
+  ])(
+    'reports the missing $field for $ecosystem $depname',
+    async ({ field, ...pkg }) => {
+      const result = await handleDepscore([pkg], undefined, 'tok')
+
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toContain(pkg.depname)
+      expect(result.content[0]!.text).toContain(field)
+    },
+  )
+
+  test.each(['github.com/owner/repo', 'https://github.com/owner/repo.git'])(
+    'looks up a Swift repository given as %s',
+    async depname => {
+      const upstream = nock(API)
+        .post('/v0/purl', {
+          components: [{ purl: 'pkg:swift/github.com/owner/repo@1.2.3' }],
+        })
+        .query(true)
+        .reply(200, {
+          type: 'swift',
+          namespace: 'github.com/owner',
+          name: 'repo',
+          version: '1.2.3',
+          score: { overall: 0.9 },
+        })
+
+      const result = await handleDepscore(
+        [{ ecosystem: 'swift', depname, version: '1.2.3' }],
+        undefined,
+        'tok',
+      )
+
+      expect(upstream.isDone()).toBe(true)
+      expect(result.isError).toBeUndefined()
+    },
+  )
+
+  test('reports malformed Unicode in the package instead of throwing', async () => {
+    const result = await handleDepscore(
+      [{ depname: '\uD800' }],
+      undefined,
+      'tok',
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain('Unicode')
+  })
+
   test('renders a single-document JSON response', async () => {
     nock(API)
       .post('/v0/purl')
