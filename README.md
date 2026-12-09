@@ -309,10 +309,10 @@ Recipe for OpenCode 2.4 (demo mode, checked against 2.4.2):
 4. In demo mode, append an alert to fire it on cue:
 
    ```sh
-   echo '{"id":"demo-1","type":"cve","severity":"high","artifact":{"type":"npm","name":"lodash","version":"4.17.20"},"createdAt":"2026-11-27T00:00:00Z"}' >> .socket/fake-alerts.ndjson
+   printf '{"id":"demo-1","type":"cve","severity":"high","artifact":{"type":"npm","name":"lodash","version":"4.17.20"},"createdAt":"%s"}\n' "$(node -p 'new Date().toISOString()')" >> .socket/fake-alerts.ndjson
    ```
 
-   The automation fires within one poll interval.
+   The automation fires within one poll interval. The watch skips alerts created before it started, so the timestamp is generated when the line is appended.
 
 ### Adjusting tool usage via client rules
 
