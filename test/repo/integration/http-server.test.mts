@@ -459,3 +459,42 @@ describe('error and limit handling', () => {
     })
   })
 })
+
+describe('events/stream standard headers', () => {
+  // An unknown event name keeps each case short: the header check runs first,
+  // and a stream that passes it is answered -32023 instead of staying open.
+  const streamParams = {
+    name: 'no.such.event',
+    arguments: { org_slug: 'my-org' },
+    cursor: null,
+  }
+
+  test('rejects events/stream without the Mcp-Name header', async () => {
+    const res = await postModern('events/stream', streamParams)
+    expect(res.json()).toMatchObject({
+      error: {
+        code: -32_020,
+        message: expect.stringContaining('Mcp-Name header is absent'),
+      },
+    })
+  })
+
+  test('rejects events/stream whose Mcp-Name differs from params.name', async () => {
+    const res = await postModern('events/stream', streamParams, {
+      'mcp-name': 'socket.alert.created',
+    })
+    expect(res.json()).toMatchObject({ error: { code: -32_020 } })
+  })
+
+  test('serves events/stream when Mcp-Name matches, plain or Base64', async () => {
+    const plain = await postModern('events/stream', streamParams, {
+      'mcp-name': 'no.such.event',
+    })
+    expect(plain.json()).toMatchObject({ error: { code: -32_023 } })
+    const encoded = Buffer.from('no.such.event').toString('base64')
+    const sentinel = await postModern('events/stream', streamParams, {
+      'mcp-name': `=?base64?${encoded}?=`,
+    })
+    expect(sentinel.json()).toMatchObject({ error: { code: -32_023 } })
+  })
+})

@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import type { StandardSchemaV1 } from '@modelcontextprotocol/client'
+import type { ServerContext } from '@modelcontextprotocol/server'
 import nock from 'nock'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -12,7 +13,9 @@ import {
   EVENTS_EXTENSION,
   MAX_PAGES,
   PATCH_AVAILABLE_EVENT,
+  streamAlerts,
 } from '../../../lib/events.mts'
+import type { Alert, AlertQuery } from '../../../lib/events.mts'
 import {
   createConfiguredServer,
   setStaticApiKey,
@@ -225,9 +228,10 @@ test('events/stream rejects an unknown event name', async () => {
 test('fake-alerts file fires each appended alert once, with no API call', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'mcp-events-'))
   const file = path.join(dir, 'alerts.ndjson')
-  const line = (id: string, severity = 'critical') =>
-    `${JSON.stringify({ id, severity, createdAt: new Date().toISOString() })}\n`
-  writeFileSync(file, line('old'))
+  const line = (id: string, severity = 'critical', at = new Date()) =>
+    `${JSON.stringify({ id, severity, createdAt: at.toISOString() })}\n`
+  // Created a minute before the stream opens, so it already existed.
+  writeFileSync(file, line('old', 'critical', new Date(Date.now() - 60_000)))
   process.env['SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE'] = file
   setStaticApiKey('')
   const { client, notes } = await connect()
@@ -268,10 +272,14 @@ test('events/stream heartbeats between slow polls', async () => {
   await client.close()
 })
 
-const patchable = (id: string, uuid: string) => ({
+// Already-existing alerts default to a minute ago: a baseline alert updated in
+// or after the second the stream starts in fires.
+const MINUTE_AGO = () => new Date(Date.now() - 60_000).toISOString()
+
+const patchable = (id: string, uuid: string, createdAt = MINUTE_AGO()) => ({
   id,
   severity: 'critical',
-  createdAt: new Date().toISOString(),
+  createdAt,
   vulnerability: { cveId: 'CVE-2021-44906' },
   locations: [
     {
@@ -559,4 +567,204 @@ test('events/stream heartbeats while a poll is in flight', async () => {
   controller.abort()
   await done
   await client.close()
+})
+
+test('each poll uses the current token, so a watch follows a refreshed sign-in', async () => {
+  const auths: string[] = []
+  nock(API)
+    .persist()
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(function () {
+      auths.push(String(this.req.headers['authorization']))
+      return [200, { items: [] }]
+    })
+  const { client } = await connect()
+  const { controller, done } = openStream(client, { org_slug: 'my-org' })
+  await vi.waitFor(() => expect(auths).toContain('Bearer tok'), {
+    timeout: 5000,
+  })
+  // What the stdio CLI does when it refreshes the browser sign-in.
+  setStaticApiKey('tok-refreshed')
+  await vi.waitFor(() => expect(auths).toContain('Bearer tok-refreshed'), {
+    timeout: 5000,
+  })
+  controller.abort()
+  await done
+  await client.close()
+})
+
+test('a baseline alert updated after the watch started still fires', async () => {
+  const later = new Date(Date.now() + 60_000).toISOString()
+  const scope = nock(API)
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(200, {
+      items: [
+        patchable('existing', 'patch-0'),
+        { ...patchable('patched-mid-baseline', 'patch-1'), updatedAt: later },
+      ],
+    })
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .times(2)
+    .reply(200, { items: [] })
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(
+    client,
+    { org_slug: 'my-org' },
+    PATCH_AVAILABLE_EVENT,
+  )
+  await vi.waitFor(() => expect(scope.isDone()).toBe(true), { timeout: 5000 })
+  controller.abort()
+  await done
+  const ids = notes
+    .filter(n => n.method === 'notifications/events/event')
+    .map(n => n.params['eventId'])
+  expect(ids).toEqual(['my-org:patched-mid-baseline'])
+  await client.close()
+})
+
+// Drives streamAlerts with a stub context: every notification is recorded,
+// and the stream closes after its first completed poll.
+async function runStream(
+  params: Parameters<typeof streamAlerts>[0],
+  alerts: Alert[],
+  onNote?: (note: Note, controller: AbortController) => void,
+): Promise<{ notes: Note[]; queries: AlertQuery[] }> {
+  const controller = new AbortController()
+  const notes: Note[] = []
+  const queries: AlertQuery[] = []
+  const ctx = {
+    mcpReq: {
+      id: 1,
+      signal: controller.signal,
+      notify: async (note: Note) => {
+        notes.push(note)
+        onNote?.(note, controller)
+        if (note.method === 'notifications/events/heartbeat') {
+          controller.abort()
+        }
+      },
+    },
+  } as unknown as ServerContext
+  await streamAlerts(params, ctx, {
+    pollMs: 60_000,
+    heartbeatMs: 60_000,
+    poll: async query => {
+      queries.push(query)
+      return { alerts }
+    },
+  })
+  return { notes, queries }
+}
+
+const eventIds = (notes: Note[]) =>
+  notes
+    .filter(n => n.method === 'notifications/events/event')
+    .map(n => n.params['eventId'])
+
+test('an alert from the same second the watch started in fires', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-09T10:00:05.500Z'))
+  try {
+    const { notes } = await runStream(
+      { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+      [
+        // Earlier in the same second: the API's second-precision filter
+        // cannot order it against the subscription, so it fires.
+        alert('same-second', '2026-12-09T10:00:05.200Z'),
+        // A second-precision timestamp, as an API might send it.
+        alert('same-second-no-ms', '2026-12-09T10:00:05Z'),
+        alert('previous-second', '2026-12-09T10:00:04.900Z'),
+      ],
+    )
+    expect(eventIds(notes)).toEqual(['o:same-second-no-ms', 'o:same-second'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a resume honors maxAgeMs and reports truncated history', async () => {
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString()
+  const minuteOld = [alert('minute-old', MINUTE_AGO())]
+  const limited = await runStream(
+    {
+      name: ALERT_CREATED_EVENT,
+      arguments: { org_slug: 'o' },
+      cursor: hourAgo,
+      maxAgeMs: 1000,
+    },
+    minuteOld,
+  )
+  expect(limited.notes[0]?.params).toMatchObject({ truncated: true })
+  expect(eventIds(limited.notes)).toEqual([])
+  // The query never reaches past the replay limit, overlap included.
+  const since = Date.parse(limited.queries[0]?.createdSince ?? '')
+  expect(since).toBeGreaterThanOrEqual(Date.now() - 3000)
+
+  // Without maxAgeMs the same resume replays it, and nothing is truncated.
+  const unlimited = await runStream(
+    {
+      name: ALERT_CREATED_EVENT,
+      arguments: { org_slug: 'o' },
+      cursor: hourAgo,
+    },
+    minuteOld,
+  )
+  expect(unlimited.notes[0]?.params).toMatchObject({ truncated: false })
+  expect(eventIds(unlimited.notes)).toEqual(['o:minute-old'])
+})
+
+test('a repo-scoped patch event lists only that repo’s patches', async () => {
+  const location = (repo: string, uuid: string) => ({
+    repository: { slug: repo },
+    patch: { uuid, status: 'patch_available', deprecated: false },
+    artifact: { type: 'npm', name: 'minimist', version: '1.2.2' },
+  })
+  const recent = new Date(Date.now() + 60_000).toISOString()
+  const { notes } = await runStream(
+    {
+      name: PATCH_AVAILABLE_EVENT,
+      arguments: { org_slug: 'o', repo_slug: 'mine' },
+      // A resume skips the baseline.
+      cursor: new Date().toISOString(),
+    },
+    [
+      {
+        id: 'both',
+        createdAt: recent,
+        locations: [location('other', 'p-other'), location('mine', 'p-mine')],
+      },
+      {
+        id: 'elsewhere-only',
+        createdAt: recent,
+        locations: [location('other', 'p-other-2')],
+      },
+    ],
+  )
+  const events = notes.filter(n => n.method === 'notifications/events/event')
+  expect(eventIds(notes)).toEqual(['o:both'])
+  expect(events[0]?.params['data']).toMatchObject({
+    patches: [{ uuid: 'p-mine', purl: 'pkg:npm/minimist@1.2.2' }],
+  })
+})
+
+test('a cancel during delivery skips the rest of the batch', async () => {
+  const soon = (n: number) => new Date(Date.now() + 60_000 + n).toISOString()
+  const { notes } = await runStream(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    [
+      alert('first', soon(1)),
+      alert('second', soon(2)),
+      alert('third', soon(3)),
+    ],
+    // The client cancels while the first event is being sent.
+    (note, controller) => {
+      if (note.method === 'notifications/events/event') {
+        controller.abort()
+      }
+    },
+  )
+  expect(eventIds(notes)).toEqual(['o:first'])
 })

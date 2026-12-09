@@ -40,6 +40,9 @@ export const PATCH_AVAILABLE_EVENT = 'socket.patch.available'
 // Spec error codes (SEP-3415).
 const NOT_FOUND = -32_023
 const FORBIDDEN = -32_024
+// The SDK's HeaderMismatch code, which it answers for a missing or wrong
+// `Mcp-Name` on the methods it knows (SEP-2243).
+const HEADER_MISMATCH = -32_020
 
 // Each poll looks back this far past the previous one, so an alert that is
 // indexed a little after its timestamp is still found. Re-found alerts are
@@ -156,6 +159,8 @@ interface StreamParams {
   name: string
   arguments: AlertCreatedArgs
   cursor: string | null
+  // How far back a resume may replay, in milliseconds (SEP-3415).
+  maxAgeMs?: number | undefined
 }
 
 export type Alert = Record<string, unknown> & { id: string }
@@ -235,16 +240,36 @@ export function parseStreamParams(value: unknown): StreamParams {
       throw new Error('cursor must be a timestamp from this server, or null')
     }
   }
+  const maxAgeMs = params['maxAgeMs']
+  if (
+    maxAgeMs !== undefined &&
+    (typeof maxAgeMs !== 'number' || !Number.isFinite(maxAgeMs) || maxAgeMs < 0)
+  ) {
+    throw new Error('maxAgeMs must be a non-negative number')
+  }
   return {
     name,
     arguments: { ...args, org_slug: orgSlug },
     cursor: cursor ?? null,
+    ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
   }
 }
 
 function timeOf(alert: Alert, field: 'createdAt' | 'updatedAt'): string {
   const value = alert[field] ?? alert['createdAt']
   return typeof value === 'string' ? value : ''
+}
+
+// An alert time in epoch milliseconds, NaN when missing or unparsable.
+// Compared as numbers: API and demo timestamps differ in precision and format,
+// so string order is not time order.
+function timeMs(alert: Alert, field: 'createdAt' | 'updatedAt'): number {
+  return Date.parse(timeOf(alert, field))
+}
+
+// Round down to the whole second, the precision of the API's time filters.
+function floorSecond(ms: number): number {
+  return Math.floor(ms / 1000) * 1000
 }
 
 // The API filters on "YYYY-MM-DD HH:MM:SS" in UTC.
@@ -324,16 +349,36 @@ function alertLocations(alert: Alert): Array<Record<string, unknown>> {
   return locations.filter(isPlainObject)
 }
 
+function splitList(value: string | undefined): string[] | undefined {
+  return value?.split(',').map(item => item.trim())
+}
+
+function locationRepo(location: Record<string, unknown>): string | undefined {
+  const repo = isPlainObject(location['repository'])
+    ? location['repository']['slug']
+    : undefined
+  return typeof repo === 'string' ? repo : undefined
+}
+
 /**
  * The certified patches an alert can use: its locations whose patch status is
- * `patch_available`, one entry per patch uuid.
+ * `patch_available`, one entry per patch uuid. With `repoSlug` (comma
+ * separated), only locations in those repos count: the API filters which
+ * alerts match a repo, but returns every location of each alert, including
+ * other repos the caller can see.
  */
 export function availablePatches(
   alert: Alert,
+  repoSlug?: string | undefined,
 ): Array<{ uuid: string; purl?: string }> {
+  const repos = splitList(repoSlug)
   const patches = new Map<string, { uuid: string; purl?: string }>()
   for (const location of alertLocations(alert)) {
     if (!isPlainObject(location['patch'])) {
+      continue
+    }
+    const repo = locationRepo(location)
+    if (repos && !(repo && repos.includes(repo))) {
       continue
     }
     const { uuid, status } = location['patch']
@@ -355,21 +400,17 @@ export function availablePatches(
 
 // The same filters the API applies, for alerts from the demo file.
 function matchesQuery(alert: Alert, query: AlertQuery): boolean {
-  const list = (value: string | undefined) =>
-    value?.split(',').map(item => item.trim())
-  const severities = list(query.severity)
+  const severities = splitList(query.severity)
   if (severities && !severities.includes(String(alert['severity'] ?? ''))) {
     return false
   }
   const locations = alertLocations(alert)
-  const repos = list(query.repo_slug)
+  const repos = splitList(query.repo_slug)
   if (
     repos &&
     !locations.some(location => {
-      const repo = isPlainObject(location['repository'])
-        ? location['repository']['slug']
-        : undefined
-      return typeof repo === 'string' && repos.includes(repo)
+      const repo = locationRepo(location)
+      return repo !== undefined && repos.includes(repo)
     })
   ) {
     return false
@@ -387,10 +428,21 @@ function matchesQuery(alert: Alert, query: AlertQuery): boolean {
   if (query.patchOnly && availablePatches(alert).length === 0) {
     return false
   }
-  if (query.createdSince && timeOf(alert, 'createdAt') < query.createdSince) {
+  // Like the API, the window starts at the whole second.
+  const since = (iso: string | undefined) =>
+    iso === undefined ? undefined : floorSecond(Date.parse(iso))
+  const createdSince = since(query.createdSince)
+  if (
+    createdSince !== undefined &&
+    !(timeMs(alert, 'createdAt') >= createdSince)
+  ) {
     return false
   }
-  if (query.updatedSince && timeOf(alert, 'updatedAt') < query.updatedSince) {
+  const updatedSince = since(query.updatedSince)
+  if (
+    updatedSince !== undefined &&
+    !(timeMs(alert, 'updatedAt') >= updatedSince)
+  ) {
     return false
   }
   return true
@@ -463,6 +515,7 @@ export function registerEventHandlers(
     'events/stream',
     { params: passthrough(parseStreamParams) },
     async (params, ctx) => {
+      requireMcpNameHeader(ctx, params.name)
       if (!EVENT_DEFINITIONS.some(event => event.name === params.name)) {
         throw new ProtocolError(NOT_FOUND, `Unknown event: ${params.name}`, {
           kind: 'event',
@@ -475,21 +528,77 @@ export function registerEventHandlers(
       return streamAlerts(params, ctx, {
         pollMs,
         heartbeatMs,
-        poll: (query, page) => source(query, token ?? '', userAgent, page),
+        // Resolved on every poll, not once: in stdio the CLI refreshes its
+        // sign-in in the background, and a long watch must follow it.
+        poll: (query, page) =>
+          source(
+            query,
+            resolveAuthToken(ctx.http?.authInfo?.token) ?? '',
+            userAgent,
+            page,
+          ),
       })
     },
   )
+}
+
+// `Mcp-Name` value encoding from SEP-2243: plain, or `=?base64?<value>?=`.
+function decodeMcpName(header: string): string | undefined {
+  const match = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/u.exec(header)
+  if (!match) {
+    return header
+  }
+  const bytes = Buffer.from(match[1] ?? '', 'base64')
+  return bytes.toString('base64') === match[1]
+    ? bytes.toString('utf8')
+    : undefined
+}
+
+/**
+ * SEP-3415: over Streamable HTTP, `events/stream` must carry an `Mcp-Name`
+ * header equal to `params.name`. The SDK checks `Mcp-Name` only for the core
+ * methods it knows, so this custom method checks it here. Like the SDK, it
+ * applies to 2026-era requests (those with `Mcp-Method`); stdio and 2025-era
+ * requests have no such header.
+ */
+function requireMcpNameHeader(ctx: ServerContext, name: string): void {
+  const headers = ctx.http?.req?.headers
+  if (!headers?.has('mcp-method')) {
+    return
+  }
+  const raw = headers.get('mcp-name')
+  if (raw === null) {
+    throw new ProtocolError(
+      HEADER_MISMATCH,
+      `the body carries params.name="${name}" but the required Mcp-Name header is absent`,
+    )
+  }
+  const value = decodeMcpName(raw.trim())
+  if (value !== name) {
+    throw new ProtocolError(
+      HEADER_MISMATCH,
+      `the body carries params.name="${name}" but the Mcp-Name header names "${value ?? raw}"`,
+    )
+  }
 }
 
 /**
  * Run one push subscription until the client cancels it.
  *
  * - `socket.alert.created` asks for alerts created since the previous poll (minus
- *   the overlap) and never emits one created before the stream started, unless
- *   the client resumed from a cursor.
+ *   the overlap) and never emits one created before the second the stream
+ *   started in, unless the client resumed from a cursor. The API's time filter
+ *   has whole-second precision, so an alert from that same second fires: at
+ *   least once, never lost.
  * - `socket.patch.available` first fetches every currently patchable alert as the
  *   baseline, then asks for patchable alerts updated since the previous poll,
- *   which also catches an existing alert that just gained a patch.
+ *   which also catches an existing alert that just gained a patch. A baseline
+ *   alert updated in or after the second the stream started in fires too, so a
+ *   patch that lands while the baseline is in flight is not lost. With
+ *   `repo_slug`, `patches` lists only that repo's locations, and an alert with
+ *   none there does not fire.
+ * - A resume with `maxAgeMs` never replays anything older than that, and reports
+ *   `truncated: true` on `active` when the cursor was older.
  *
  * A poll with more than MAX_PAGES pages finishes over several ticks: each one
  * continues from the page cursor with the same time window, and the stream
@@ -521,8 +630,18 @@ export async function streamAlerts(
   const patchEvent = params.name === PATCH_AVAILABLE_EVENT
   const timeField = patchEvent ? 'updatedAt' : 'createdAt'
   const startedAt = new Date().toISOString()
+  const startSecond = floorSecond(Date.parse(startedAt))
   const resumed = params.cursor !== null
-  let cursor = params.cursor ?? startedAt
+  // The oldest time a resume may replay (SEP-3415 `maxAgeMs`).
+  const replayFloor =
+    resumed && params.maxAgeMs !== undefined
+      ? floorSecond(Date.parse(startedAt) - params.maxAgeMs)
+      : Number.NEGATIVE_INFINITY
+  const truncated =
+    params.cursor !== null && Date.parse(params.cursor) < replayFloor
+  let cursor = truncated
+    ? new Date(replayFloor).toISOString()
+    : (params.cursor ?? startedAt)
   let needsBaseline = patchEvent && !resumed
   const seen = new Set<string>()
   // A poll that has more pages: its window, start time and page cursor.
@@ -540,7 +659,10 @@ export async function streamAlerts(
       ;({ query, pollStart } = pending)
     } else {
       pollStart = new Date().toISOString()
-      const since = new Date(Date.parse(cursor) - POLL_OVERLAP_MS).toISOString()
+      // The overlap never reaches past what a resume may replay.
+      const since = new Date(
+        Math.max(Date.parse(cursor) - POLL_OVERLAP_MS, replayFloor),
+      ).toISOString()
       query = {
         ...params.arguments,
         patchOnly: patchEvent,
@@ -583,22 +705,45 @@ export async function streamAlerts(
     } finally {
       clearInterval(beat)
     }
-    const ordered = batch.alerts.toSorted((a, b) =>
-      timeOf(a, timeField).localeCompare(timeOf(b, timeField)),
+    const ordered = batch.alerts.toSorted(
+      (a, b) => (timeMs(a, timeField) || 0) - (timeMs(b, timeField) || 0),
     )
     for (const alert of ordered) {
+      // A cancel can arrive while an earlier event was being sent; skip the
+      // rest of the batch.
+      if (signal.aborted) {
+        return 'closed'
+      }
+      // Only the watched repo's patches count. Checked before dedupe, so an
+      // alert patchable only elsewhere can still fire once it gains a patch
+      // in this repo.
+      const patches = patchEvent
+        ? availablePatches(alert, params.arguments.repo_slug)
+        : []
+      if (patchEvent && patches.length === 0) {
+        continue
+      }
       // Checked per alert: one poll can return the same id twice, for
       // example when results shift between pages.
       if (seen.has(alert.id)) {
         continue
       }
       seen.add(alert.id)
-      if (needsBaseline) {
+      // Baseline alerts already existed when the user subscribed, unless
+      // they changed in or after the second the stream started in.
+      if (needsBaseline && !(timeMs(alert, 'updatedAt') >= startSecond)) {
         continue
       }
       // The overlap window reaches back before the stream started; those
       // alerts already existed when the user subscribed.
-      if (!resumed && !patchEvent && timeOf(alert, 'createdAt') <= startedAt) {
+      if (
+        !resumed &&
+        !patchEvent &&
+        !(timeMs(alert, 'createdAt') >= startSecond)
+      ) {
+        continue
+      }
+      if (timeMs(alert, timeField) < replayFloor) {
         continue
       }
       await notify('event', {
@@ -608,7 +753,7 @@ export async function streamAlerts(
         data: {
           org_slug: params.arguments.org_slug,
           alert,
-          ...(patchEvent ? { patches: availablePatches(alert) } : {}),
+          ...(patchEvent ? { patches } : {}),
         },
         cursor,
       })
@@ -628,7 +773,7 @@ export async function streamAlerts(
   logger.info({ event: params.name }, 'events stream opened')
   await notify('active', {
     cursor,
-    truncated: false,
+    truncated,
     heartbeatMs: opts.heartbeatMs,
   })
   let state = await tick()
