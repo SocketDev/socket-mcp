@@ -12,7 +12,12 @@ import type { Server } from 'node:http'
 import { httpRequest } from '@socketsecurity/lib-stable/http-request/request'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { startHttpServer } from '../../../lib/http-server.mts'
+import {
+  formatConnectUrl,
+  isLoopbackHost,
+  startHttpServer,
+} from '../../../lib/http-server.mts'
+import { logger } from '../../../lib/logger.mts'
 
 const { createdServers } = vi.hoisted(() => ({
   createdServers: [] as Server[],
@@ -111,4 +116,54 @@ test('startHttpServer binds only the given host when one is passed', async () =>
 
   const res = await httpRequest(`http://127.0.0.1:${port}/health`)
   expect(res.status).toBe(200)
+})
+
+test('startHttpServer binds loopback when no host is passed', async () => {
+  const { address } = await bootServerAddress()
+  expect(address).toBe('127.0.0.1')
+})
+
+test('startHttpServer binds every interface when 0.0.0.0 is passed, with a warning', async () => {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => logger)
+  try {
+    const { address, port } = await bootServerAddress('0.0.0.0')
+    expect(address).toBe('0.0.0.0')
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      'accepts connections from other machines',
+    )
+
+    const res = await httpRequest(`http://127.0.0.1:${port}/health`)
+    expect(res.status).toBe(200)
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('isLoopbackHost accepts only loopback addresses', () => {
+  for (const host of [
+    'localhost',
+    '127.0.0.1',
+    '127.1.2.3',
+    '::1',
+    '[::1]',
+    '::ffff:127.0.0.1',
+  ]) {
+    expect(isLoopbackHost(host)).toBe(true)
+  }
+  for (const host of [
+    '0.0.0.0',
+    '::',
+    '10.0.0.5',
+    '192.168.1.2',
+    'example.com',
+  ]) {
+    expect(isLoopbackHost(host)).toBe(false)
+  }
+})
+
+test('formatConnectUrl prints a reachable URL for the bind address', () => {
+  expect(formatConnectUrl('127.0.0.1', 3000)).toBe('http://127.0.0.1:3000/')
+  expect(formatConnectUrl('0.0.0.0', 3000)).toBe('http://localhost:3000/')
+  expect(formatConnectUrl('::', 3000)).toBe('http://localhost:3000/')
+  expect(formatConnectUrl('::1', 3000)).toBe('http://[::1]:3000/')
 })

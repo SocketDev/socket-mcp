@@ -13,6 +13,8 @@ import {
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isIPv4, isIPv6 } from 'node:net'
+import { DEFAULT_MCP_HOST } from './env.mts'
 import { reportServerError } from './error-reporting.mts'
 import type { ServerErrorReport } from './error-reporting.mts'
 import { createConfiguredServer } from './server.mts'
@@ -386,11 +388,49 @@ export async function routeRequest(
   }
 }
 
+// True when `host` only accepts connections from this machine: `localhost`,
+// any 127.0.0.0/8 address, or ::1 (including its IPv4-mapped form).
+export function isLoopbackHost(host: string): boolean {
+  const bare = host.replace(/^\[(.*)\]$/, '$1').toLowerCase()
+  if (bare === 'localhost') {
+    return true
+  }
+  if (isIPv4(bare)) {
+    return bare.startsWith('127.')
+  }
+  if (isIPv6(bare)) {
+    if (bare === '::1' || bare === '0:0:0:0:0:0:0:1') {
+      return true
+    }
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(bare)
+    return mapped !== null && mapped[1]!.startsWith('127.')
+  }
+  return false
+}
+
+// The URL to print in the start banner. A wildcard bind is reachable on
+// localhost; any other address is printed as bound, with IPv6 bracketed.
+export function formatConnectUrl(host: string, port: number): string {
+  if (host === '0.0.0.0' || host === '::' || host === '[::]') {
+    return `http://localhost:${port}/`
+  }
+  const bare = host.replace(/^\[(.*)\]$/, '$1')
+  return isIPv6(bare) ? `http://[${bare}]:${port}/` : `http://${bare}:${port}/`
+}
+
 // Boot the HTTP MCP server: build the MCP handler, create the Node HTTP
-// server, route requests through `routeRequest`, listen, and log the start
-// banner.
-export function startHttpServer(port: number, host?: string): void {
-  logger.info(`Starting HTTP server on port ${port}`)
+// server, route requests through `routeRequest`, listen on `host` (loopback
+// unless the operator opted in to another address), and log the start banner.
+export function startHttpServer(
+  port: number,
+  host: string = DEFAULT_MCP_HOST,
+): void {
+  logger.info(`Starting HTTP server on ${host} port ${port}`)
+  if (!isLoopbackHost(host)) {
+    logger.warn(
+      `Binding the HTTP server to ${host}, which accepts connections from other machines. Unset MCP_HOST and drop --host to listen on ${DEFAULT_MCP_HOST} only.`,
+    )
+  }
 
   // One handler for the process. It calls `createConfiguredServer` per
   // exchange and closes the instance afterwards, so the factory — not a
@@ -422,11 +462,7 @@ export function startHttpServer(port: number, host?: string): void {
     logger.info(
       `Socket MCP HTTP server version ${VERSION} started successfully on port ${listeningPort}`,
     )
-    logger.info(`Connect to: http://localhost:${listeningPort}/`)
+    logger.info(`Connect to: ${formatConnectUrl(host, listeningPort)}`)
   }
-  if (host === undefined) {
-    httpServer.listen(port, onListening)
-  } else {
-    httpServer.listen(port, host, onListening)
-  }
+  httpServer.listen(port, host, onListening)
 }
