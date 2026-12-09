@@ -59,7 +59,7 @@ function normalizeSwiftRepository(depname: string): string {
   const repository = match?.[1]
   if (!repository) {
     throw new PurlError(
-      'Swift requires a namespace with the source host and owner. Use host/owner/repo or an HTTP(S) repository URL.',
+      'Swift requires a namespace with the source host and owner. Use host/owner/repo or an HTTP(S) repository URL and provide a concrete version.',
     )
   }
   return repository.replace(/\.git$/u, '')
