@@ -59,7 +59,15 @@ async function startServer(
     connections += 1
   })
   servers.push(server)
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  // Reject on a bind failure (EADDRINUSE, EACCES) instead of hanging until
+  // the test timeout, and drop the listener once the bind succeeds.
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- listen(0, host) always yields an AddressInfo, never a pipe path.
   const { port } = server.address() as AddressInfo
   return { port, connections: () => connections }
@@ -416,5 +424,38 @@ describe('safeHttpRequest', () => {
     expect(response.ok).toBe(true)
     expect(response.url).toBe(`http://localhost:${target.port}/final`)
     expect(seen).toEqual(['Basic c2VjcmV0', undefined])
+  })
+
+  test('aborts at the deadline while the lookup is still stalled', async () => {
+    // The socket timeout never starts until a socket connects, so a resolver
+    // that never answers is caught only by the request deadline.
+    const stalled: HostResolver = () => new Promise(() => {})
+    const started = Date.now()
+    await expect(
+      safeHttpRequest('https://stalled.example.test/', {
+        label: 'issuer',
+        resolver: stalled,
+        timeoutMs: 100,
+      }),
+    ).rejects.toThrow(/issuer (did not complete within|timed out after) 100ms/)
+    expect(Date.now() - started).toBeLessThan(5_000)
+  })
+
+  test('aborts at the deadline while a slow server keeps the socket busy', async () => {
+    // One byte every 20ms keeps the socket's idle timer from ever firing; only
+    // the whole-request deadline ends this.
+    const server = await startServer((_req, res) => {
+      res.writeHead(200)
+      const drip = setInterval(() => res.write('.'), 20)
+      res.on('close', () => clearInterval(drip))
+    })
+    await expect(
+      safeHttpRequest(`http://localhost:${server.port}/`, {
+        label: 'issuer',
+        allowLocalhost: true,
+        resolver: stubResolver({ localhost: ['127.0.0.1'] }),
+        timeoutMs: 150,
+      }),
+    ).rejects.toThrow(/issuer did not complete within 150ms/)
   })
 })

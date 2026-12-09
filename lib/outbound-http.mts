@@ -222,7 +222,22 @@ function requestOnce(
   })
   const transport = url.protocol === 'https:' ? https : http
 
+  // A hard deadline for the whole attempt, lookup included. The socket
+  // `timeout` below only measures inactivity, so a server that trickles a
+  // byte at a time could otherwise hold the request open indefinitely.
+  const deadline = AbortSignal.timeout(config.timeoutMs)
+
   return new Promise<SafeHttpResponse>((resolve, reject) => {
+    const fail = (error: Error) => {
+      reject(
+        error.name === 'AbortError' && deadline.aborted
+          ? new Error(
+              `${config.label} did not complete within ${config.timeoutMs}ms`,
+              { cause: error },
+            )
+          : error,
+      )
+    }
     const req = transport.request(
       url,
       {
@@ -231,6 +246,7 @@ function requestOnce(
         // A fresh socket per request: a pooled socket would skip the lookup.
         agent: false,
         lookup,
+        signal: deadline,
         timeout: config.timeoutMs,
       },
       res => {
@@ -248,7 +264,7 @@ function requestOnce(
           }
           chunks.push(chunk)
         })
-        res.on('error', reject)
+        res.on('error', fail)
         res.on('end', () => {
           const status = res.statusCode ?? 0
           const text = Buffer.concat(chunks).toString('utf8')
@@ -267,7 +283,7 @@ function requestOnce(
         new Error(`${config.label} timed out after ${config.timeoutMs}ms`),
       )
     })
-    req.on('error', reject)
+    req.on('error', fail)
     req.end(config.body)
   })
 }
