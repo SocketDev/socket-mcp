@@ -494,6 +494,90 @@ describe('handleDepscore', () => {
     expect(result.content[0]!.text).toMatch(/fresh@1\.0\.0: maintenance: 96/)
   })
 
+  test.each([
+    [undefined, /pkg:pypi\/demo@1\.0\.0: quality: 90/],
+    ['win32-x64', /pkg:pypi\/demo@1\.0\.0: quality: 50/],
+  ])(
+    'uses every scored artifact the poll returns (platform %s)',
+    async (platform, expected) => {
+      const base = {
+        inputPurl: 'pkg:pypi/demo@1.0.0',
+        type: 'pypi',
+        name: 'demo',
+        version: '1.0.0',
+      }
+      const sdist = { ...base, release: 'demo-1.0.0.tar.gz' }
+      const wheel = { ...base, release: 'demo-1.0.0-cp312-win_amd64.whl' }
+      const ndjson = (...docs: object[]) =>
+        docs.map(doc => JSON.stringify(doc)).join('\n')
+      nock(API)
+        .post('/v0/purl')
+        .query(q => q['poll'] === undefined)
+        .reply(200, ndjson(sdist, wheel), {
+          'content-type': 'application/x-ndjson',
+        })
+      nock(API)
+        .post('/v0/purl')
+        .query(q => q['poll'] === 'true')
+        .reply(
+          200,
+          ndjson(
+            { ...sdist, score: { overall: 0.9, quality: 0.9 } },
+            { ...wheel, score: { overall: 0.5, quality: 0.5 } },
+          ),
+          { 'content-type': 'application/x-ndjson' },
+        )
+
+      const result = await handleDepscore(
+        [{ ecosystem: 'pypi', depname: 'demo', version: '1.0.0' }],
+        platform,
+        'tok',
+      )
+      expect(result.content[0]!.text).toMatch(expected)
+    },
+  )
+
+  test('prefers a scored artifact over an unscored sibling', async () => {
+    const base = {
+      inputPurl: 'pkg:pypi/demo@1.0.0',
+      type: 'pypi',
+      name: 'demo',
+      version: '1.0.0',
+    }
+    nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === undefined)
+      .reply(
+        200,
+        [
+          { ...base, release: 'demo-1.0.0.tar.gz' },
+          {
+            ...base,
+            release: 'demo-1.0.0-py3-none-any.whl',
+            score: { overall: 0.7, quality: 0.7 },
+          },
+        ]
+          .map(doc => JSON.stringify(doc))
+          .join('\n'),
+        { 'content-type': 'application/x-ndjson' },
+      )
+    nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === 'true')
+      .reply(200, JSON.stringify({ ...base, release: 'demo-1.0.0.tar.gz' }), {
+        'content-type': 'application/x-ndjson',
+      })
+
+    const result = await handleDepscore(
+      [{ ecosystem: 'pypi', depname: 'demo', version: '1.0.0' }],
+      undefined,
+      'tok',
+    )
+    expect(result.content[0]!.text).toMatch(
+      /pkg:pypi\/demo@1\.0\.0: quality: 70/,
+    )
+  })
+
   test('keeps the first answer when polling returns no score', async () => {
     const missing = {
       inputPurl: 'pkg:npm/new@0.0.1',

@@ -481,9 +481,25 @@ function hasOverallScore(doc: unknown): boolean {
   return isObject(score) && Reflect.get(score, 'overall') !== undefined
 }
 
+function parseArtifact(line: string): object | undefined {
+  let doc: unknown
+  try {
+    doc = JSON.parse(line)
+  } catch {
+    return undefined
+  }
+  return isObject(doc) && !Reflect.get(doc, '_type') ? doc : undefined
+}
+
+function inputPurlOf(doc: object | undefined): string | undefined {
+  const inputPurl: unknown = doc ? Reflect.get(doc, 'inputPurl') : undefined
+  return typeof inputPurl === 'string' ? inputPurl : undefined
+}
+
 // Wait for the packages the first lookup left unscored. Only those are
 // polled: poll=true answers pendingScan for many already-scored packages
-// while Socket re-analyzes them, so each answer is kept only with a score.
+// while Socket re-analyzes them. Within a package a scored artifact always
+// replaces its unscored siblings, so deduplication never picks one of them.
 async function pollUnscored(
   responseText: string,
   isNdjson: boolean,
@@ -491,58 +507,72 @@ async function pollUnscored(
   userAgent: string | undefined,
 ): Promise<string> {
   const lines = isNdjson ? responseText.split(/\r?\n/) : [responseText]
-  const unscored = new Map<string, number>()
+  const unscored = new Set<string>()
+  const scored = new Map<string, string[]>()
   for (let i = 0, { length } = lines; i < length; i += 1) {
-    let doc: unknown
-    try {
-      doc = JSON.parse(lines[i]!)
-    } catch {
-      continue
-    }
-    if (!isObject(doc) || Reflect.get(doc, '_type') || hasOverallScore(doc)) {
-      continue
-    }
-    const inputPurl: unknown = Reflect.get(doc, 'inputPurl')
-    if (typeof inputPurl === 'string') {
-      unscored.set(inputPurl, i)
+    const doc = parseArtifact(lines[i]!)
+    const inputPurl = inputPurlOf(doc)
+    if (inputPurl !== undefined) {
+      if (hasOverallScore(doc)) {
+        scored.set(inputPurl, [])
+      } else {
+        unscored.add(inputPurl)
+      }
     }
   }
   if (!unscored.size) {
     return responseText
   }
+  const toPoll = new Set([...unscored].filter(purl => !scored.has(purl)))
 
-  try {
-    const response = await httpRequest(SOCKET_API_POLL_URL, {
-      method: 'POST',
-      headers: buildSocketHeaders(accessToken, userAgent),
-      body: JSON.stringify({
-        components: [...unscored.keys()].map(purl => ({ purl })),
-      }),
-    })
-    if (response.status !== 200) {
-      return responseText
-    }
-    const fallbackLines = response.text().split(/\r?\n/)
-    for (let i = 0, { length } = fallbackLines; i < length; i += 1) {
-      let doc: unknown
-      try {
-        doc = JSON.parse(fallbackLines[i]!)
-      } catch {
-        continue
+  if (toPoll.size) {
+    try {
+      const response = await httpRequest(SOCKET_API_POLL_URL, {
+        method: 'POST',
+        headers: buildSocketHeaders(accessToken, userAgent),
+        body: JSON.stringify({
+          components: [...toPoll].map(purl => ({ purl })),
+        }),
+      })
+      if (response.status === 200) {
+        const polled = response.text().split(/\r?\n/)
+        for (let i = 0, { length } = polled; i < length; i += 1) {
+          const doc = parseArtifact(polled[i]!)
+          const inputPurl = inputPurlOf(doc)
+          if (
+            inputPurl !== undefined &&
+            toPoll.has(inputPurl) &&
+            hasOverallScore(doc)
+          ) {
+            const replacements = scored.get(inputPurl) ?? []
+            replacements.push(polled[i]!.trim())
+            scored.set(inputPurl, replacements)
+          }
+        }
       }
-      const inputPurl: unknown = isObject(doc)
-        ? Reflect.get(doc, 'inputPurl')
-        : undefined
-      const index =
-        typeof inputPurl === 'string' ? unscored.get(inputPurl) : undefined
-      if (index !== undefined && hasOverallScore(doc)) {
-        lines[index] = fallbackLines[i]!.trim()
-      }
+    } catch {
+      logger.warn({ tool: 'depscore' }, 'poll for unscored packages failed')
     }
-  } catch {
-    logger.warn({ tool: 'depscore' }, 'poll for unscored packages failed')
   }
-  return lines.join('\n')
+
+  const result: string[] = []
+  for (let i = 0, { length } = lines; i < length; i += 1) {
+    const doc = parseArtifact(lines[i]!)
+    const inputPurl = inputPurlOf(doc)
+    const replacements =
+      inputPurl !== undefined && !hasOverallScore(doc)
+        ? scored.get(inputPurl)
+        : undefined
+    if (!replacements) {
+      result.push(lines[i]!)
+      continue
+    }
+    // The first unscored artifact of a package takes the poll's scored ones;
+    // its other unscored artifacts are dropped.
+    result.push(...replacements)
+    replacements.length = 0
+  }
+  return result.join('\n')
 }
 
 // Parse an NDJSON response body — one JSON document per line — into result
