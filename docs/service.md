@@ -163,27 +163,27 @@ Search a single file from a package for lines matching a JavaScript regular expr
 
 ### Authentication for organization-scoped tools
 
-The hosted server supports anonymous tool discovery. Sign in with Socket OAuth to call protected tools.
+Sign in with Socket OAuth to use the hosted server.
 
-`depscore`, `organizations`, `alerts`, `threat_feed`, and `package_files` use a Socket API token. `package_file_contents` and `package_file_grep` use a blob hash and do not take a token.
+Every tool call requires the caller's credential. `package_file_contents` and `package_file_grep` fetch blobs by hash without forwarding that credential and require no additional OAuth scope.
 
 > [!NOTE]
-> **Starting with the next Socket MCP release after 0.6.0**, every tool call needs the caller's token, including `depscore`, `package_file_contents`, and `package_file_grep`, and `depscore` no longer falls back to the server's startup token. Once that release is deployed, the hosted server has no anonymous mode: every request, `initialize` included, needs an OAuth access token, and a request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request.
+> **Since 0.7.0**, `depscore` no longer falls back to the server's startup token. Every hosted MCP request, including `initialize`, needs an OAuth access token. A request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request.
 
 How the server resolves a token depends on the transport:
 
 - **stdio mode** uses the saved browser OAuth session created by `socket-mcp login`. It refreshes the session while the process runs. A token environment variable remains a fallback and takes precedence when set, but the CLI warns against raw-token use. Accepted names, in priority order, are `SOCKET_API_TOKEN`, `SOCKET_API_KEY`, `SOCKET_CLI_API_TOKEN`, `SOCKET_CLI_API_KEY`, `SOCKET_SECURITY_API_TOKEN`, and `SOCKET_SECURITY_API_KEY`.
-- **HTTP mode without OAuth** accepts a Socket API token in an `Authorization: Bearer <token>` header on each request. Tools scoped to an organization use the caller's token and do not fall back to a shared operator token. `depscore` can fall back to the server's startup token because package scores are public data.
+- **HTTP mode without OAuth** accepts a Socket API token in an `Authorization: Bearer <token>` header on each request. Every tool uses the caller's token and never falls back to the server's startup token.
 - **HTTP mode with OAuth** requires an OAuth access token on every MCP request. The server validates it through introspection and uses that caller credential for Socket API calls. A raw Socket API token is rejected with a `401` challenge. Scopes are checked per tool: a token without a tool's scope gets a `403 insufficient_scope` challenge for that tool only. See [Enabling OAuth](commands.md) for the scope each tool needs.
 
-When a token is missing, every affected tool returns the same message:
+If a call reaches the tool dispatcher without a caller token, the dispatcher returns this message:
 
 ```text
 Authentication is required. Run `socket-mcp login` for local stdio, or send your Socket API
 token as an `Authorization: Bearer <token>` header (or connect through OAuth) in HTTP mode.
 ```
 
-For environments that cannot use browser sign-in, generate a token from the [Socket dashboard](https://socket.dev/) under API tokens, then export it before launching the server:
+For local stdio in environments that cannot use browser sign-in, generate a token from the [Socket dashboard](https://socket.dev/) under API tokens, then export it before launching the server. In HTTP mode without OAuth, configure each client to send its own API token in the Authorization header.
 
 ```sh
 export SOCKET_API_TOKEN="your-socket-api-token"
@@ -191,7 +191,7 @@ export SOCKET_API_TOKEN="your-socket-api-token"
 
 ### Worked example: organization details and alerts
 
-With `SOCKET_API_TOKEN` set, ask your assistant something like "show me the open critical alerts for my Socket org". Under the hood the assistant chains two tools:
+In local stdio mode with `SOCKET_API_TOKEN` set, ask your assistant something like "show me the open critical alerts for my Socket org". Under the hood the assistant chains two tools:
 
 1. **Discover the org slug.** Call `organizations` (no arguments). The server reads your token, calls `GET /v0/organizations`, and returns the organizations your token can see. Pick the `slug` you want, such as `example-org`.
 
@@ -247,7 +247,6 @@ Events are sent only for failures on the server's side:
 
 - A tool handler throws.
 - A tool call fails because the Socket API answered with a 5xx, the connection failed, the request timed out, or the response could not be handled.
-- An anonymous call falls back to the deployment's `SOCKET_API_TOKEN`, and the Socket API rejects that token with 401 or 403.
 - The MCP handler or the Node adapter reports a serving failure, request routing or body reading throws, or OAuth token verification throws.
 
 Invalid arguments, unknown tools, a caller's missing or rejected token, other upstream 4xx answers, and clients that disconnect are the caller's doing. They send no event; each adds a breadcrumb to the next one.
@@ -259,7 +258,7 @@ Every event carries these tags:
 | `mcp.tool`           | A registered tool name, or `unknown`                                                                                                                                                                                                                  |
 | `mcp.client`         | The request's `clientInfo.name` (2026-07-28 requests), else the client family of the `User-Agent`'s first product token (such as `claude-code`, `cursor` or `curl`; `other` when not listed), else `unknown`. Lowercased and capped at 64 characters. |
 | `mcp.client_version` | The matching version, when it looks like one and fits in 32 characters                                                                                                                                                                                |
-| `auth.outcome`       | `anonymous`, `bearer_ok`, `bearer_denied`, `operator_denied` (the deployment's own token was rejected), or `unknown` for errors outside a tool call                                                                                                   |
+| `auth.outcome`       | `bearer_ok`, `bearer_denied`, `operator_denied` (the deployment's own token was rejected), or `unknown` for errors outside a tool call                                                                                                                |
 | `tool.outcome`       | `failure` or `denied`, on tool-call events                                                                                                                                                                                                            |
 | `failure.cause`      | `thrown`, `upstream_5xx`, `network`, `timeout`, `exception`, or `upstream_denied`, on tool-call events                                                                                                                                                |
 | `upstream.status`    | The upstream HTTP status, when there was one                                                                                                                                                                                                          |
