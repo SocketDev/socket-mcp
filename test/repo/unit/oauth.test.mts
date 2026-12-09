@@ -617,3 +617,31 @@ test('authenticateRequest 500s when introspection discovery fails', async () => 
   const body = JSON.parse(captured.getBody()) as { error?: string | undefined }
   expect(body.error).toBe('server_error')
 })
+
+test('verifyAccessToken does not follow an introspection redirect', async () => {
+  // SEC-976: a redirect would carry the bearer token and the introspection
+  // client secret to a URL nobody vetted, so it is refused outright.
+  mockDiscovery()
+  nock(issuerBaseUrl)
+    .post('/introspect')
+    .reply(307, '', { location: 'https://issuer.example.test/elsewhere' })
+  await expect(
+    verifyAccessToken('any-token', resourceIdentifier, makeConfig()),
+  ).rejects.toThrow(/redirects are not followed for this request/)
+})
+
+test('verifyAccessToken refuses an introspection_endpoint on an internal literal', async () => {
+  nock(issuerBaseUrl)
+    .get('/.well-known/oauth-authorization-server')
+    .reply(200, {
+      issuer: issuerBaseUrl,
+      authorization_endpoint: `${issuerBaseUrl}/authorize`,
+      token_endpoint: `${issuerBaseUrl}/token`,
+      introspection_endpoint: 'https://[::]/introspect',
+    })
+  await expect(
+    verifyAccessToken('any-token', resourceIdentifier, makeConfig()),
+  ).rejects.toThrow(
+    /introspection_endpoint resolves to a private\/loopback host and is refused \(unspecified\)/,
+  )
+})

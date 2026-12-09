@@ -136,10 +136,10 @@ test('shows the HTTP startup banner and handles an empty prompt', async () => {
     MCP_PORT: '0',
     SOCKET_API_TOKEN: 'test-placeholder',
   })
-  await http.waitFor('Connect to: http://localhost:', 5000)
+  await http.waitFor('Connect to: http://127.0.0.1:', 5000)
   const port = http.output
     .getText()
-    .match(/Connect to: http:\/\/localhost:(\d+)\//u)?.[1]
+    .match(/Connect to: http:\/\/127\.0\.0\.1:(\d+)\//u)?.[1]
   if (!port) {
     throw new Error('Missing listening port')
   }
@@ -261,10 +261,10 @@ test('shows OAuth discovery success and failure in HTTP mode', async () => {
     SOCKET_OAUTH_ISSUER: issuer.url,
   }
   const http = await startCommand(['--http'], env)
-  await http.waitFor('Connect to: http://localhost:', 5000)
+  await http.waitFor('Connect to: http://127.0.0.1:', 5000)
   const port = http.output
     .getText()
-    .match(/Connect to: http:\/\/localhost:(\d+)\//u)?.[1]
+    .match(/Connect to: http:\/\/127\.0\.0\.1:(\d+)\//u)?.[1]
   if (!port) {
     throw new Error('Missing listening port')
   }
