@@ -10,19 +10,22 @@ import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
 import { markUpstreamHttpOutcome } from './tool-outcome.mts'
 
+// Optional keys are absent, never undefined: the handler forwards them to the
+// API as query parameters, where undefined would arrive as the string
+// "undefined".
 export interface ThreatFeedArgs {
   org_slug: string
-  filter?: string | undefined
-  ecosystem?: string | undefined
-  name?: string | undefined
-  version?: string | undefined
-  is_human_reviewed?: boolean | undefined
-  sort?: 'id' | 'created_at' | 'updated_at' | undefined
-  direction?: 'asc' | 'desc' | undefined
-  updated_after?: string | undefined
-  created_after?: string | undefined
-  per_page?: number | undefined
-  cursor?: string | undefined
+  filter?: string
+  ecosystem?: string
+  name?: string
+  version?: string
+  is_human_reviewed?: boolean
+  sort?: 'id' | 'created_at' | 'updated_at'
+  direction?: 'asc' | 'desc'
+  updated_after?: string
+  created_after?: string
+  per_page?: number
+  cursor?: string
 }
 
 const threatFeedSchema = defineToolSchema(
@@ -114,29 +117,15 @@ export function defineThreatFeedTool(): ValidatedToolSpec {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const args = rawArgs as unknown as ThreatFeedArgs
       logger.info({ tool: 'threat_feed' }, 'tool invoked')
+      // The tool's argument names are the API's query names, except `cursor`.
+      const { org_slug, cursor, ...query } = args
       try {
         const data = await fetchThreatFeed({
           baseUrl: SOCKET_API_BASE_URL,
-          orgSlug: args.org_slug,
+          orgSlug: org_slug,
           userAgent: resolveMcpUserAgent(extra.userAgent),
           authToken: extra.accessToken,
-          filters: {
-            ...(args.filter ? { filter: args.filter } : {}),
-            ...(args.ecosystem ? { ecosystem: args.ecosystem } : {}),
-            ...(args.name ? { name: args.name } : {}),
-            ...(args.version ? { version: args.version } : {}),
-            ...(typeof args.is_human_reviewed === 'boolean'
-              ? { isHumanReviewed: args.is_human_reviewed }
-              : {}),
-            ...(args.sort ? { sort: args.sort } : {}),
-            ...(args.direction ? { direction: args.direction } : {}),
-            ...(args.updated_after ? { updatedAfter: args.updated_after } : {}),
-            ...(args.created_after ? { createdAfter: args.created_after } : {}),
-            ...(typeof args.per_page === 'number'
-              ? { perPage: args.per_page }
-              : {}),
-            ...(args.cursor ? { cursor: args.cursor } : {}),
-          },
+          query: cursor ? { ...query, startAfterCursor: cursor } : query,
         })
         return {
           __proto__: null,
