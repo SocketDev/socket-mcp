@@ -165,10 +165,10 @@ Search a single file from a package for lines matching a JavaScript regular expr
 
 Sign in with Socket OAuth to use the hosted server.
 
-Every tool uses the caller's Socket API token, including `depscore`, `package_file_contents`, and `package_file_grep`.
+Every tool call requires the caller's credential. `package_file_contents` and `package_file_grep` fetch blobs by hash without forwarding that credential and require no additional OAuth scope.
 
 > [!NOTE]
-> **Since 0.7.0**, every tool call needs the caller's token, and `depscore` no longer falls back to the server's startup token. The hosted server has no anonymous mode: every request, `initialize` included, needs an OAuth access token, and a request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request.
+> **Since 0.7.0**, `depscore` no longer falls back to the server's startup token. Every hosted MCP request, including `initialize`, needs an OAuth access token. A request without one gets `401` with a `WWW-Authenticate` challenge that names the protected-resource metadata URL and the scopes to request.
 
 How the server resolves a token depends on the transport:
 
@@ -176,7 +176,7 @@ How the server resolves a token depends on the transport:
 - **HTTP mode without OAuth** accepts a Socket API token in an `Authorization: Bearer <token>` header on each request. Every tool uses the caller's token and never falls back to the server's startup token.
 - **HTTP mode with OAuth** requires an OAuth access token on every MCP request. The server validates it through introspection and uses that caller credential for Socket API calls. A raw Socket API token is rejected with a `401` challenge. Scopes are checked per tool: a token without a tool's scope gets a `403 insufficient_scope` challenge for that tool only. See [Enabling OAuth](commands.md) for the scope each tool needs.
 
-When a token is missing, every affected tool returns the same message:
+If a call reaches the tool dispatcher without a caller token, the dispatcher returns this message:
 
 ```text
 Authentication is required. Run `socket-mcp login` for local stdio, or send your Socket API
