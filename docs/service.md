@@ -183,7 +183,7 @@ Authentication is required. Run `socket-mcp login` for local stdio, or send your
 token as an `Authorization: Bearer <token>` header (or connect through OAuth) in HTTP mode.
 ```
 
-For environments that cannot use browser sign-in, generate a token from the [Socket dashboard](https://socket.dev/) under API tokens, then export it before launching the server:
+For local stdio in environments that cannot use browser sign-in, generate a token from the [Socket dashboard](https://socket.dev/) under API tokens, then export it before launching the server. HTTP clients send the token in each request's header instead:
 
 ```sh
 export SOCKET_API_TOKEN="your-socket-api-token"
@@ -191,7 +191,7 @@ export SOCKET_API_TOKEN="your-socket-api-token"
 
 ### Worked example: organization details and alerts
 
-With `SOCKET_API_TOKEN` set, ask your assistant something like "show me the open critical alerts for my Socket org". Under the hood the assistant chains two tools:
+In local stdio mode with `SOCKET_API_TOKEN` set, ask your assistant something like "show me the open critical alerts for my Socket org". Under the hood the assistant chains two tools:
 
 1. **Discover the org slug.** Call `organizations` (no arguments). The server reads your token, calls `GET /v0/organizations`, and returns the organizations your token can see. Pick the `slug` you want, such as `example-org`.
 
