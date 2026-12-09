@@ -6,10 +6,10 @@
  */
 
 import { errorMessage } from '@socketsecurity/lib/errors/message'
-import { httpRequest } from '@socketsecurity/lib/http-request/request'
 
 import { assertSafeHttpUrl, parseJsonObject } from './http.mts'
 import { ALLOW_LOCAL_OAUTH, defaultOAuthConfig } from './oauth-config.mts'
+import { safeHttpRequest } from './outbound-http.mts'
 import type {
   OAuthAuthorizationServerMetadata,
   OAuthConfig,
@@ -64,11 +64,16 @@ export function buildOAuthWellKnownUrls(issuerUrl: URL): string[] {
 
 // Fetch and shape-check one candidate authorization-server metadata document.
 // Throws with the reason on any failure so the discovery probe can record it
-// against the URL that produced it.
+// against the URL that produced it. The request is SSRF-guarded end to end:
+// the resolved address must be public, and each redirect is re-checked.
 export async function fetchOAuthMetadataDocument(
   url: string,
 ): Promise<OAuthAuthorizationServerMetadata> {
-  const response = await httpRequest(url)
+  const response = await safeHttpRequest(url, {
+    label: 'SOCKET_OAUTH_ISSUER metadata URL',
+    allowLocalhost: ALLOW_LOCAL_OAUTH,
+    maxRedirects: 5,
+  })
   const responseText = response.text()
 
   if (!response.ok) {

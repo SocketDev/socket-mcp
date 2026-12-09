@@ -6,6 +6,7 @@ import { errorMessage } from '@socketsecurity/lib/errors/message'
 
 import { getTrustProxy } from './env.mts'
 import { logger } from './logger.mts'
+import { classifyAddress, isLocalhostName } from './outbound-address.mts'
 import { buildMcpUserAgent } from './user-agent.mts'
 
 // Trust forwarded headers only when an operator has explicitly opted in by
@@ -15,21 +16,21 @@ import { buildMcpUserAgent } from './user-agent.mts'
 // semantics stay consistent across the application.
 export const TRUST_PROXY: boolean = getTrustProxy()
 
-// Loopback / link-local / private IPv4 ranges + IPv6 loopback/ULA that an
-// SSRF probe would target. Compared against the resolved URL host.
-const PRIVATE_HOST_RE =
-  /^(?:0\.0\.0\.0$|10\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|\[?::1\]?$|\[?fc00:|\[?fd|\[?fe80:)/iu
-
 /**
  * SSRF + transport guard for operator/issuer-supplied URLs (the OAuth issuer +
  * the introspection endpoint advertised in its metadata). Rejects non-HTTP(S)
- * schemes, hosts that resolve to loopback/private/link-local ranges, and
- * cleartext `http:` on a public host — those URLs carry the caller's bearer
- * token and this server's introspection client secret, so a malicious or
- * MITM'd OAuth server must not be able to pivot into internal services
- * (cloud metadata, redis, etc) or read those credentials off the wire.
+ * schemes, IP literals outside public unicast (loopback, private, link-local,
+ * CGNAT, multicast, reserved, IPv4-mapped forms of those), `localhost` and
+ * `*.localhost`, and cleartext `http:` on a public host — those URLs carry the
+ * caller's bearer token and this server's introspection client secret, so a
+ * malicious or MITM'd OAuth server must not be able to pivot into internal
+ * services (cloud metadata, redis, etc) or read those credentials off the wire.
  * `allowLocalhost` opens the gate for `localhost`/127.0.0.1, over either
  * scheme, in local-stack development only.
+ *
+ * This checks the URL only. A hostname can still resolve to an internal
+ * address, so send the request with `safeHttpRequest` (outbound-http.mts),
+ * which vets and pins the resolved address and re-checks every redirect.
  */
 export function assertSafeHttpUrl(
   rawUrl: string,
@@ -45,14 +46,23 @@ export function assertSafeHttpUrl(
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`${label} must be http(s): ${rawUrl}`)
   }
-  const host = url.hostname.toLowerCase()
-  const isLocal = host === '::1' || host === '127.0.0.1' || host === 'localhost'
+  const host = url.hostname.toLowerCase().replace(/\.$/u, '')
+  const address = host.replace(/^\[|\]$/gu, '')
+  const isLocal =
+    isLocalhostName(host) || address === '127.0.0.1' || address === '::1'
   if (isLocal && allowLocalhost) {
     return url
   }
-  if (PRIVATE_HOST_RE.test(host) || isLocal) {
+  // An IP literal is judged here once and for all; a hostname is judged again
+  // on every connection, against what it resolves to (see outbound-http.mts).
+  const reason = isLocalhostName(host)
+    ? 'localhost'
+    : isIP(address)
+      ? classifyAddress(address)
+      : undefined
+  if (reason) {
     throw new Error(
-      `${label} resolves to a private/loopback host and is refused: ${rawUrl}`,
+      `${label} resolves to a private/loopback host and is refused (${reason}): ${rawUrl}`,
     )
   }
   if (url.protocol !== 'https:') {
@@ -306,10 +316,10 @@ export function writeOAuthError(
 }
 
 function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/u, '')
-  if (host === 'localhost' || host.endsWith('.localhost')) {
+  if (isLocalhostName(hostname)) {
     return true
   }
+  const host = hostname.toLowerCase().replace(/\.$/u, '')
   const address = host.replace(/^\[|\]$/gu, '')
   if (isIP(address) === 4) {
     return Number.parseInt(address.split('.')[0]!, 10) === 127
