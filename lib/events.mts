@@ -28,7 +28,7 @@ import { envInt, envString } from './env.mts'
 import { logger } from './logger.mts'
 import {
   AUTH_REQUIRED_MSG,
-  resolveScopedAuthToken,
+  resolveAuthToken,
   SOCKET_API_BASE_URL,
 } from './server.mts'
 import { UpstreamHttpError } from './tool-outcome.mts'
@@ -468,7 +468,7 @@ export function registerEventHandlers(
           kind: 'event',
         })
       }
-      const token = resolveScopedAuthToken(ctx.http?.authInfo?.token)
+      const token = resolveAuthToken(ctx.http?.authInfo?.token)
       if (!token && !fake) {
         throw new ProtocolError(FORBIDDEN, AUTH_REQUIRED_MSG)
       }
