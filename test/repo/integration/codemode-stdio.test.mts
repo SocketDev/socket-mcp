@@ -105,6 +105,8 @@ beforeAll(async () => {
     }
     if (req.method !== 'GET') {
       reply(405, { error: 'fake API only serves GET' })
+    } else if (url.pathname === '/v0/echo-auth') {
+      reply(500, { echoed: req.headers.authorization })
     } else if (url.pathname === '/v0/openapi') {
       reply(200, FAKE_SPEC)
     } else if (url.pathname === '/v0/organizations') {
@@ -285,6 +287,16 @@ describe('Code Mode on', () => {
     ['DELETE', "{ method: 'delete', path: '/orgs/acme' }", /Only GET/],
     ['a path outside /v0', "{ path: '/../openapi' }", /under \/v0/],
     ['a path naming another host', "{ path: '//evil.example/x' }", /404/],
+    [
+      'an encoded traversal',
+      "{ path: '/orgs%2f..%2f..%2fadmin' }",
+      /must not contain/,
+    ],
+    [
+      'a query in the path',
+      "{ path: '/organizations?x=1' }",
+      /must not contain/,
+    ],
   ])(
     'execute refuses %s without leaving /v0 on the fake API',
     async (_name, options, message) => {
@@ -296,6 +308,16 @@ describe('Code Mode on', () => {
       expect(seen.every(request => request.url?.startsWith('/v0/'))).toBe(true)
     },
   )
+
+  test('execute redacts the token if the API echoes it back', async () => {
+    const result = await call(
+      'execute',
+      "async () => request({ path: '/echo-auth' })",
+    )
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('Bearer [redacted token]')
+    expect(text(result)).not.toContain(TOKEN)
+  })
 
   test('the sandbox has no network, process, module loader or token', async () => {
     seen.length = 0

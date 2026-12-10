@@ -166,9 +166,9 @@ Search a single file from a package for lines matching a JavaScript regular expr
 Set `SOCKET_MCP_CODE_MODE=1` to add two tools beside the curated ones. They are off by default and served only in stdio mode; HTTP mode logs a warning and ignores the setting.
 
 - **`search`** runs an async JavaScript arrow function against the Socket API's public OpenAPI spec. `await spec()` returns the spec with every `$ref` resolved inline. The server fetches the spec once per process from `<SOCKET_API_BASE_URL>/v0/openapi`.
-- **`execute`** runs an async arrow function that calls `request({ path, query })`. The server sends each request to `<SOCKET_API_BASE_URL>/v0<path>` with your token. It accepts only `GET` and only paths under `/v0`, refuses redirects, and allows at most 50 requests per call. A non-2xx response throws inside your code.
+- **`execute`** runs an async arrow function that calls `request({ path, query })`. The server sends each request to `<SOCKET_API_BASE_URL>/v0<path>` with your token. It accepts only `GET` and only paths under `/v0`, with no `?`, `#`, backslash or percent-encoded `.`, `/` or `\` (pass query parameters in `query`). It refuses redirects and allows at most 50 requests per call. A non-2xx response throws inside your code, and your token is redacted from anything returned.
 
-The code runs in a QuickJS WebAssembly sandbox with no network, file system, environment, timers or module loader. Your token never enters it. Each call gets a fresh sandbox with a 64 MiB memory limit and a deadline of 5 seconds for `search` and 30 seconds for `execute`. Results longer than 24,000 characters are cut.
+The code runs in a QuickJS WebAssembly sandbox with no network, file system, environment, timers or module loader. Your token never enters it. Each call gets a fresh sandbox in its own worker thread, with a 64 MiB memory limit and a deadline of 5 seconds for `search` and 30 seconds for `execute`; the server stops the worker at the deadline. Results longer than 24,000 characters are cut.
 
 ### Authentication for organization-scoped tools
 
