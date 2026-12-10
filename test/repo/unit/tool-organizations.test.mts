@@ -30,6 +30,20 @@ describe('organizations tool handler', () => {
     })
   })
 
+  test('sends the session access token as a Bearer token', async () => {
+    // Hosted OAuth sessions carry a user access token (a JWT), which the
+    // Socket API accepts only as `Authorization: Bearer`.
+    const accessToken = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln'
+    const scope = nock(API)
+      .matchHeader('authorization', `Bearer ${accessToken}`)
+      .get('/v0/organizations')
+      .reply(200, { organizations: {} })
+
+    const result = await defineOrganizationsTool().handler({}, { accessToken })
+    expect(scope.isDone()).toBe(true)
+    expect(result.isError).toBeUndefined()
+  })
+
   test('returns an isError result on upstream failure', async () => {
     const scope = nock(API)
       .get('/v0/organizations')

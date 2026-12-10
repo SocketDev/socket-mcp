@@ -19,12 +19,9 @@ afterEach(() => {
 })
 
 describe('fetchOrganizations', () => {
-  test('GETs /v0/organizations with Basic auth + returns the body', async () => {
+  test('GETs /v0/organizations with Bearer auth + returns the body', async () => {
     nock(API)
-      .matchHeader(
-        'authorization',
-        `Basic ${Buffer.from(`${exampleToken}:`).toString('base64')}`,
-      )
+      .matchHeader('authorization', `Bearer ${exampleToken}`)
       .get('/v0/organizations')
       .reply(200, { organizations: { o1: { name: 'Acme' } } })
 
