@@ -73,6 +73,8 @@ catalog:
   vitiate: 0.3.1
   "@vitiate/core": 0.3.1
   "@anthropic-ai/mcpb": 1.2.0
+  "@jitl/quickjs-singlefile-cjs-release-sync": 0.32.0
+  quickjs-emscripten-core: 0.32.0
   "@typescript/native-preview": 7.0.0-dev.20260510.1
   untracked: 1.6.7
   yaml: 2.9.1

@@ -17,6 +17,7 @@ import {
   getMcpHost,
   getMcpPort,
   getSocketApiToken,
+  getSocketMcpCodeMode,
   getSocketMcpSentryDsn,
   getSocketMcpSentryEnvironment,
   getSocketMcpSentryTracesSampleRate,
@@ -47,6 +48,8 @@ export interface SocketMcpCliDeps {
   // The resolved Socket API token, or undefined when no alias is set.
   readonly apiToken: string | undefined
   readonly argv: readonly string[]
+  // SOCKET_MCP_CODE_MODE: serve the Code Mode tools too. Stdio only.
+  readonly codeMode: boolean
   readonly envHttpMode: boolean
   // MCP_HOST, undefined when unset. `--host` overrides it; with neither, HTTP
   // mode binds `DEFAULT_MCP_HOST` (loopback).
@@ -88,6 +91,7 @@ export function createSocketMcpCliDeps(): SocketMcpCliDeps {
     anyOAuthConfig: hasAnyOAuthConfig,
     apiToken: getSocketApiToken(),
     argv: process.argv,
+    codeMode: getSocketMcpCodeMode(),
     envHttpMode: getMcpHttpMode(),
     host: getMcpHost(),
     loadOAuthMetadata,
@@ -105,6 +109,9 @@ export function createSocketMcpCliDeps(): SocketMcpCliDeps {
     startHttpServer,
   }
 }
+
+export const CODE_MODE_STDIO_ONLY_MSG =
+  'SOCKET_MCP_CODE_MODE is ignored in HTTP mode: the Code Mode tools are stdio only.'
 
 export const MISSING_HOST_VALUE_MSG =
   '--host needs an address, for example `--host 0.0.0.0` to listen on every interface.'
@@ -264,6 +271,9 @@ export async function runSocketMcpCli(deps: SocketMcpCliDeps): Promise<number> {
     if (!oauthResult) {
       logger.info(HTTP_API_TOKEN_AUTH_MSG)
     }
+    if (deps.codeMode) {
+      logger.warn(CODE_MODE_STDIO_ONLY_MSG)
+    }
     deps.startHttpServer(deps.port, httpHost)
     return 0
   }
@@ -278,7 +288,10 @@ export async function runSocketMcpCli(deps: SocketMcpCliDeps): Promise<number> {
     // `createConfiguredServer` itself, not one instance. Its default
     // `legacy` posture serves 2025-era clients alongside 2026-era ones.
     deps.serveStdio(
-      requestContext => createConfiguredServer(requestContext, 'stdio'),
+      requestContext =>
+        createConfiguredServer(requestContext, 'stdio', {
+          codeMode: deps.codeMode,
+        }),
       { onerror: logStdioTransportError },
     )
     logger.info(`Socket MCP server version ${VERSION} started successfully`)
