@@ -8,5 +8,92 @@
     "**/dist/**",
     "**/coverage/**",
     "**/*.generated.*"
+  ],
+  "overrides": [
+    {
+      // Shipped code calls the Socket API through @socketsecurity/sdk, never
+      // a raw HTTP client. The files allowed below talk to endpoints the SDK
+      // does not cover, or to hosts that are not the Socket API. Globs match
+      // the path's tail: `index.mts` is the server entry point and the
+      // socket-gate hook, `**/lib/**` the server modules.
+      "files": ["index.mts", "**/lib/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@socketsecurity/lib/http-request/request",
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
+                "name": "node:https",
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
+                "name": "node:http",
+                "importNames": ["default", "get", "request"],
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["**/outbound-http.mts"],
+                "message": "Call the Socket API through @socketsecurity/sdk. safeHttpRequest is for operator-configured OAuth servers."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+          }
+        ]
+      }
+    },
+    {
+      // Test helpers (test/lib/) run fake servers and are not shipped.
+      "files": ["**/test/**"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      // Allowed raw HTTP, one reason per file:
+      // - tool-depscore.mts: the batch POST /v0/purl call streams NDJSON that
+      //   the tool parses line by line. Moving it to the SDK is separate work
+      //   (SURF-2401). Its alert-types lookup already uses the SDK.
+      // - files.mts: package_files' GET /v0/purl/file-list/{purl} has no SDK
+      //   method yet.
+      // - blob.mts: package_files reads file contents from the blob host,
+      //   which is not the Socket API.
+      // - local-oauth.mts: `socket-mcp login` runs OAuth discovery, client
+      //   registration and token exchange. These are OAuth protocol
+      //   endpoints, not SDK methods, and run before there is a token.
+      // - oauth.mts, oauth-discovery.mts: the hosted server's OAuth issuer
+      //   metadata and token introspection, sent through safeHttpRequest.
+      // - outbound-http.mts: safeHttpRequest itself, the SSRF-guarded client.
+      // - error-reporting-sentry.mts: posts error events to Sentry.
+      // - hooks/socket-gate/index.mts: the Claude Code hook calls the hosted
+      //   MCP server, not the Socket API.
+      "files": [
+        "**/hooks/socket-gate/index.mts",
+        "**/lib/blob.mts",
+        "**/lib/error-reporting-sentry.mts",
+        "**/lib/files.mts",
+        "**/lib/local-oauth.mts",
+        "**/lib/oauth-discovery.mts",
+        "**/lib/oauth.mts",
+        "**/lib/outbound-http.mts",
+        "**/lib/tool-depscore.mts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off"
+      }
+    }
   ]
 }
