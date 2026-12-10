@@ -24,6 +24,7 @@ import type {
 } from './tool-audit-event.mts'
 import { tokenIdentity } from './tool-audit.mts'
 import { defineAlertsTool } from './tool-alerts.mts'
+import { defineExecuteTool, defineSearchTool } from './tool-codemode.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
 import {
   definePackageFileContentsTool,
@@ -101,6 +102,11 @@ const TOOLS_LIST_CACHE_TTL_MS = 60 * 60 * 1000
 
 export type ToolAuditTransport = 'stdio' | 'http' | 'anonymous'
 
+export interface ToolSetOptions {
+  // Add the Code Mode `search` and `execute` tools after the curated ones.
+  readonly codeMode?: boolean | undefined
+}
+
 // The "auth missing" tool result `tools/call` answers when no caller token
 // resolves.
 export function authRequiredResult(): ToolErrorResult {
@@ -113,7 +119,9 @@ export function authRequiredResult(): ToolErrorResult {
  * just collects them and hands each schema through `toPlainSchemaSpec`. Order
  * here is the order clients see in `tools/list`.
  */
-export function buildToolSpecs(): ValidatedToolSpec[] {
+export function buildToolSpecs(
+  options?: ToolSetOptions | undefined,
+): ValidatedToolSpec[] {
   return [
     defineDepscoreTool(),
     defineOrganizationsTool(),
@@ -122,6 +130,7 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),
+    ...(options?.codeMode ? [defineSearchTool(), defineExecuteTool()] : []),
   ].map(toPlainSchemaSpec)
 }
 
@@ -141,6 +150,7 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
 export function createConfiguredServer(
   requestContext?: McpRequestContext | undefined,
   transport: ToolAuditTransport = 'anonymous',
+  toolSet?: ToolSetOptions | undefined,
 ): Server {
   const buildAuditSnapshot = (
     eventId: string,
@@ -170,7 +180,7 @@ export function createConfiguredServer(
       return undefined
     }
   }
-  const specs = buildToolSpecs()
+  const specs = buildToolSpecs(toolSet)
   const specsByName = new Map(specs.map(spec => [spec.name, spec]))
   const userAgent = getMcpRequestUserAgent(requestContext)
   const handlers = new Map<string, ToolHandler>(
