@@ -1,6 +1,7 @@
 import { Type } from '@sinclair/typebox'
 
 import { PurlError } from '@socketregistry/packageurl-js'
+import { SocketSdk } from '@socketsecurity/sdk'
 import { joinAnd } from '@socketsecurity/lib-stable/arrays/join'
 import { getSocketDebug } from '@socketsecurity/lib/env/socket'
 import { envAsBoolean } from '@socketsecurity/lib-stable/env/boolean'
@@ -22,6 +23,7 @@ import type { ToolErrorResult, ToolOkResult } from './server.mts'
 import { buildSocketReportUrl } from './socket-url.mts'
 import { defineToolSchema } from './tool-validation.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
+import { resolveMcpUserAgent } from './user-agent.mts'
 
 export interface DepscorePackageInput {
   ecosystem?: string | undefined
@@ -52,10 +54,8 @@ const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
   : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
-const SOCKET_ALERT_TYPES_URL = new URL(
-  '/v0/alert-types',
-  SOCKET_API_URL,
-).toString()
+// The SDK's base URL: the API origin plus the `/v0/` segment.
+const SOCKET_SDK_BASE_URL = new URL('/v0/', SOCKET_API_URL).toString()
 const MAX_ALERTS = 10
 const MAX_ALERT_REASON_CHARS = 240
 const MAX_ALERT_PROP_DETAILS = 2
@@ -585,20 +585,25 @@ export async function fetchDepscoreAlertTypeMetadata(
   }
 
   try {
-    const response = await httpRequest(SOCKET_ALERT_TYPES_URL, {
-      method: 'POST',
-      headers: buildSocketHeaders(accessToken, userAgent),
-      body: JSON.stringify(uncachedTypes),
+    const sdk = new SocketSdk(accessToken, {
+      authScheme: 'bearer',
+      baseUrl: SOCKET_SDK_BASE_URL,
+      // One attempt: alert reasons are optional, so a failure degrades the
+      // output instead of delaying it.
+      retries: 0,
+      userAgent: resolveMcpUserAgent(userAgent),
     })
-    if (response.status !== 200) {
+    // The SDK throws on a 5xx; the catch below handles it.
+    const result = await sdk.alertTypes(uncachedTypes)
+    if (!result.success) {
       logger.warn(
-        { tool: 'depscore', status: response.status },
+        { tool: 'depscore', status: result.status },
         'alert reasons unavailable',
       )
       return metadata
     }
 
-    const parsed: unknown = JSON.parse(response.text())
+    const parsed: unknown = result.data
     if (!Array.isArray(parsed)) {
       return metadata
     }
