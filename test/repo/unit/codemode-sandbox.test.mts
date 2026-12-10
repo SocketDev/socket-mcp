@@ -4,8 +4,8 @@ import { runInSandbox } from '../../../lib/codemode-sandbox.mts'
 import type { SandboxOptions } from '../../../lib/codemode-sandbox.mts'
 
 const limits: SandboxOptions = {
-  memoryLimitBytes: 16 * 1024 * 1024,
-  timeoutMs: 500,
+  memoryLimitBytes: 32 * 1024 * 1024,
+  timeoutMs: 1_000,
 }
 
 describe('runInSandbox', () => {
@@ -98,16 +98,62 @@ describe('runInSandbox', () => {
       ...limits,
       hostFunctions: { tick: async () => 0 },
     })
-    expect(result).toEqual({ ok: false, error: 'Timed out after 500ms' })
+    expect(result).toEqual({ ok: false, error: 'Timed out after 1000ms' })
     expect(Date.now() - started).toBeLessThan(2_000)
   })
 
-  test('stops a run that exceeds the memory limit', async () => {
+  test.each([
+    ['arrays', 'new Array(1e5).fill(a.length)'],
+    // A megabyte string per step reached 2 GiB under QuickJS's own limit,
+    // which counts allocations rather than bytes.
+    ['megabyte strings', '"y".repeat(1 << 20)'],
+  ])('stops %s at the memory limit', async (_name, item) => {
+    const started = Date.now()
     const result = await runInSandbox(
-      'async () => { const a = []; for (;;) a.push(new Array(1e5).fill(a.length)) }',
+      `async () => { const a = []; let n = 0; try { for (;;) { a.push(${item}); n++ } } catch (e) { return [String(e), n] } }`,
       { ...limits, timeoutMs: 10_000 },
     )
-    expect(result).toEqual({ ok: false, error: 'InternalError: out of memory' })
+    expect(result.ok).toBe(true)
+    const [error, count] = JSON.parse(result.ok ? result.value : '[]')
+    expect(error).toBe('InternalError: out of memory')
+    expect(count).toBeLessThan(64)
+    expect(Date.now() - started).toBeLessThan(5_000)
+  })
+
+  test('fails a host reply that no longer fits in a full heap', async () => {
+    const result = await runInSandbox(
+      `async () => {
+        const a = []
+        try { for (;;) a.push("y".repeat(1 << 20)) } catch {}
+        return (await big()).length
+      }`,
+      { ...limits, hostFunctions: { big: async () => 'z'.repeat(4 << 20) } },
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  test('keeps the event loop free while the guest spins', async () => {
+    let ticks = 0
+    const interval = setInterval(() => {
+      ticks += 1
+    }, 50)
+    try {
+      await runInSandbox('async () => { for (;;) {} }', limits)
+    } finally {
+      clearInterval(interval)
+    }
+    expect(ticks).toBeGreaterThan(5)
+  })
+
+  test('rejects into the guest when a host value is not JSON', async () => {
+    const result = await runInSandbox(
+      'async () => { try { await big() } catch (e) { return e.message } }',
+      { ...limits, hostFunctions: { big: async () => 10n } },
+    )
+    expect(result).toEqual({
+      ok: true,
+      value: '"Do not know how to serialize a BigInt"',
+    })
   })
 
   test.each([

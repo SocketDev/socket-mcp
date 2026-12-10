@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { isMainThread } from 'node:worker_threads'
+
 import {
   createSocketMcpCliDeps,
   reportSocketMcpStartupFailure,
@@ -61,4 +63,8 @@ async function main(): Promise<void> {
   process.exitCode = await runSocketMcpCli(createSocketMcpCliDeps())
 }
 
-main().catch(reportSocketMcpStartupFailure)
+// The Code Mode sandbox runs this same bundle in a worker thread, where only
+// its worker half starts.
+if (isMainThread) {
+  main().catch(reportSocketMcpStartupFailure)
+}
