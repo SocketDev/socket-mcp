@@ -31,8 +31,29 @@
                 "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
               },
               {
+                "name": "https",
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
                 "name": "node:http",
                 "importNames": ["default", "get", "request"],
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
+                "name": "http",
+                "importNames": ["default", "get", "request"],
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
+                "name": "node:http2",
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
+                "name": "http2",
+                "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
+              },
+              {
+                "name": "undici",
                 "message": "Call the Socket API through @socketsecurity/sdk. A raw HTTP client is allowed only in the files listed in .config/repo/oxlintrc.json."
               }
             ],
