@@ -5,8 +5,9 @@ import { UpstreamHttpError } from './tool-outcome.mts'
 export interface FetchOrganizationsConfig {
   baseUrl: string
   userAgent?: string | undefined
-  // Socket access token. The SDK sends it as HTTP Basic auth (token as the
-  // username, empty password).
+  // Socket access token: an API key (stdio) or an OAuth access token (hosted),
+  // sent as `Authorization: Bearer <token>`. The API accepts OAuth access
+  // tokens only as Bearer, never as Basic.
   authToken?: string | undefined
 }
 
@@ -43,6 +44,7 @@ export async function fetchOrganizations(
   config = { __proto__: null, ...config } as typeof config
   const baseUrl = `${config.baseUrl.replace(/\/$/u, '')}/v0/`
   const sdk = new SocketSdk(config.authToken ?? '', {
+    authScheme: 'bearer',
     baseUrl,
     ...(config.userAgent ? { userAgent: config.userAgent } : {}),
   })
