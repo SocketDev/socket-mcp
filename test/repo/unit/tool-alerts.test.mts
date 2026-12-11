@@ -116,4 +116,23 @@ describe('alerts tool handler', () => {
       status: 403,
     })
   })
+
+  test('does not classify a 200 with malformed JSON as upstream_4xx', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/alerts')
+      .query(true)
+      .reply(200, 'not json', { 'content-type': 'application/json' })
+    const result = await defineAlertsTool().handler(
+      { org_slug: 'my-org' },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(
+      /^Error fetching alerts for my-org: Socket API returned invalid JSON/u,
+    )
+    expect(classifyToolOutcome(result)).toBe('failure')
+    const failure = classifyToolFailure(result)
+    expect(failure).toMatchObject({ cause: 'exception' })
+    expect(failure).not.toHaveProperty('status')
+  })
 })
