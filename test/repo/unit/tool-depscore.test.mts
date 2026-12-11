@@ -495,11 +495,17 @@ describe('handleDepscore', () => {
   })
 
   test.each([
-    [undefined, /pkg:pypi\/demo@1\.0\.0: quality: 90/],
-    ['win32-x64', /pkg:pypi\/demo@1\.0\.0: quality: 50/],
+    ['application/x-ndjson', undefined, /pkg:pypi\/demo@1\.0\.0: quality: 90/],
+    [
+      'application/x-ndjson',
+      'win32-x64',
+      /pkg:pypi\/demo@1\.0\.0: quality: 50/,
+    ],
+    ['application/json', undefined, /pkg:pypi\/demo@1\.0\.0: quality: 90/],
+    ['application/json', 'win32-x64', /pkg:pypi\/demo@1\.0\.0: quality: 50/],
   ])(
-    'uses every scored artifact the poll returns (platform %s)',
-    async (platform, expected) => {
+    'uses every scored artifact the poll returns (%s first response, platform %s)',
+    async (contentType, platform, expected) => {
       const base = {
         inputPurl: 'pkg:pypi/demo@1.0.0',
         type: 'pypi',
@@ -513,9 +519,13 @@ describe('handleDepscore', () => {
       nock(API)
         .post('/v0/purl')
         .query(q => q['poll'] === undefined)
-        .reply(200, ndjson(sdist, wheel), {
-          'content-type': 'application/x-ndjson',
-        })
+        .reply(
+          200,
+          contentType === 'application/json'
+            ? JSON.stringify(sdist)
+            : ndjson(sdist, wheel),
+          { 'content-type': contentType },
+        )
       nock(API)
         .post('/v0/purl')
         .query(q => q['poll'] === 'true')

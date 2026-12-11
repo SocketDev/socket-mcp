@@ -427,13 +427,16 @@ export async function handleDepscoreRequest(
 
   try {
     const contentTypeValue = response.headers['content-type'] || ''
-    const isNdjson = contentTypeValue.includes('x-ndjson')
+    const responseIsNdjson = contentTypeValue.includes('x-ndjson')
     const bodyText = await pollUnscored(
       responseText,
-      isNdjson,
+      responseIsNdjson,
       accessToken,
       userAgent,
     )
+    // A body the poll changed holds one artifact per line, whatever the
+    // first response's format.
+    const isNdjson = responseIsNdjson || bodyText !== responseText
     const alertTypes = collectDepscoreAlertTypes(bodyText, isNdjson)
     const alertMetadata = await fetchDepscoreAlertTypeMetadata(
       alertTypes,
