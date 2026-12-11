@@ -11,10 +11,16 @@
 import { Type } from '@sinclair/typebox'
 
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
+import { SocketSdk } from '@socketsecurity/sdk'
+import type { SocketSdkHttpResponse } from '@socketsecurity/sdk'
 
 import { runInSandbox } from './codemode-sandbox.mts'
 import { SOCKET_API_BASE_URL } from './server.mts'
-import type { ToolCallResult, ValidatedToolSpec } from './tool-types.mts'
+import type {
+  ToolCallResult,
+  ToolHandlerExtra,
+  ValidatedToolSpec,
+} from './tool-types.mts'
 import { defineToolSchema } from './tool-validation.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 
@@ -99,10 +105,10 @@ async () => {
       destructiveHint: false,
       openWorldHint: false,
     },
-    async handler(args) {
+    async handler(args, extra) {
       return toToolResult(
         await runInSandbox(String(args['code']), {
-          hostFunctions: { __openapi: loadOpenApiSpec },
+          hostFunctions: { __openapi: () => loadOpenApiSpec(extra) },
           memoryLimitBytes: MEMORY_LIMIT_BYTES,
           prelude: SEARCH_PRELUDE,
           timeoutMs: SEARCH_TIMEOUT_MS,
@@ -134,67 +140,84 @@ async () => {
       openWorldHint: true,
     },
     async handler(args, extra) {
-      const signal = AbortSignal.timeout(EXECUTE_TIMEOUT_MS)
+      // Aborted when the sandbox settles, so a request the code never awaited
+      // does not outlive the call.
+      const controller = new AbortController()
+      const sdk = createApiClient(extra, {
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
+        ]),
+      })
       let requests = 0
-      return toToolResult(
-        await runInSandbox(String(args['code']), {
-          hostFunctions: {
-            request(options) {
-              requests += 1
-              if (requests > MAX_REQUESTS_PER_EXECUTE) {
-                throw new Error(
-                  `At most ${MAX_REQUESTS_PER_EXECUTE} requests per execute call`,
-                )
-              }
-              return requestSocketApi(options, {
-                accessToken: extra.accessToken,
-                signal,
-                userAgent: resolveMcpUserAgent(extra.userAgent),
-              })
-            },
+      // One request at a time, so this thread buffers at most one upstream
+      // body (the SDK caps each at 10 MiB).
+      let previous: Promise<unknown> = Promise.resolve()
+      const sandbox = runInSandbox(String(args['code']), {
+        hostFunctions: {
+          request(options) {
+            requests += 1
+            if (requests > MAX_REQUESTS_PER_EXECUTE) {
+              throw new Error(
+                `At most ${MAX_REQUESTS_PER_EXECUTE} requests per execute call`,
+              )
+            }
+            const next = previous.then(() =>
+              requestSocketApi(sdk, options, extra.accessToken),
+            )
+            previous = next.catch(() => undefined)
+            return next
           },
-          memoryLimitBytes: MEMORY_LIMIT_BYTES,
-          timeoutMs: EXECUTE_TIMEOUT_MS,
-        }),
-        extra.accessToken,
-      )
+        },
+        memoryLimitBytes: MEMORY_LIMIT_BYTES,
+        timeoutMs: EXECUTE_TIMEOUT_MS,
+      })
+      return toToolResult(await sandbox.finally(() => controller.abort()))
     },
   }
 }
 
 // The public spec, fetched once per process. A failed fetch is not cached, so
 // the next search retries it.
-function loadOpenApiSpec(): Promise<unknown> {
-  openApiSpec ??= (async () => {
-    const res = await fetch(`${apiV0Base()}/openapi`, {
-      headers: { accept: 'application/json' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(SPEC_FETCH_TIMEOUT_MS),
-    })
-    if (!res.ok) {
-      throw new Error(`Fetching the Socket OpenAPI spec failed: ${res.status}`)
-    }
-    return res.json()
-  })()
+function loadOpenApiSpec(extra: ToolHandlerExtra): Promise<unknown> {
+  openApiSpec ??= createApiClient(extra, {
+    timeout: SPEC_FETCH_TIMEOUT_MS,
+  }).getApi<unknown>('openapi', { responseType: 'json' })
   openApiSpec.catch(() => {
     openApiSpec = undefined
   })
   return openApiSpec
 }
 
+function createApiClient(
+  extra: ToolHandlerExtra,
+  options: {
+    readonly signal?: AbortSignal | undefined
+    readonly timeout?: number | undefined
+  },
+): SocketSdk {
+  return new SocketSdk(extra.accessToken, {
+    authScheme: 'bearer',
+    baseUrl: `${apiV0Base()}/`,
+    retries: 0,
+    signal: options.signal,
+    timeout: options.timeout,
+    userAgent: resolveMcpUserAgent(extra.userAgent),
+  })
+}
+
 /**
  * The host side of the guest's `request()`. Everything the guest controls is
  * checked here: the method must be GET, and the path must resolve under the
- * API's `/v0` base on the API's own origin. The token is added here and never
- * enters the sandbox; redirects are refused so it cannot follow one elsewhere.
+ * API's `/v0` base on the API's own origin. The SDK adds the token, which
+ * never enters the sandbox, and drops it on a redirect to another origin.
+ * The token is also cut from response and error text before the guest sees
+ * it, in case the API echoes it.
  */
 async function requestSocketApi(
+  sdk: SocketSdk,
   options: unknown,
-  config: {
-    readonly accessToken: string
-    readonly signal?: AbortSignal | undefined
-    readonly userAgent: string
-  },
+  accessToken: string,
 ): Promise<unknown> {
   if (!isPlainObject(options)) {
     throw new TypeError('request() takes an options object: { path, query }')
@@ -232,22 +255,23 @@ async function requestSocketApi(
       url.searchParams.append(key, String(value))
     }
   }
-  const res = await fetch(url, {
-    headers: {
-      accept: 'application/json',
-      authorization: `Bearer ${config.accessToken}`,
-      'user-agent': config.userAgent,
-    },
-    redirect: 'error',
-    signal: config.signal ?? null,
-  })
-  const text = await res.text()
-  if (!res.ok) {
-    throw new Error(
-      `GET ${url.pathname}${url.search} returned ${res.status}: ${text.slice(0, 500)}`,
-    )
+  const redact = (text: string): string =>
+    text.replaceAll(accessToken, '[redacted token]')
+  const result = await sdk.getApi<SocketSdkHttpResponse>(
+    `${url.pathname.slice(base.pathname.length + 1)}${url.search}`,
+    { responseType: 'response', throws: false },
+  )
+  if ('success' in result && !result.success) {
+    // Status 0 means no HTTP response, such as an oversized body or an abort;
+    // the SDK puts the reason in `cause`.
+    const detail = result.status
+      ? `returned ${result.status}: ${result.error}`
+      : `failed: ${result.cause ?? result.error}`
+    throw new Error(redact(`GET ${url.pathname}${url.search} ${detail}`))
   }
-  const contentType = res.headers.get('content-type') ?? ''
+  const res = 'success' in result ? result.data : result
+  const text = redact(res.text())
+  const contentType = String(res.headers['content-type'] ?? '')
   return /^application\/json\b/iu.test(contentType) ? JSON.parse(text) : text
 }
 
@@ -255,22 +279,17 @@ function apiV0Base(): string {
   return `${SOCKET_API_BASE_URL.replace(/\/+$/u, '')}/v0`
 }
 
-// `secret` is the caller's token. The sandbox never sees it, but an API
-// response could echo it back, so it is cut from whatever goes to the model.
 function toToolResult(
   result: Awaited<ReturnType<typeof runInSandbox>>,
-  secret?: string | undefined,
 ): ToolCallResult {
-  const redact = (text: string): string =>
-    secret ? text.replaceAll(secret, '[redacted token]') : text
   if (!result.ok) {
     return {
       __proto__: null,
-      content: [{ type: 'text', text: redact(result.error) }],
+      content: [{ type: 'text', text: result.error }],
       isError: true,
     }
   }
-  const value = redact(result.value)
+  const { value } = result
   const text =
     value.length > MAX_RESULT_CHARS
       ? `${value.slice(0, MAX_RESULT_CHARS)}\n[truncated: ${value.length} chars; return less data]`
