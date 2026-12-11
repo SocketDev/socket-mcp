@@ -2,6 +2,10 @@ import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { defineThreatFeedTool } from '../../../lib/tool-threat-feed.mts'
+import {
+  classifyToolFailure,
+  classifyToolOutcome,
+} from '../../../lib/tool-outcome.mts'
 import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
@@ -77,15 +81,52 @@ describe('threat_feed tool handler', () => {
     expect(JSON.parse(result.content[0]!.text)).toEqual({ results: [] })
   })
 
-  test('returns an isError result on upstream failure', async () => {
+  test('sends is_human_reviewed=false and no cursor when none is given', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/threat-feed')
+      .query({ is_human_reviewed: 'false' })
+      .reply(200, { results: [] })
+
+    const result = await defineThreatFeedTool().handler(
+      { org_slug: 'my-org', is_human_reviewed: false },
+      withToken,
+    )
+    expect(result.isError).toBeUndefined()
+  })
+
+  test('returns an isError result on a 5xx, classified upstream_5xx', async () => {
     nock(API).get('/v0/orgs/my-org/threat-feed').query(true).reply(500, 'boom')
     const result = await defineThreatFeedTool().handler(
       { org_slug: 'my-org' },
       withToken,
     )
     expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(
-      /Error fetching threat feed for my-org/,
+    expect(result.content[0]!.text).toBe(
+      'Error fetching threat feed for my-org: threat-feed endpoint 500: boom',
     )
+    expect(classifyToolOutcome(result)).toBe('failure')
+    expect(classifyToolFailure(result)).toMatchObject({
+      cause: 'upstream_5xx',
+      status: 500,
+    })
+  })
+
+  test('marks a 403 as denied', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/threat-feed')
+      .reply(403, { error: { message: 'missing scope threat-feed:list' } })
+    const result = await defineThreatFeedTool().handler(
+      { org_slug: 'my-org' },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(
+      /^Error fetching threat feed for my-org: threat-feed endpoint 403: .*missing scope threat-feed:list/u,
+    )
+    expect(classifyToolOutcome(result)).toBe('denied')
+    expect(classifyToolFailure(result)).toMatchObject({
+      cause: 'upstream_denied',
+      status: 403,
+    })
   })
 })
