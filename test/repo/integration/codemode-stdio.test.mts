@@ -87,6 +87,8 @@ interface SeenRequest {
 }
 
 const seen: SeenRequest[] = []
+// Resolves when the client drops its request to /v0/slow, which never answers.
+let slowClosed = Promise.withResolvers<void>()
 let api: Server
 let apiOrigin = ''
 
@@ -106,7 +108,12 @@ beforeAll(async () => {
     if (req.method !== 'GET') {
       reply(405, { error: 'fake API only serves GET' })
     } else if (url.pathname === '/v0/echo-auth') {
-      reply(500, { echoed: req.headers.authorization })
+      reply(200, { echoed: req.headers.authorization })
+    } else if (url.pathname === '/v0/huge') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(`"${'x'.repeat(11 * 1024 * 1024)}"`)
+    } else if (url.pathname === '/v0/slow') {
+      res.on('close', () => slowClosed.resolve())
     } else if (url.pathname === '/v0/openapi') {
       reply(200, FAKE_SPEC)
     } else if (url.pathname === '/v0/organizations') {
@@ -120,7 +127,10 @@ beforeAll(async () => {
       reply(404, { error: 'not found' })
     }
   })
-  await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+  await new Promise<void>((resolve, reject) => {
+    api.once('error', reject)
+    api.listen(0, '127.0.0.1', resolve)
+  })
   const address = api.address()
   if (!address || typeof address === 'string') {
     throw new TypeError('fake API did not bind a TCP port')
@@ -278,7 +288,7 @@ describe('Code Mode on', () => {
       }`,
     )
     expect(JSON.parse(text(result))).toBe(
-      'GET /v0/orgs/missing/alerts returned 404: {"error":"not found"}',
+      'GET /v0/orgs/missing/alerts returned 404: Socket API Request failed (404): not found',
     )
   })
 
@@ -309,14 +319,47 @@ describe('Code Mode on', () => {
     },
   )
 
-  test('execute redacts the token if the API echoes it back', async () => {
+  test('execute redacts an echoed token before guest code sees it', async () => {
     const result = await call(
       'execute',
-      "async () => request({ path: '/echo-auth' })",
+      `async () => {
+        const { echoed } = await request({ path: '/echo-auth' })
+        return [echoed, echoed.split('').reverse().join('')]
+      }`,
     )
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('Bearer [redacted token]')
+    const reversedToken = [...TOKEN].reverse().join('')
+    expect(JSON.parse(text(result))[0]).toBe('Bearer [redacted token]')
     expect(text(result)).not.toContain(TOKEN)
+    expect(text(result)).not.toContain(reversedToken)
+  })
+
+  test('execute refuses an upstream body over 10 MiB', async () => {
+    const result = await call(
+      'execute',
+      "async () => request({ path: '/huge' }).then(() => 'read', e => e.message)",
+    )
+    expect(text(result)).toMatch(/exceed/i)
+  })
+
+  test('execute aborts a request still in flight when the sandbox settles', async () => {
+    seen.length = 0
+    slowClosed = Promise.withResolvers<void>()
+    const result = await call(
+      'execute',
+      `async () => {
+        request({ path: '/slow' }).catch(() => {})
+        const started = Date.now()
+        while (Date.now() - started < 500) {}
+        return 'settled'
+      }`,
+    )
+    expect(text(result)).toBe('"settled"')
+    expect(seen.map(request => request.url)).toEqual(['/v0/slow'])
+    const closed = await Promise.race([
+      slowClosed.promise.then(() => 'closed'),
+      new Promise(resolve => setTimeout(resolve, 2_000, 'still open')),
+    ])
+    expect(closed).toBe('closed')
   })
 
   test('the sandbox has no network, process, module loader or token', async () => {
