@@ -8,9 +8,10 @@ import {
   formatAlerts,
   formatScoreEntries,
   formatScoreLine,
+  formatDepscoreOutcomes,
   handleDepscore,
-  parseNdjsonPackageBody,
-  parseSinglePackageBody,
+  isNotFoundDocument,
+  parseDepscoreBody,
 } from '../../../lib/tool-depscore.mts'
 import { classifyToolFailure } from '../../../lib/tool-outcome.mts'
 
@@ -191,7 +192,7 @@ describe('formatAlerts', () => {
 describe('collectDepscoreAlertTypes', () => {
   test('collects unique alert types and ignores NDJSON control records', () => {
     const body = [
-      JSON.stringify({ _type: 'meta' }),
+      JSON.stringify({ _type: 'meta', alerts: [{ type: 'ignored' }] }),
       JSON.stringify({
         type: 'npm',
         name: 'one',
@@ -203,91 +204,245 @@ describe('collectDepscoreAlertTypes', () => {
         alerts: [{ type: 'malware' }],
       }),
     ].join('\n')
-    expect(collectDepscoreAlertTypes(body, true)).toEqual([
+    const { documents } = parseDepscoreBody(body, true)
+    expect(collectDepscoreAlertTypes(documents)).toEqual([
       'malware',
       'usesEval',
     ])
   })
 })
 
-describe('parseNdjsonPackageBody', () => {
-  test('parses valid lines and drops _type control frames', () => {
+describe('parseDepscoreBody', () => {
+  test('splits NDJSON into documents and control frames', () => {
     const body = [
       JSON.stringify({ _type: 'meta', note: 'ignored' }),
-      JSON.stringify({
-        type: 'npm',
-        name: 'a',
-        version: '1.2.3',
-        score: { overall: 0.8, quality: 0.8 },
-      }),
+      JSON.stringify({ type: 'npm', name: 'a', version: '1.2.3' }),
     ].join('\n')
-    const result = parseNdjsonPackageBody(body, undefined)
-    expect(Array.isArray(result)).toBe(true)
-    expect(result).toHaveLength(1)
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double / fixture cast: the mock provides only the members the code under test touches.
-    expect((result as string[])[0]).toContain('pkg:npm/a@1.2.3:')
+    const parsed = parseDepscoreBody(body, true)
+    expect(parsed.documents).toEqual([
+      { type: 'npm', name: 'a', version: '1.2.3' },
+    ])
+    expect(parsed.controlFrames).toEqual([{ _type: 'meta', note: 'ignored' }])
+    expect(parsed.malformed).toBe(0)
   })
 
-  test('skips a malformed line instead of throwing the whole batch', () => {
+  test('counts malformed lines instead of throwing the whole batch', () => {
     const body = [
-      JSON.stringify({
-        type: 'npm',
-        name: 'good',
-        version: '2.0.0',
-        score: { overall: 0.9, quality: 0.9 },
-      }),
+      JSON.stringify({ type: 'npm', name: 'good', version: '2.0.0' }),
       '{ this is not json',
-      JSON.stringify({
-        type: 'npm',
-        name: 'good2',
-        version: '3.0.0',
-        score: { overall: 0.9, quality: 0.9 },
-      }),
+      'null',
+      JSON.stringify({ type: 'npm', name: 'good2', version: '3.0.0' }),
     ].join('\n')
-    const result = parseNdjsonPackageBody(body, undefined)
-    expect(Array.isArray(result)).toBe(true)
-    // both valid lines survive; the garbage line is skipped
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double / fixture cast: the mock provides only the members the code under test touches.
-    expect((result as string[]).length).toBe(2)
+    const parsed = parseDepscoreBody(body, true)
+    expect(parsed.documents).toHaveLength(2)
+    expect(parsed.malformed).toBe(2)
   })
 
   test('skips blank lines between documents', () => {
-    const body = [
-      '',
-      JSON.stringify({
-        type: 'npm',
-        name: 'a',
-        version: '1.0.0',
-        score: { overall: 0.8, quality: 0.8 },
-      }),
-      '   ',
-      '',
-    ].join('\n')
-    const result = parseNdjsonPackageBody(body, undefined)
+    const body = ['', JSON.stringify({ name: 'a' }), '   ', ''].join('\n')
     // The trailing newline an NDJSON producer emits must not count as a
     // malformed document.
-    expect(result).toHaveLength(1)
+    expect(parseDepscoreBody(body, true)).toEqual({
+      documents: [{ name: 'a' }],
+      controlFrames: [],
+      malformed: 0,
+    })
   })
 
-  test('returns an error object when no valid JSON objects remain', () => {
-    const result = parseNdjsonPackageBody('not json\nalso not json', undefined)
-    expect(Array.isArray(result)).toBe(false)
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double / fixture cast: the mock provides only the members the code under test touches.
-    expect((result as { error: string }).error).toMatch(/No valid JSON objects/)
+  test('returns nothing for an empty body', () => {
+    expect(parseDepscoreBody('  \n', false)).toEqual({
+      documents: [],
+      controlFrames: [],
+      malformed: 0,
+    })
+  })
+
+  test('parses a single JSON document and throws when it is broken', () => {
+    expect(
+      parseDepscoreBody(JSON.stringify({ name: 'requests' }), false).documents,
+    ).toEqual([{ name: 'requests' }])
+    expect(() => parseDepscoreBody('{ broken', false)).toThrow()
+    expect(() => parseDepscoreBody('[]', false)).toThrow()
   })
 })
 
-describe('parseSinglePackageBody', () => {
-  test('parses a single JSON document into one line', () => {
-    const body = JSON.stringify({
-      type: 'pypi',
-      name: 'requests',
-      version: '2.31.0',
-      score: { overall: 0.95, quality: 0.95 },
-    })
-    const result = parseSinglePackageBody(body)
-    expect(result).toHaveLength(1)
-    expect(result[0]).toContain('pkg:pypi/requests@2.31.0:')
+describe('isNotFoundDocument', () => {
+  test('detects the synthetic notFound record', () => {
+    expect(
+      isNotFoundDocument({
+        id: 'synthetic:notFound:1',
+        alerts: [{ type: 'notFound', severity: 'low' }],
+      }),
+    ).toBe(true)
+  })
+
+  test('keeps a scored package even with a notFound alert', () => {
+    expect(
+      isNotFoundDocument({
+        score: { overall: 0.5 },
+        alerts: [{ type: 'notFound' }],
+      }),
+    ).toBe(false)
+    expect(isNotFoundDocument({ alerts: [{ type: 'usesEval' }] })).toBe(false)
+  })
+})
+
+describe('formatDepscoreOutcomes', () => {
+  const scored = (name: string, version: string, extra = {}) => ({
+    type: 'npm',
+    name,
+    version,
+    score: { overall: 0.8, quality: 0.8 },
+    ...extra,
+  })
+  const parsed = (
+    documents: Array<Record<string, unknown>>,
+    frames: Array<Record<string, unknown>> = [],
+  ) => ({
+    documents,
+    controlFrames: frames,
+    malformed: 0,
+  })
+
+  test('orders outcomes by request, not by response', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        { index: 0, purl: 'pkg:npm/b@2.0.0' },
+        { index: 1, purl: 'pkg:npm/a@1.0.0' },
+      ],
+      parsed([scored('a', '1.0.0'), scored('b', '2.0.0')]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(0)
+    expect(outcome.lines[0]).toMatch(/^pkg:npm\/b@2.0.0: quality: 80/)
+    expect(outcome.lines[1]).toMatch(/^pkg:npm\/a@1.0.0: quality: 80/)
+  })
+
+  test('names each request the response omitted', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        { index: 0, purl: 'pkg:npm/gone@1.0.0' },
+        { index: 1, purl: 'pkg:npm/a@1.0.0' },
+        { index: 2, purl: 'pkg:npm/also-gone@3.0.0' },
+      ],
+      parsed([scored('a', '1.0.0')]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(2)
+    expect(outcome.lines).toEqual([
+      'pkg:npm/gone@1.0.0: Not found (packages[0])',
+      expect.stringMatching(/^pkg:npm\/a@1.0.0: quality: 80\n  Report: /),
+      'pkg:npm/also-gone@3.0.0: Not found (packages[2])',
+    ])
+  })
+
+  test('matches by inputPurl when Socket resolved a version', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        { index: 0, purl: 'pkg:npm/is-number' },
+        { index: 1, purl: 'pkg:npm/is-number@7.0.0' },
+      ],
+      parsed([
+        scored('is-number', '7.0.0', { inputPurl: 'pkg:npm/is-number@7.0.0' }),
+        scored('is-number', '7.0.0', { inputPurl: 'pkg:npm/is-number' }),
+      ]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(0)
+    expect(outcome.lines).toHaveLength(2)
+    expect(outcome.lines.every(line => line.includes('@7.0.0: '))).toBe(true)
+  })
+
+  test('falls back to identity: versionless request takes the resolved version', () => {
+    const outcome = formatDepscoreOutcomes(
+      [{ index: 0, purl: 'pkg:npm/%40types/node' }],
+      parsed([
+        {
+          type: 'npm',
+          namespace: '@types',
+          name: 'node',
+          version: '22.0.0',
+          score: { overall: 0.9 },
+        },
+      ]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(0)
+    expect(outcome.lines[0]).toMatch(/^pkg:npm\/@types\/node@22.0.0: /)
+  })
+
+  test('never scores a version Socket left out', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        { index: 0, purl: 'pkg:npm/a@2.0.0' },
+        { index: 1, purl: 'pkg:npm/a@1.0.1' },
+        { index: 2, purl: 'pkg:npm/a' },
+      ],
+      parsed([scored('a', '1.0.1')]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(1)
+    expect(outcome.lines[0]).toBe('pkg:npm/a@2.0.0: Not found (packages[0])')
+    // The exact and the versionless request both take the document.
+    expect(outcome.lines[1]).toMatch(/^pkg:npm\/a@1.0.1: /)
+    expect(outcome.lines[2]).toMatch(/^pkg:npm\/a@1.0.1: /)
+  })
+
+  test('renders the synthetic notFound record as missing, with its reason', () => {
+    const outcome = formatDepscoreOutcomes(
+      [{ index: 0, purl: 'pkg:npm/is-number@99.99.99' }],
+      parsed([
+        {
+          id: 'synthetic:notFound:1',
+          type: 'npm',
+          name: 'is-number',
+          version: '99.99.99',
+          inputPurl: 'pkg:npm/is-number@99.99.99',
+          alerts: [{ type: 'notFound', severity: 'low' }],
+        },
+      ]),
+      undefined,
+      new Map([
+        [
+          'notFound',
+          {
+            description: 'Socket could not resolve this version.',
+            title: 'Not found',
+            propLabels: new Map(),
+          },
+        ],
+      ]),
+    )
+    expect(outcome.missing).toBe(1)
+    expect(outcome.lines).toEqual([
+      'pkg:npm/is-number@99.99.99: Not found (packages[0])\n  Reasons: Socket could not resolve this version. (low)',
+    ])
+  })
+
+  test('carries a purlError frame message onto the missing line', () => {
+    const outcome = formatDepscoreOutcomes(
+      [{ index: 0, purl: 'pkg:npm/a@2.0.0' }],
+      parsed(
+        [],
+        [{ _type: 'purlError', inputPurl: 'pkg:npm/a@2.0.0', error: 'nope' }],
+      ),
+      undefined,
+    )
+    expect(outcome.lines).toEqual([
+      'pkg:npm/a@2.0.0: Not found (packages[0])\n  Reasons: nope',
+    ])
+  })
+
+  test('still renders documents that match no request, after the requests', () => {
+    const outcome = formatDepscoreOutcomes(
+      [{ index: 0, purl: 'pkg:npm/a@1.0.0' }],
+      parsed([scored('other', '9.9.9'), scored('a', '1.0.0')]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(0)
+    expect(outcome.unmatched).toBe(1)
+    expect(outcome.lines[0]).toMatch(/^pkg:npm\/a@1.0.0: /)
+    expect(outcome.lines[1]).toMatch(/^pkg:npm\/other@9.9.9: /)
   })
 })
 
@@ -515,6 +670,143 @@ describe('handleDepscore', () => {
     expect(result.content[0]!.text).toMatch(/pkg:npm\/a@2.0.0/)
   })
 
+  test('names a missing version next to a found one, in input order', async () => {
+    // Live repro: Socket omits is-number@99.99.99 from the NDJSON response.
+    const upstream = nock(API)
+      .post('/v0/purl', {
+        components: [
+          { purl: 'pkg:npm/is-number@99.99.99' },
+          { purl: 'pkg:npm/is-number@7.0.0' },
+        ],
+      })
+      .query(true)
+      .reply(
+        200,
+        JSON.stringify({
+          type: 'npm',
+          name: 'is-number',
+          version: '7.0.0',
+          inputPurl: 'pkg:npm/is-number@7.0.0',
+          score: { overall: 0.75, quality: 0.97 },
+        }) + '\n',
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const result = await handleDepscore(
+      [
+        { depname: 'is-number', version: '99.99.99' },
+        { depname: 'is-number', version: '7.0.0' },
+      ],
+      undefined,
+      'tok',
+    )
+
+    expect(upstream.isDone()).toBe(true)
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toBe(
+      [
+        'Dependency scores:',
+        'pkg:npm/is-number@99.99.99: Not found (packages[0])',
+        'pkg:npm/is-number@7.0.0: quality: 97',
+        '  Report: https://socket.dev/npm/package/is-number',
+        'Not found: 1 of 2 requested packages.',
+      ].join('\n'),
+    )
+  })
+
+  test('lists every request when none was found', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, '', { 'content-type': 'application/x-ndjson' })
+
+    const result = await handleDepscore(
+      [
+        { depname: 'is-number', version: '99.99.99' },
+        { ecosystem: 'pypi', depname: 'nope', version: '0.0.1' },
+      ],
+      undefined,
+      'tok',
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toBe(
+      [
+        'No packages were found.',
+        'pkg:npm/is-number@99.99.99: Not found (packages[0])',
+        'pkg:pypi/nope@0.0.1: Not found (packages[1])',
+      ].join('\n'),
+    )
+    // Unknown packages are the caller's outcome, not a server failure.
+    expect(classifyToolFailure(result)).toBeUndefined()
+  })
+
+  test('treats synthetic notFound records like an omitted package', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        JSON.stringify({
+          id: 'synthetic:notFound:1',
+          type: 'npm',
+          name: 'is-number',
+          version: '99.99.99',
+          inputPurl: 'pkg:npm/is-number@99.99.99',
+          alerts: [{ type: 'notFound', severity: 'low' }],
+        }) + '\n',
+        { 'content-type': 'application/x-ndjson' },
+      )
+    nock(API).post('/v0/alert-types').reply(200, [])
+
+    const result = await handleDepscore(
+      [{ depname: 'is-number', version: '99.99.99' }],
+      undefined,
+      'tok',
+    )
+
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toBe(
+      'No packages were found.\npkg:npm/is-number@99.99.99: Not found (packages[0])\n  Reasons: Reason unavailable for notFound (low)',
+    )
+  })
+
+  test('warns that malformed lines may explain a missing request', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        [
+          JSON.stringify({
+            type: 'npm',
+            name: 'a',
+            version: '1.0.0',
+            score: { overall: 0.9 },
+          }),
+          '{ truncated',
+        ].join('\n'),
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const result = await handleDepscore(
+      [
+        { depname: 'a', version: '1.0.0' },
+        { depname: 'b', version: '2.0.0' },
+      ],
+      undefined,
+      'tok',
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toContain(
+      'pkg:npm/b@2.0.0: Not found (packages[1])',
+    )
+    expect(result.content[0]!.text).toContain(
+      'Note: 1 response line(s) could not be parsed',
+    )
+  })
+
   test('surfaces a 401 as an auth error', async () => {
     nock(API).post('/v0/purl').query(true).reply(401, 'nope')
     const result = await handleDepscore(
@@ -609,6 +901,23 @@ describe('handleDepscore', () => {
     expect(result.isError).toBe(true)
     // Unresolved purls are the caller's outcome, not a failure to report.
     expect(classifyToolFailure(result)).toBeUndefined()
+  })
+
+  test('marks control frames plus malformed lines as an upstream failure', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, '{"_type":"summary"}\n{ truncated\n', {
+        'content-type': 'application/x-ndjson',
+      })
+    const result = await handleDepscore(
+      [{ depname: 'a', version: '2.0.0' }],
+      undefined,
+      'tok',
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(/No valid JSON objects/)
+    expect(classifyToolFailure(result)?.cause).toBe('exception')
   })
 
   test('treats a body with no content-type as a single JSON document', async () => {
