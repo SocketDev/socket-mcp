@@ -33,8 +33,8 @@ catalog:
   "@socketsecurity/lib": 7.2.0
   "@socketsecurity/lib-stable": npm:@socketsecurity/lib@7.2.0
   "@socketsecurity/registry": 2.0.5
-  "@socketsecurity/sdk": 4.3.0
-  "@socketsecurity/sdk-stable": npm:@socketsecurity/sdk@4.3.0
+  "@socketsecurity/sdk": 4.5.0
+  "@socketsecurity/sdk-stable": npm:@socketsecurity/sdk@4.5.0
   "@types/mdast": 4.0.4
   "@types/node": 26.6.5
   "@types/semver": 7.8.0
@@ -271,7 +271,6 @@ trustPolicy: no-downgrade
 trustPolicyExclude:
   - "@socketregistry/packageurl-js@1.7.0"
   - "@socketsecurity/lib@7.2.0"
-  - "@socketsecurity/sdk@4.3.0"
   - undici-types@6.21.0
 includeWorkspaceRoot: true
 trustPolicyExcludePrune: true
