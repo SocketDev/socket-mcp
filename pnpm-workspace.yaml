@@ -34,7 +34,6 @@ catalog:
   "@socketsecurity/lib-stable": npm:@socketsecurity/lib@7.2.0
   "@socketsecurity/registry": 2.0.5
   "@socketsecurity/sdk": 4.5.0
-  "@socketsecurity/sdk-stable": npm:@socketsecurity/sdk@4.5.0
   "@types/mdast": 4.0.4
   "@types/node": 26.6.5
   "@types/semver": 7.8.0
