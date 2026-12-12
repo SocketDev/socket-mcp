@@ -192,8 +192,8 @@ catalogs:
       specifier: npm:@socketsecurity/lib@7.2.0
       version: 7.2.0
     '@socketsecurity/sdk-stable':
-      specifier: npm:@socketsecurity/sdk@4.3.0
-      version: 4.3.0
+      specifier: npm:@socketsecurity/sdk@4.4.0
+      version: 4.4.0
     '@types/node':
       specifier: 26.6.5
       version: 26.6.5
@@ -360,7 +360,7 @@ importers:
         version: 4.4.0
       '@socketsecurity/sdk-stable':
         specifier: 'catalog:'
-        version: '@socketsecurity/sdk@4.3.0'
+        version: '@socketsecurity/sdk@4.4.0'
       '@termless/core':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=38ffbca72f99f8532af54a935ccafb88b75d9bcbc3058745f3c66cf4b5153400)(node-pty@1.2.0-beta.18)
@@ -1027,10 +1027,6 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
-
-  '@socketsecurity/sdk@4.3.0':
-    resolution: {integrity: sha512-CtqYv5o10aW7d1fXjhltuLMYSsnfRaGtET5Y+SMiQ9XQI4U9SBHIo0YnjtzZkdsANW4ILthto7ip9kBhRqmhVQ==}
-    engines: {node: '>=18.20.8', npm: '>=12.2.0', pnpm: '>=12.12.0'}
 
   '@socketsecurity/sdk@4.4.0':
     resolution: {integrity: sha512-aDSfTNnKn1OSyq8sVnvcn38td4I4jX2PK7xxiVOlVyuclzbE0Lqzv9w7pRbgcQTMiMNlm1bWEQ/oa5xtXqN1tg==}
@@ -2666,8 +2662,6 @@ snapshots:
   '@socketsecurity/lib@7.2.0(typescript@7.1.0-dev.20261015.1)':
     optionalDependencies:
       typescript: 7.1.0-dev.20261015.1
-
-  '@socketsecurity/sdk@4.3.0': {}
 
   '@socketsecurity/sdk@4.4.0': {}
 
