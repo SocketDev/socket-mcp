@@ -1,0 +1,799 @@
+/**
+ * @file MCP Events (SEP-3415, `io.modelcontextprotocol/events`, Beta) for the
+ *   local stdio and `--http` server. Two event types, `socket.alert.created`
+ *   and `socket.patch.available`, delivered by push only: `events/stream`
+ *   polls the org alerts API with the caller's own token, asking only for
+ *   alerts created (or, for patches, updated) since the previous poll, and
+ *   emits each alert it has not emitted before.
+ *   The TypeScript SDK has no events support yet
+ *   (modelcontextprotocol/typescript-sdk#3209), so the two methods are plain
+ *   custom request handlers. Swap them for the SDK's API once it lands.
+ */
+import { readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+import {
+  ProtocolError,
+  SUBSCRIPTION_ID_META_KEY,
+} from '@modelcontextprotocol/server'
+import type {
+  Server,
+  ServerContext,
+  StandardSchemaV1,
+} from '@modelcontextprotocol/server'
+import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
+
+import { fetchAlerts } from './alerts.mts'
+import { envInt, envString } from './env.mts'
+import { logger } from './logger.mts'
+import {
+  AUTH_REQUIRED_MSG,
+  resolveAuthToken,
+  SOCKET_API_BASE_URL,
+} from './server.mts'
+import { UpstreamHttpError } from './tool-outcome.mts'
+
+export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events'
+export const ALERT_CREATED_EVENT = 'socket.alert.created'
+export const PATCH_AVAILABLE_EVENT = 'socket.patch.available'
+
+// Spec error codes (SEP-3415).
+const NOT_FOUND = -32_023
+const FORBIDDEN = -32_024
+// The SDK's HeaderMismatch code, which it answers for a missing or wrong
+// `Mcp-Name` on the methods it knows (SEP-2243).
+const HEADER_MISMATCH = -32_020
+
+// Each poll looks back this far past the previous one, so an alert that is
+// indexed a little after its timestamp is still found. Re-found alerts are
+// deduped by id within a stream, and by eventId in the client after a resume.
+export const POLL_OVERLAP_MS = 5 * 60 * 1000
+// The API allows up to 5000 per page; a time-filtered poll rarely needs more
+// than one page.
+const PAGE_SIZE = 1000
+// Pages fetched per tick. A poll with more pages continues on the next tick
+// from the page cursor, with the same time window, before the stream cursor
+// moves, so heartbeats keep flowing and no page is skipped.
+export const MAX_PAGES = 20
+// Per-request timeout for the alerts API. A timeout is a recoverable error,
+// and the next tick retries the same page and window.
+const REQUEST_TIMEOUT_MS = 30_000
+
+const ARG_NAMES = ['org_slug', 'severity', 'repo_slug', 'package'] as const
+
+const ALERT_INPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    org_slug: {
+      type: 'string',
+      description: 'Organization slug, e.g. "my-org"',
+    },
+    severity: {
+      type: 'string',
+      description:
+        'Comma-separated severities to include: subset of low,medium,high,critical',
+    },
+    repo_slug: {
+      type: 'string',
+      description:
+        'Comma-separated Socket repo slugs to watch, usually the repository name. Omit to watch every repo in the org',
+    },
+    package: {
+      type: 'string',
+      description: 'Only alerts for this package name, e.g. "minimist"',
+    },
+  },
+  required: ['org_slug'],
+  additionalProperties: false,
+}
+
+const ALERT_PAYLOAD_PROPERTIES = {
+  org_slug: { type: 'string' },
+  alert: {
+    type: 'object',
+    description: 'The alert as returned by GET /v0/orgs/{org}/alerts',
+  },
+}
+
+const ALERT_CREATED_DEFINITION = {
+  name: ALERT_CREATED_EVENT,
+  description:
+    'A new Socket alert appeared in an organization you can access, optionally limited to some repos, a package, or severities. Polls the org alerts API with your own token and fires once per new alert.',
+  delivery: ['push'],
+  inputSchema: ALERT_INPUT_SCHEMA,
+  payloadSchema: {
+    type: 'object',
+    properties: ALERT_PAYLOAD_PROPERTIES,
+    required: ['org_slug', 'alert'],
+  },
+}
+
+const PATCH_AVAILABLE_DEFINITION = {
+  name: PATCH_AVAILABLE_EVENT,
+  description:
+    'A Socket Certified Patch became available for a CVE alert in an organization you can access: a new alert that has one, or an existing alert that just gained one. A certified patch backports the fix into the exact version in use, so nothing is upgraded. Apply one with `socket-patch get <uuid>` from the project root. Fires once per alert.',
+  delivery: ['push'],
+  inputSchema: ALERT_INPUT_SCHEMA,
+  payloadSchema: {
+    type: 'object',
+    properties: {
+      ...ALERT_PAYLOAD_PROPERTIES,
+      patches: {
+        type: 'array',
+        description: 'The certified patches available for this alert',
+        items: {
+          type: 'object',
+          properties: {
+            uuid: {
+              type: 'string',
+              description: 'Patch id, for `socket-patch get <uuid>`',
+            },
+            purl: { type: 'string', description: 'The patched package' },
+          },
+          required: ['uuid'],
+        },
+      },
+    },
+    required: ['org_slug', 'alert', 'patches'],
+  },
+}
+
+const EVENT_DEFINITIONS = [ALERT_CREATED_DEFINITION, PATCH_AVAILABLE_DEFINITION]
+
+export interface AlertCreatedArgs {
+  org_slug: string
+  severity?: string | undefined
+  repo_slug?: string | undefined
+  package?: string | undefined
+}
+
+// What a source fetches: the event's arguments, whether only alerts with an
+// available certified patch count, and an optional time window (ISO 8601).
+export type AlertQuery = AlertCreatedArgs & {
+  patchOnly?: boolean | undefined
+  createdSince?: string | undefined
+  updatedSince?: string | undefined
+}
+
+interface StreamParams {
+  name: string
+  arguments: AlertCreatedArgs
+  cursor: string | null
+  // How far back a resume may replay, in milliseconds (SEP-3415).
+  maxAgeMs?: number | undefined
+}
+
+export type Alert = Record<string, unknown> & { id: string }
+
+export interface AlertBatch {
+  alerts: Alert[]
+  // Page cursor to continue the same query from; absent on the last page.
+  next?: string | undefined
+}
+
+export type AlertSource = (
+  query: AlertQuery,
+  token: string,
+  userAgent: string,
+  page?: { cursor?: string | undefined; signal?: AbortSignal | undefined },
+) => Promise<AlertBatch>
+
+export interface EventsOptions {
+  // Poll interval for `events/stream`.
+  pollMs?: number | undefined
+  // Heartbeat interval, capped at the poll interval.
+  heartbeatMs?: number | undefined
+  source?: AlertSource | undefined
+  userAgent?: string | undefined
+}
+
+// Pass-through Standard Schema: the SDK only needs a validator object for a
+// custom method, and these params are checked by hand below.
+function passthrough<T>(
+  parse: (value: unknown) => T,
+): StandardSchemaV1<unknown, T> {
+  return {
+    '~standard': {
+      version: 1,
+      vendor: 'socket-mcp',
+      validate(value) {
+        try {
+          return { value: parse(value) }
+        } catch (error) {
+          return { issues: [{ message: (error as Error).message }] }
+        }
+      },
+    },
+  }
+}
+
+export function parseStreamParams(value: unknown): StreamParams {
+  const params = isPlainObject(value) ? value : {}
+  const name = params['name']
+  if (typeof name !== 'string') {
+    throw new Error('name must be a string')
+  }
+  const raw = isPlainObject(params['arguments']) ? params['arguments'] : {}
+  const extra = Object.keys(raw).filter(
+    key => !(ARG_NAMES as readonly string[]).includes(key),
+  )
+  if (extra.length > 0) {
+    throw new Error(`unknown arguments: ${extra.join(', ')}`)
+  }
+  const args: Partial<Record<(typeof ARG_NAMES)[number], string>> = {}
+  for (const key of ARG_NAMES) {
+    const arg = raw[key]
+    if (arg !== undefined && typeof arg !== 'string') {
+      throw new Error(`arguments.${key} must be a string`)
+    }
+    if (arg) {
+      args[key] = arg
+    }
+  }
+  const orgSlug = args.org_slug
+  if (!orgSlug) {
+    throw new Error('arguments.org_slug must be a non-empty string')
+  }
+  const cursor = params['cursor']
+  if (cursor !== undefined && cursor !== null) {
+    if (typeof cursor !== 'string' || Number.isNaN(Date.parse(cursor))) {
+      throw new Error('cursor must be a timestamp from this server, or null')
+    }
+  }
+  const maxAgeMs = params['maxAgeMs']
+  if (
+    maxAgeMs !== undefined &&
+    (typeof maxAgeMs !== 'number' || !Number.isFinite(maxAgeMs) || maxAgeMs < 0)
+  ) {
+    throw new Error('maxAgeMs must be a non-negative number')
+  }
+  return {
+    name,
+    arguments: { ...args, org_slug: orgSlug },
+    cursor: cursor ?? null,
+    ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
+  }
+}
+
+function timeOf(alert: Alert, field: 'createdAt' | 'updatedAt'): string {
+  const value = alert[field] ?? alert['createdAt']
+  return typeof value === 'string' ? value : ''
+}
+
+// An alert time in epoch milliseconds, NaN when missing or unparsable.
+// Compared as numbers: API and demo timestamps differ in precision and format,
+// so string order is not time order.
+function timeMs(alert: Alert, field: 'createdAt' | 'updatedAt'): number {
+  return Date.parse(timeOf(alert, field))
+}
+
+// Round down to the whole second, the precision of the API's time filters.
+function floorSecond(ms: number): number {
+  return Math.floor(ms / 1000) * 1000
+}
+
+// The API filters on "YYYY-MM-DD HH:MM:SS" in UTC.
+function apiTime(iso: string): string {
+  return new Date(iso).toISOString().replace('T', ' ').slice(0, 19)
+}
+
+/**
+ * Live source: open alerts for the org, matching the query, up to MAX_PAGES
+ * pages from `page.cursor`. A time window keeps each poll small, because the
+ * endpoint's order is not by time, so a single page could miss new alerts.
+ * When more pages remain, the batch carries the cursor to continue from.
+ */
+export const socketAlertSource: AlertSource = async (
+  query,
+  token,
+  userAgent,
+  page = {},
+) => {
+  const alerts: Alert[] = []
+  let cursor = page.cursor
+  for (let count = 0; count < MAX_PAGES; count += 1) {
+    const body = await fetchAlerts({
+      baseUrl: SOCKET_API_BASE_URL,
+      orgSlug: query.org_slug,
+      authToken: token,
+      userAgent,
+      timeout: REQUEST_TIMEOUT_MS,
+      ...(page.signal ? { signal: page.signal } : {}),
+      filters: {
+        status: 'open',
+        perPage: PAGE_SIZE,
+        ...(query.severity ? { severity: query.severity } : {}),
+        ...(query.repo_slug ? { repoSlug: query.repo_slug } : {}),
+        ...(query.package ? { artifactName: query.package } : {}),
+        ...(query.patchOnly ? { patchStatus: 'patch_available' } : {}),
+        ...(query.createdSince
+          ? { createdAtGte: apiTime(query.createdSince) }
+          : {}),
+        ...(query.updatedSince
+          ? { updatedAtGte: apiTime(query.updatedSince) }
+          : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+    })
+    const record = isPlainObject(body) ? body : {}
+    const items = record['items'] ?? record['results'] ?? []
+    alerts.push(...toAlerts(Array.isArray(items) ? items : []))
+    const next = record['endCursor']
+    if (typeof next !== 'string' || !next) {
+      return { alerts }
+    }
+    cursor = next
+  }
+  logger.info(
+    { org: query.org_slug, pages: MAX_PAGES },
+    'alerts poll continues on the next tick',
+  )
+  return { alerts, next: cursor }
+}
+
+// Keep objects that carry an `id` (or `key`), with the id as a string.
+function toAlerts(items: unknown[]): Alert[] {
+  return items.flatMap(item => {
+    if (!isPlainObject(item)) {
+      return []
+    }
+    const id = item['id'] ?? item['key']
+    return typeof id === 'string' || typeof id === 'number'
+      ? [{ ...item, id: String(id) }]
+      : []
+  })
+}
+
+function alertLocations(alert: Alert): Array<Record<string, unknown>> {
+  const locations = Array.isArray(alert['locations']) ? alert['locations'] : []
+  return locations.filter(isPlainObject)
+}
+
+function splitList(value: string | undefined): string[] | undefined {
+  return value?.split(',').map(item => item.trim())
+}
+
+function locationRepo(location: Record<string, unknown>): string | undefined {
+  const repo = isPlainObject(location['repository'])
+    ? location['repository']['slug']
+    : undefined
+  return typeof repo === 'string' ? repo : undefined
+}
+
+/**
+ * The certified patches an alert can use: its locations whose patch status is
+ * `patch_available`, one entry per patch uuid. With `repoSlug` (comma
+ * separated), only locations in those repos count: the API filters which
+ * alerts match a repo, but returns every location of each alert, including
+ * other repos the caller can see.
+ */
+export function availablePatches(
+  alert: Alert,
+  repoSlug?: string | undefined,
+): Array<{ uuid: string; purl?: string }> {
+  const repos = splitList(repoSlug)
+  const patches = new Map<string, { uuid: string; purl?: string }>()
+  for (const location of alertLocations(alert)) {
+    if (!isPlainObject(location['patch'])) {
+      continue
+    }
+    const repo = locationRepo(location)
+    if (repos && !(repo && repos.includes(repo))) {
+      continue
+    }
+    const { uuid, status } = location['patch']
+    if (typeof uuid !== 'string' || status !== 'patch_available') {
+      continue
+    }
+    const artifact = isPlainObject(location['artifact'])
+      ? location['artifact']
+      : {}
+    const { type, namespace, name, version } = artifact
+    const purl =
+      typeof type === 'string' && typeof name === 'string'
+        ? `pkg:${type}/${typeof namespace === 'string' && namespace ? `${namespace}/` : ''}${name}${typeof version === 'string' ? `@${version}` : ''}`
+        : undefined
+    patches.set(uuid, { uuid, ...(purl ? { purl } : {}) })
+  }
+  return [...patches.values()]
+}
+
+// The same filters the API applies, for alerts from the demo file.
+function matchesQuery(alert: Alert, query: AlertQuery): boolean {
+  const severities = splitList(query.severity)
+  if (severities && !severities.includes(String(alert['severity'] ?? ''))) {
+    return false
+  }
+  const locations = alertLocations(alert)
+  const repos = splitList(query.repo_slug)
+  if (
+    repos &&
+    !locations.some(location => {
+      const repo = locationRepo(location)
+      return repo !== undefined && repos.includes(repo)
+    })
+  ) {
+    return false
+  }
+  if (
+    query.package &&
+    !locations.some(
+      location =>
+        isPlainObject(location['artifact']) &&
+        location['artifact']['name'] === query.package,
+    )
+  ) {
+    return false
+  }
+  if (query.patchOnly && availablePatches(alert).length === 0) {
+    return false
+  }
+  // Like the API, the window starts at the whole second.
+  const since = (iso: string | undefined) =>
+    iso === undefined ? undefined : floorSecond(Date.parse(iso))
+  const createdSince = since(query.createdSince)
+  if (
+    createdSince !== undefined &&
+    !(timeMs(alert, 'createdAt') >= createdSince)
+  ) {
+    return false
+  }
+  const updatedSince = since(query.updatedSince)
+  if (
+    updatedSince !== undefined &&
+    !(timeMs(alert, 'updatedAt') >= updatedSince)
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Demo source (SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE): no network and no token.
+ * Each poll reads alerts from a local NDJSON file, one alert object per line,
+ * and applies the same filters as the API. Give each line a current
+ * `createdAt` so it counts as new.
+ */
+export function fileAlertSource(file: string): AlertSource {
+  return async query => {
+    let text = ''
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (error) {
+      // Only a missing file means no alerts yet. Other errors go to tick(),
+      // which reports them and retries the same window.
+      if (
+        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      ) {
+        throw error
+      }
+    }
+    const parsed = text.split('\n').flatMap(line => {
+      try {
+        return line.trim() ? [JSON.parse(line) as unknown] : []
+      } catch {
+        return []
+      }
+    })
+    return {
+      alerts: toAlerts(parsed).filter(alert => matchesQuery(alert, query)),
+    }
+  }
+}
+
+/**
+ * Advertise the extension and register `events/list` and `events/stream` on
+ * a configured server. The capability rides on both `initialize` and
+ * `server/discover`, since the SDK reads both from `getCapabilities()`.
+ */
+export function registerEventHandlers(
+  server: Server,
+  options: EventsOptions = {},
+): void {
+  const pollMs = options.pollMs ?? envInt('SOCKET_MCP_EVENTS_POLL_MS') ?? 60_000
+  // Clients drop a quiet stream fast (OpenCode 2.4 after 30s, whatever we
+  // grant), so heartbeats run on their own short clock, not the poll's.
+  const heartbeatMs = Math.min(
+    pollMs,
+    options.heartbeatMs ?? envInt('SOCKET_MCP_EVENTS_HEARTBEAT_MS') ?? 10_000,
+  )
+  const fakeFile = envString('SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE')
+  const fake = fakeFile !== undefined
+  const source =
+    options.source ?? (fake ? fileAlertSource(fakeFile) : socketAlertSource)
+  const userAgent = options.userAgent ?? ''
+
+  server.registerCapabilities({ extensions: { [EVENTS_EXTENSION]: {} } })
+
+  server.setRequestHandler(
+    'events/list',
+    { params: passthrough(value => value) },
+    () => ({ events: EVENT_DEFINITIONS }),
+  )
+
+  server.setRequestHandler(
+    'events/stream',
+    { params: passthrough(parseStreamParams) },
+    async (params, ctx) => {
+      requireMcpNameHeader(ctx, params.name)
+      if (!EVENT_DEFINITIONS.some(event => event.name === params.name)) {
+        throw new ProtocolError(NOT_FOUND, `Unknown event: ${params.name}`, {
+          kind: 'event',
+        })
+      }
+      const token = resolveAuthToken(ctx.http?.authInfo?.token)
+      if (!token && !fake) {
+        throw new ProtocolError(FORBIDDEN, AUTH_REQUIRED_MSG)
+      }
+      return streamAlerts(params, ctx, {
+        pollMs,
+        heartbeatMs,
+        // Resolved on every poll, not once: in stdio the CLI refreshes its
+        // sign-in in the background, and a long watch must follow it.
+        poll: (query, page) =>
+          source(
+            query,
+            resolveAuthToken(ctx.http?.authInfo?.token) ?? '',
+            userAgent,
+            page,
+          ),
+      })
+    },
+  )
+}
+
+// `Mcp-Name` value encoding from SEP-2243: plain, or `=?base64?<value>?=`.
+function decodeMcpName(header: string): string | undefined {
+  const match = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/u.exec(header)
+  if (!match) {
+    return header
+  }
+  const bytes = Buffer.from(match[1] ?? '', 'base64')
+  return bytes.toString('base64') === match[1]
+    ? bytes.toString('utf8')
+    : undefined
+}
+
+/**
+ * SEP-3415: over Streamable HTTP, `events/stream` must carry an `Mcp-Name`
+ * header equal to `params.name`. The SDK checks `Mcp-Name` only for the core
+ * methods it knows, so this custom method checks it here. Like the SDK, it
+ * applies to 2026-era requests (those with `Mcp-Method`); stdio and 2025-era
+ * requests have no such header.
+ */
+function requireMcpNameHeader(ctx: ServerContext, name: string): void {
+  const headers = ctx.http?.req?.headers
+  if (!headers?.has('mcp-method')) {
+    return
+  }
+  const raw = headers.get('mcp-name')
+  if (raw === null) {
+    throw new ProtocolError(
+      HEADER_MISMATCH,
+      `the body carries params.name="${name}" but the required Mcp-Name header is absent`,
+    )
+  }
+  const value = decodeMcpName(raw.trim())
+  if (value !== name) {
+    throw new ProtocolError(
+      HEADER_MISMATCH,
+      `the body carries params.name="${name}" but the Mcp-Name header names "${value ?? raw}"`,
+    )
+  }
+}
+
+/**
+ * Run one push subscription until the client cancels it.
+ *
+ * - `socket.alert.created` asks for alerts created since the previous poll (minus
+ *   the overlap) and never emits one created before the second the stream
+ *   started in, unless the client resumed from a cursor. The API's time filter
+ *   has whole-second precision, so an alert from that same second fires: at
+ *   least once, never lost.
+ * - `socket.patch.available` first fetches every currently patchable alert as the
+ *   baseline, then asks for patchable alerts updated since the previous poll,
+ *   which also catches an existing alert that just gained a patch. A baseline
+ *   alert updated in or after the second the stream started in fires too, so a
+ *   patch that lands while the baseline is in flight is not lost. With
+ *   `repo_slug`, `patches` lists only that repo's locations, and an alert with
+ *   none there does not fire.
+ * - A resume with `maxAgeMs` never replays anything older than that, and reports
+ *   `truncated: true` on `active` when the cursor was older.
+ *
+ * A poll with more than MAX_PAGES pages finishes over several ticks: each one
+ * continues from the page cursor with the same time window, and the stream
+ * cursor moves only after the last page.
+ *
+ * The cursor is the start time of the last completed poll. A resume replays
+ * from the cursor minus the overlap, so delivery is at least once, and the
+ * client dedupes on `eventId`.
+ */
+export async function streamAlerts(
+  params: StreamParams,
+  ctx: ServerContext,
+  opts: {
+    pollMs: number
+    heartbeatMs: number
+    poll: (
+      query: AlertQuery,
+      page: { cursor?: string | undefined; signal: AbortSignal },
+    ) => Promise<AlertBatch>
+  },
+): Promise<{ _meta: Record<string, unknown> }> {
+  const { signal } = ctx.mcpReq
+  const meta = { [SUBSCRIPTION_ID_META_KEY]: ctx.mcpReq.id }
+  const notify = (method: string, body: Record<string, unknown>) =>
+    ctx.mcpReq.notify({
+      method: `notifications/events/${method}`,
+      params: { ...body, _meta: meta },
+    })
+  const patchEvent = params.name === PATCH_AVAILABLE_EVENT
+  const timeField = patchEvent ? 'updatedAt' : 'createdAt'
+  const startedAt = new Date().toISOString()
+  const startSecond = floorSecond(Date.parse(startedAt))
+  const resumed = params.cursor !== null
+  // The oldest time a resume may replay (SEP-3415 `maxAgeMs`).
+  const replayFloor =
+    resumed && params.maxAgeMs !== undefined
+      ? floorSecond(Date.parse(startedAt) - params.maxAgeMs)
+      : Number.NEGATIVE_INFINITY
+  const truncated =
+    params.cursor !== null && Date.parse(params.cursor) < replayFloor
+  let cursor = truncated
+    ? new Date(replayFloor).toISOString()
+    : (params.cursor ?? startedAt)
+  let needsBaseline = patchEvent && !resumed
+  const seen = new Set<string>()
+  // A poll that has more pages: its window, start time and page cursor.
+  let pending: {
+    query: AlertQuery
+    pollStart: string
+    page: string
+  } | null = null
+
+  // 'more' means the current poll has pages left.
+  const tick = async (): Promise<'closed' | 'done' | 'more'> => {
+    let query: AlertQuery
+    let pollStart: string
+    if (pending) {
+      ;({ query, pollStart } = pending)
+    } else {
+      pollStart = new Date().toISOString()
+      // The overlap never reaches past what a resume may replay.
+      const since = new Date(
+        Math.max(Date.parse(cursor) - POLL_OVERLAP_MS, replayFloor),
+      ).toISOString()
+      query = {
+        ...params.arguments,
+        patchOnly: patchEvent,
+        ...(needsBaseline
+          ? {}
+          : patchEvent
+            ? { updatedSince: since }
+            : { createdSince: since }),
+      }
+    }
+    // A long poll must not starve heartbeats: clients drop a quiet stream.
+    const beat = setInterval(() => {
+      void notify('heartbeat', { cursor }).catch(() => {})
+    }, opts.heartbeatMs)
+    let batch: AlertBatch
+    try {
+      batch = await opts.poll(query, {
+        ...(pending ? { cursor: pending.page } : {}),
+        signal,
+      })
+    } catch (error) {
+      if (signal.aborted) {
+        return 'closed'
+      }
+      const status = error instanceof UpstreamHttpError ? error.status : 0
+      const payload = {
+        error: {
+          code: status === 401 || status === 403 ? FORBIDDEN : -32_603,
+          message: 'UpstreamError',
+          data: { reason: (error as Error).message },
+        },
+      }
+      if (status === 401 || status === 403) {
+        await notify('terminated', payload)
+        return 'closed'
+      }
+      // Keep `pending` and `cursor`: the next tick retries the same window.
+      await notify('error', payload)
+      return 'done'
+    } finally {
+      clearInterval(beat)
+    }
+    const ordered = batch.alerts.toSorted(
+      (a, b) => (timeMs(a, timeField) || 0) - (timeMs(b, timeField) || 0),
+    )
+    for (const alert of ordered) {
+      // A cancel can arrive while an earlier event was being sent; skip the
+      // rest of the batch.
+      if (signal.aborted) {
+        return 'closed'
+      }
+      // Only the watched repo's patches count. Checked before dedupe, so an
+      // alert patchable only elsewhere can still fire once it gains a patch
+      // in this repo.
+      const patches = patchEvent
+        ? availablePatches(alert, params.arguments.repo_slug)
+        : []
+      if (patchEvent && patches.length === 0) {
+        continue
+      }
+      // Checked per alert: one poll can return the same id twice, for
+      // example when results shift between pages.
+      if (seen.has(alert.id)) {
+        continue
+      }
+      seen.add(alert.id)
+      // Baseline alerts already existed when the user subscribed, unless
+      // they changed in or after the second the stream started in.
+      if (needsBaseline && !(timeMs(alert, 'updatedAt') >= startSecond)) {
+        continue
+      }
+      // The overlap window reaches back before the stream started; those
+      // alerts already existed when the user subscribed.
+      if (
+        !resumed &&
+        !patchEvent &&
+        !(timeMs(alert, 'createdAt') >= startSecond)
+      ) {
+        continue
+      }
+      if (timeMs(alert, timeField) < replayFloor) {
+        continue
+      }
+      await notify('event', {
+        eventId: `${params.arguments.org_slug}:${alert.id}`,
+        name: params.name,
+        timestamp: timeOf(alert, timeField) || pollStart,
+        data: {
+          org_slug: params.arguments.org_slug,
+          alert,
+          ...(patchEvent ? { patches } : {}),
+        },
+        cursor,
+      })
+    }
+    if (batch.next) {
+      pending = { query, pollStart, page: batch.next }
+      await notify('heartbeat', { cursor })
+      return 'more'
+    }
+    pending = null
+    needsBaseline = false
+    cursor = pollStart
+    await notify('heartbeat', { cursor })
+    return 'done'
+  }
+
+  logger.info({ event: params.name }, 'events stream opened')
+  await notify('active', {
+    cursor,
+    truncated,
+    heartbeatMs: opts.heartbeatMs,
+  })
+  let state = await tick()
+  let lastPoll = Date.now()
+  while (state !== 'closed' && !signal.aborted) {
+    // Pages left: continue right away instead of waiting a full interval.
+    const untilPoll =
+      state === 'more' ? 0 : Math.max(0, lastPoll + opts.pollMs - Date.now())
+    try {
+      await sleep(Math.min(opts.heartbeatMs, untilPoll), undefined, { signal })
+    } catch {
+      break
+    }
+    if (state === 'more' || Date.now() >= lastPoll + opts.pollMs) {
+      lastPoll = Date.now()
+      state = await tick()
+    } else {
+      await notify('heartbeat', { cursor })
+    }
+  }
+  logger.info({ event: params.name }, 'events stream closed')
+  return { _meta: meta }
+}

@@ -14,6 +14,8 @@ import {
   resolveMcpClient,
   traceToolCall,
 } from './error-reporting.mts'
+import { registerEventHandlers } from './events.mts'
+import { registerSkillHandlers } from './skills.mts'
 import { buildToolAuditEvent } from './tool-audit-event.mts'
 import type {
   ToolAuditEventV1,
@@ -184,6 +186,9 @@ export function createConfiguredServer(
       },
     },
   )
+
+  registerEventHandlers(server, { userAgent })
+  registerSkillHandlers(server)
 
   server.setRequestHandler('tools/list', () => ({
     __proto__: null,
