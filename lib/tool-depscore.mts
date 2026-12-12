@@ -451,7 +451,8 @@ export async function handleDepscoreRequest(
       // package or version Socket does not know), not a server failure.
       logger.info({ tool: 'depscore' }, 'no packages found')
       return errorResult(
-        `No packages were found.\n${outcome.lines.join('\n')}${malformedNote}`,
+        ['No packages were found.', ...outcome.lines].join('\n') +
+          malformedNote,
       )
     }
 
