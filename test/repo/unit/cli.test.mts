@@ -49,6 +49,7 @@ function recordingDeps(overrides?: Partial<SocketMcpCliDeps> | undefined): {
     anyOAuthConfig: false,
     apiToken: 'static-token',
     argv: ['node', 'socket-mcp'],
+    codeMode: false,
     envHttpMode: false,
     host: undefined,
     loadOAuthMetadata: () => Promise.resolve({}),
