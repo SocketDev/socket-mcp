@@ -1,6 +1,6 @@
 import { Type } from '@sinclair/typebox'
 
-import { PurlError } from '@socketregistry/packageurl-js'
+import { PackageURL, PurlError } from '@socketregistry/packageurl-js'
 import { joinAnd } from '@socketsecurity/lib-stable/arrays/join'
 import { getSocketDebug } from '@socketsecurity/lib/env/socket'
 import { envAsBoolean } from '@socketsecurity/lib-stable/env/boolean'
@@ -411,45 +411,58 @@ export async function handleDepscoreRequest(
     )
   }
 
-  if (!responseText.trim()) {
-    const errorMsg = 'No packages were found.'
-    logger.error({ tool: 'depscore' }, 'empty upstream response')
-    return errorResult(errorMsg)
-  }
-
   try {
     const contentTypeValue = response.headers['content-type'] || ''
     const isNdjson = contentTypeValue.includes('x-ndjson')
-    const alertTypes = collectDepscoreAlertTypes(responseText, isNdjson)
+    const parsed = parseDepscoreBody(responseText, isNdjson)
+    if (
+      !parsed.documents.length &&
+      !parsed.controlFrames.length &&
+      parsed.malformed
+    ) {
+      return markUpstreamHttpOutcome(
+        errorResult('No valid JSON objects found in NDJSON response'),
+        new Error('depscore response had no parseable documents'),
+      )
+    }
+
+    const alertTypes = collectDepscoreAlertTypes(parsed.documents)
     const alertMetadata = await fetchDepscoreAlertTypeMetadata(
       alertTypes,
       accessToken,
       userAgent,
     )
+    const requests = components.map((component, index) => ({
+      index,
+      purl: component.purl,
+    }))
+    const outcome = formatDepscoreOutcomes(
+      requests,
+      parsed,
+      platform,
+      alertMetadata,
+    )
+    const malformedNote = parsed.malformed
+      ? `\nNote: ${parsed.malformed} response line(s) could not be parsed, so a request listed as not found may have been dropped.`
+      : ''
 
-    const parseResult = isNdjson
-      ? parseNdjsonPackageBody(responseText, platform, alertMetadata)
-      : parseSinglePackageBody(responseText, alertMetadata)
-
-    if (!Array.isArray(parseResult)) {
-      // Only control frames (every purl unresolved) is the caller's outcome;
-      // unparseable lines are a response this server could not handle.
-      return parseResult.malformed
-        ? markUpstreamHttpOutcome(
-            errorResult(parseResult.error),
-            new Error('depscore response had no parseable documents'),
-          )
-        : errorResult(parseResult.error)
+    if (outcome.missing === requests.length && !outcome.unmatched) {
+      // Nothing came back for any request. That is the caller's outcome (a
+      // package or version Socket does not know), not a server failure.
+      logger.info({ tool: 'depscore' }, 'no packages found')
+      return errorResult(
+        `No packages were found.\n${outcome.lines.join('\n')}${malformedNote}`,
+      )
     }
 
-    // Both parsers yield at least one line for a body that reached here:
-    // the NDJSON parser returns an error object when no document parsed, and
-    // the single-document parser always formats exactly one line.
+    const missingNote = outcome.missing
+      ? `\nNot found: ${outcome.missing} of ${requests.length} requested packages.`
+      : ''
     return {
       content: [
         {
           type: 'text',
-          text: `Dependency scores:\n${parseResult.join('\n')}`,
+          text: `Dependency scores:\n${outcome.lines.join('\n')}${missingNote}${malformedNote}`,
         },
       ],
     }
@@ -462,85 +475,252 @@ export async function handleDepscoreRequest(
   }
 }
 
-// Parse an NDJSON response body — one JSON document per line — into result
-// lines, dropping `_type`-tagged control frames and running the platform-aware
-// artifact deduplication before formatting.
-export function parseNdjsonPackageBody(
+export interface DepscoreRequest {
+  // Position in the caller's `packages` array.
+  index: number
+  // The purl sent upstream for that entry.
+  purl: string
+}
+
+export interface DepscoreParsedBody {
+  // Package documents, in response order.
+  documents: Array<Record<string, unknown>>
+  // `_type`-tagged frames such as `purlError` and `summary`.
+  controlFrames: Array<Record<string, unknown>>
+  // NDJSON lines that were not a JSON object.
+  malformed: number
+}
+
+export interface DepscoreOutcomes {
+  // One or more lines per request in input order, then unmatched documents.
+  lines: string[]
+  // Requests that no document answered.
+  missing: number
+  // Documents that matched no request; rendered after the requests.
+  unmatched: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Split a /v0/purl response body into package documents and control frames.
+// NDJSON is parsed line by line so one malformed line doesn't discard the
+// batch; a non-NDJSON body is a single document and a parse failure throws.
+export function parseDepscoreBody(
   responseText: string,
-  platform: string | undefined,
-  alertMetadata?: ReadonlyMap<string, DepscoreAlertTypeMetadata>,
-): string[] | { error: string; malformed: boolean } {
-  // Parse line-by-line so one malformed line doesn't discard the whole
-  // batch — NDJSON is line-oriented, and a truncated/garbage line is skipped
-  // (logged) rather than thrown.
-  const jsonLines: Array<Record<string, unknown>> = []
-  let malformed = false
-  const lines = responseText.split(/\r?\n/)
+  isNdjson: boolean,
+): DepscoreParsedBody {
+  const parsed: DepscoreParsedBody = {
+    documents: [],
+    controlFrames: [],
+    malformed: 0,
+  }
+  if (!responseText.trim()) {
+    return parsed
+  }
+  const lines = isNdjson ? responseText.split(/\r?\n/) : [responseText]
   for (let i = 0, { length } = lines; i < length; i += 1) {
     const line = lines[i]!.trim()
     if (!line) {
       continue
     }
-    let obj: Record<string, unknown>
+    let value: unknown
     try {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; the asserted record type is the loosest object view and every field read is type-guarded at use.
-      obj = JSON.parse(line) as Record<string, unknown>
-    } catch {
+      value = JSON.parse(line)
+    } catch (e) {
+      if (!isNdjson) {
+        throw e
+      }
       logger.error({ tool: 'depscore' }, 'skipping malformed NDJSON line')
-      malformed = true
+      parsed.malformed += 1
       continue
     }
-    if (!obj['_type']) {
-      jsonLines.push(obj)
+    if (!isRecord(value)) {
+      if (!isNdjson) {
+        throw new Error('depscore response was not a JSON object')
+      }
+      parsed.malformed += 1
+      continue
+    }
+    if (value['_type']) {
+      parsed.controlFrames.push(value)
+    } else {
+      parsed.documents.push(value)
     }
   }
-
-  if (!jsonLines.length) {
-    return {
-      error: 'No valid JSON objects found in NDJSON response',
-      malformed,
-    }
-  }
-
-  const deduplicated = deduplicateArtifacts(jsonLines, platform)
-  const results: string[] = []
-  for (let i = 0, { length } = deduplicated; i < length; i += 1) {
-    results.push(formatScoreLine(deduplicated[i]!, alertMetadata))
-  }
-  return results
+  return parsed
 }
 
-// Parse a non-NDJSON response (single JSON document) into one result line.
-export function parseSinglePackageBody(
-  responseText: string,
+interface PurlParts {
+  type: string
+  namespace: string
+  name: string
+  version: string | undefined
+}
+
+function requestPurlParts(purl: string): PurlParts | undefined {
+  try {
+    const parsed = PackageURL.fromString(purl)
+    return {
+      type: String(parsed.type ?? '').toLowerCase(),
+      namespace: String(parsed.namespace ?? '').toLowerCase(),
+      name: String(parsed.name ?? '').toLowerCase(),
+      version: parsed.version ?? undefined,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function documentPart(document: Record<string, unknown>, key: string): string {
+  const value = document[key]
+  return typeof value === 'string' ? value.toLowerCase() : ''
+}
+
+// Find the requests a response document answers. Socket echoes the purl it was
+// sent as `inputPurl`; when that is absent or normalized differently, fall back
+// to the package identity: an exact version first, then a request without a
+// version (Socket resolved one), then any version of the same package.
+export function matchDocumentToRequests(
+  document: Record<string, unknown>,
+  requests: readonly DepscoreRequest[],
+  requestParts: ReadonlyArray<PurlParts | undefined>,
+): number[] {
+  const inputPurl = document['inputPurl']
+  if (typeof inputPurl === 'string' && inputPurl) {
+    const byInput = requests
+      .filter(request => request.purl === inputPurl)
+      .map(request => request.index)
+    if (byInput.length) {
+      return byInput
+    }
+  }
+  const type = documentPart(document, 'type')
+  const namespace = documentPart(document, 'namespace')
+  const name = documentPart(document, 'name')
+  const versionRaw = document['version']
+  const version = typeof versionRaw === 'string' ? versionRaw : ''
+  const samePackage: number[] = []
+  for (let i = 0, { length } = requests; i < length; i += 1) {
+    const parts = requestParts[i]
+    if (
+      parts &&
+      parts.type === type &&
+      parts.namespace === namespace &&
+      parts.name === name
+    ) {
+      samePackage.push(i)
+    }
+  }
+  const exact = samePackage.filter(i => requestParts[i]!.version === version)
+  if (exact.length) {
+    return exact
+  }
+  const versionless = samePackage.filter(
+    i => requestParts[i]!.version === undefined,
+  )
+  return versionless.length ? versionless : samePackage
+}
+
+// A synthetic record Socket returns for a purl it could not resolve: no
+// overall score and a `notFound` alert.
+export function isNotFoundDocument(document: Record<string, unknown>): boolean {
+  const score = document['score']
+  if (isRecord(score) && score['overall'] !== undefined) {
+    return false
+  }
+  const alerts = document['alerts']
+  return (
+    Array.isArray(alerts) &&
+    alerts.some(alert => isRecord(alert) && alert['type'] === 'notFound')
+  )
+}
+
+function controlFrameReason(frame: Record<string, unknown>): string {
+  for (const key of ['error', 'message', 'reason']) {
+    const value = frame[key]
+    if (typeof value === 'string' && value.trim()) {
+      return value
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+        .slice(0, MAX_ALERT_REASON_CHARS)
+    }
+  }
+  return ''
+}
+
+function formatMissingLine(request: DepscoreRequest, reason: string): string {
+  const line = `${request.purl}: Not found (packages[${request.index}])`
+  return reason ? `${line}\n  Reasons: ${reason}` : line
+}
+
+// Render one outcome per request, in the caller's order: the score lines of
+// the documents that answer it, or an explicit "Not found" line naming the
+// request. Documents that match no request still render, after the requests.
+export function formatDepscoreOutcomes(
+  requests: readonly DepscoreRequest[],
+  parsed: DepscoreParsedBody,
+  platform: string | undefined,
   alertMetadata?: ReadonlyMap<string, DepscoreAlertTypeMetadata>,
-): string[] {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; the asserted record type is the loosest object view and every field read is type-guarded at use.
-  const jsonData = JSON.parse(responseText) as Record<string, unknown>
-  return [formatScoreLine(jsonData, alertMetadata)]
+): DepscoreOutcomes {
+  const requestParts = requests.map(request => requestPurlParts(request.purl))
+  const documentsByRequest = requests.map(
+    (): Array<Record<string, unknown>> => [],
+  )
+  const unmatched: Array<Record<string, unknown>> = []
+  for (let i = 0, { length } = parsed.documents; i < length; i += 1) {
+    const document = parsed.documents[i]!
+    const matches = matchDocumentToRequests(document, requests, requestParts)
+    if (!matches.length) {
+      unmatched.push(document)
+    }
+    for (let j = 0, { length: matchCount } = matches; j < matchCount; j += 1) {
+      documentsByRequest[matches[j]!]!.push(document)
+    }
+  }
+
+  const frameReasons = new Map<string, string>()
+  for (let i = 0, { length } = parsed.controlFrames; i < length; i += 1) {
+    const frame = parsed.controlFrames[i]!
+    const inputPurl = frame['inputPurl']
+    if (typeof inputPurl === 'string' && !frameReasons.has(inputPurl)) {
+      frameReasons.set(inputPurl, controlFrameReason(frame))
+    }
+  }
+
+  const lines: string[] = []
+  let missing = 0
+  for (let i = 0, { length } = requests; i < length; i += 1) {
+    const request = requests[i]!
+    const found = deduplicateArtifacts(documentsByRequest[i]!, platform)
+    const scored = found.filter(document => !isNotFoundDocument(document))
+    if (scored.length) {
+      for (let j = 0, { length: count } = scored; j < count; j += 1) {
+        lines.push(formatScoreLine(scored[j]!, alertMetadata))
+      }
+      continue
+    }
+    missing += 1
+    const reason = found.length
+      ? formatAlerts(found[0]!['alerts'], alertMetadata)
+      : frameReasons.get(request.purl) || ''
+    lines.push(formatMissingLine(request, reason))
+  }
+
+  const extras = deduplicateArtifacts(unmatched, platform)
+  for (let i = 0, { length } = extras; i < length; i += 1) {
+    lines.push(formatScoreLine(extras[i]!, alertMetadata))
+  }
+  return { lines, missing, unmatched: extras.length }
 }
 
 export function collectDepscoreAlertTypes(
-  responseText: string,
-  isNdjson: boolean,
+  documents: ReadonlyArray<Record<string, unknown>>,
 ): string[] {
   const types = new Set<string>()
-  const documents = isNdjson ? responseText.split(/\r?\n/) : [responseText]
   for (let i = 0, { length } = documents; i < length; i += 1) {
-    const document = documents[i]!.trim()
-    if (!document) {
-      continue
-    }
-    let artifact: unknown
-    try {
-      artifact = JSON.parse(document)
-    } catch {
-      continue
-    }
-    if (!isObject(artifact) || Reflect.get(artifact, '_type')) {
-      continue
-    }
-    const alerts: unknown = Reflect.get(artifact, 'alerts')
+    const alerts: unknown = documents[i]!['alerts']
     if (!Array.isArray(alerts)) {
       continue
     }
