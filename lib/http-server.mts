@@ -18,6 +18,7 @@ import { DEFAULT_MCP_HOST } from './env.mts'
 import { reportServerError } from './error-reporting.mts'
 import type { ServerErrorReport } from './error-reporting.mts'
 import { createConfiguredServer } from './server.mts'
+import { releaseToolCompletionChannel } from './tool-completion.mts'
 import {
   getRequestBaseUrl,
   getRequestHeaderValue,
@@ -426,6 +427,7 @@ export function startHttpServer(
   host: string = DEFAULT_MCP_HOST,
 ): void {
   logger.info(`Starting HTTP server on ${host} port ${port}`)
+  releaseToolCompletionChannel()
   if (!isLoopbackHost(host)) {
     logger.warn(
       `Binding the HTTP server to ${host}, which accepts connections from other machines. Unset MCP_HOST and drop --host to listen on ${DEFAULT_MCP_HOST} only.`,

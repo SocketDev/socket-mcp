@@ -11,9 +11,11 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 import { getSocketApiUrl } from './env.mts'
 import {
   reportToolCall,
+  resolveFailureCause,
   resolveMcpClient,
   traceToolCall,
 } from './error-reporting.mts'
+import { isOauthEnabled } from './oauth-config.mts'
 import { buildToolAuditEvent } from './tool-audit-event.mts'
 import type {
   ToolAuditEventV1,
@@ -33,6 +35,12 @@ import { defineThreatFeedTool } from './tool-threat-feed.mts'
 import { withToolLogging } from './tool-logging.mts'
 import type { ToolHandler } from './tool-logging.mts'
 import { emitToolAuditEvent } from './tool-audit-sink.mts'
+import {
+  buildToolCompletionEvent,
+  emitToolCompletionEvent,
+  TOOL_COMPLETION_TRAFFIC_HEADER,
+} from './tool-completion.mts'
+import type { ToolCompletionCredential } from './tool-completion.mts'
 import { classifyToolOutcome, markToolOutcome } from './tool-outcome.mts'
 import { formatToolValidationFailure } from './tool-validation.mts'
 import type {
@@ -208,6 +216,7 @@ export function createConfiguredServer(
     )
 
     async function handle() {
+      const startedAt = performance.now()
       const eventId = crypto.randomUUID()
       const requestId = ctx.mcpReq.id
       const identity = resolveToolAuditIdentity(
@@ -326,6 +335,22 @@ export function createConfiguredServer(
           transport,
           userAgent: clientUserAgent,
         })
+        emitToolCompletionEvent(
+          buildToolCompletionEvent({
+            cause: resolveFailureCause(threw, handlerResult),
+            credential: resolveToolCompletionCredential(
+              transport,
+              ctx.http?.authInfo?.token,
+            ),
+            durationMs: performance.now() - startedAt,
+            outcome,
+            registered: specsByName.has(name),
+            tool: name,
+            trafficHeader: requestContext?.requestInfo?.headers.get(
+              TOOL_COMPLETION_TRAFFIC_HEADER,
+            ),
+          }),
+        )
       }
     }
   })
@@ -432,6 +457,22 @@ export function resolveAuthToken(
     return staticApiKey
   }
   return undefined
+}
+
+// The credential a tool call ran with. An HTTP token is an OAuth access
+// token when this server verifies tokens with an issuer, and a Socket API key
+// otherwise.
+export function resolveToolCompletionCredential(
+  transport: ToolAuditTransport,
+  authInfoToken: string | undefined,
+): ToolCompletionCredential {
+  if (transport === 'stdio') {
+    return 'operator'
+  }
+  if (transport !== 'http' || !authInfoToken) {
+    return 'none'
+  }
+  return isOauthEnabled() ? 'oauth' : 'api_key'
 }
 
 export function resolveToolAuditIdentity(

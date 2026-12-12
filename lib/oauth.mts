@@ -33,6 +33,7 @@ import {
 import type { OAuthConfig } from './oauth-config.mts'
 import { loadOAuthMetadata } from './oauth-discovery.mts'
 import { safeHttpRequest } from './outbound-http.mts'
+import { emitOAuthResourceRejection } from './tool-completion.mts'
 import { getRequiredToolScopes } from './tool-scopes.mts'
 
 export {
@@ -326,6 +327,7 @@ export async function verifyAccessToken(
   // RFC 8707 §2 / MCP: an active token must name this resource as an audience.
   const audiences = splitTokenAudience(introspection['aud'])
   if (audiences.length === 0) {
+    emitOAuthResourceRejection('missing_audience')
     logger.warn(
       `Rejected an active token carrying no usable "aud" claim. Where: introspection of a request for ${resourceIdentifier.href}. Saw no audience, wanted one naming this resource. Fix: authorize again with resource=${resourceIdentifier.href}.`,
     )
@@ -335,6 +337,7 @@ export async function verifyAccessToken(
       isOAuthAudienceAllowed(audience, resourceIdentifier),
     )
   ) {
+    emitOAuthResourceRejection('resource_mismatch')
     logger.warn(
       `Rejected a token minted for another resource. Where: introspection of a request for ${resourceIdentifier.href}. Saw aud=[${audiences.join(', ')}], wanted ${resourceIdentifier.href}. Fix: request the token with resource=${resourceIdentifier.href}.`,
     )
