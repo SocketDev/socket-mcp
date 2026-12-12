@@ -469,6 +469,7 @@ describe('handleDepscore', () => {
         { 'content-type': 'application/json' },
       )
     nock(API)
+      .matchHeader('authorization', 'Bearer tok')
       .post('/v0/alert-types', ['usesEval'])
       .reply(200, [
         {
@@ -491,6 +492,45 @@ describe('handleDepscore', () => {
     expect(result.content[0]!.text).toContain('Dynamic execution type: eval')
     expect(result.content[0]!.text).not.toContain('Alerts: usesEval')
   })
+
+  test.each([
+    { status: 403, alertType: 'deniedAlertType' },
+    { status: 500, alertType: 'brokenAlertType' },
+  ])(
+    'falls back to the alert type when alert-types answers $status, after one attempt',
+    async ({ status, alertType }) => {
+      nock(API)
+        .post('/v0/purl')
+        .query(true)
+        .reply(
+          200,
+          JSON.stringify({
+            type: 'npm',
+            name: 'example',
+            version: '1.0.0',
+            score: { overall: 0.4 },
+            alerts: [{ type: alertType, severity: 'low' }],
+          }),
+          { 'content-type': 'application/json' },
+        )
+      // Room for two attempts; exactly one may be used.
+      const alertTypes = nock(API)
+        .post('/v0/alert-types', [alertType])
+        .times(2)
+        .reply(status, 'nope')
+
+      const result = await handleDepscore(
+        [{ depname: 'example', version: '1.0.0' }],
+        undefined,
+        'tok',
+      )
+      expect(alertTypes.pendingMocks()).toHaveLength(1)
+      expect(result.isError).toBeUndefined()
+      expect(result.content[0]!.text).toContain(
+        `Reasons: Reason unavailable for ${alertType} (low)`,
+      )
+    },
+  )
 
   test('parses an NDJSON response body', async () => {
     const body = [
