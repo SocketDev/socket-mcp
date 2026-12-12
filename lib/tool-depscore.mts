@@ -52,6 +52,14 @@ const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
   : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
+// `poll` waits for packages Socket hasn't scanned yet; `timeoutSec` stays
+// under httpRequest's 30s default timeout.
+const SOCKET_API_POLL_URL = (() => {
+  const url = new URL(SOCKET_API_URL)
+  url.searchParams.set('poll', 'true')
+  url.searchParams.set('timeoutSec', '20')
+  return url.toString()
+})()
 const SOCKET_ALERT_TYPES_URL = new URL(
   '/v0/alert-types',
   SOCKET_API_URL,
@@ -419,8 +427,17 @@ export async function handleDepscoreRequest(
 
   try {
     const contentTypeValue = response.headers['content-type'] || ''
-    const isNdjson = contentTypeValue.includes('x-ndjson')
-    const alertTypes = collectDepscoreAlertTypes(responseText, isNdjson)
+    const responseIsNdjson = contentTypeValue.includes('x-ndjson')
+    const bodyText = await pollUnscored(
+      responseText,
+      responseIsNdjson,
+      accessToken,
+      userAgent,
+    )
+    // A body the poll changed holds one artifact per line, whatever the
+    // first response's format.
+    const isNdjson = responseIsNdjson || bodyText !== responseText
+    const alertTypes = collectDepscoreAlertTypes(bodyText, isNdjson)
     const alertMetadata = await fetchDepscoreAlertTypeMetadata(
       alertTypes,
       accessToken,
@@ -428,8 +445,8 @@ export async function handleDepscoreRequest(
     )
 
     const parseResult = isNdjson
-      ? parseNdjsonPackageBody(responseText, platform, alertMetadata)
-      : parseSinglePackageBody(responseText, alertMetadata)
+      ? parseNdjsonPackageBody(bodyText, platform, alertMetadata)
+      : parseSinglePackageBody(bodyText, alertMetadata)
 
     if (!Array.isArray(parseResult)) {
       // Only control frames (every purl unresolved) is the caller's outcome;
@@ -460,6 +477,105 @@ export async function handleDepscoreRequest(
       e,
     )
   }
+}
+
+function hasOverallScore(doc: unknown): boolean {
+  const score: unknown = isObject(doc) ? Reflect.get(doc, 'score') : undefined
+  return isObject(score) && Reflect.get(score, 'overall') !== undefined
+}
+
+function parseArtifact(line: string): object | undefined {
+  let doc: unknown
+  try {
+    doc = JSON.parse(line)
+  } catch {
+    return undefined
+  }
+  return isObject(doc) && !Reflect.get(doc, '_type') ? doc : undefined
+}
+
+function inputPurlOf(doc: object | undefined): string | undefined {
+  const inputPurl: unknown = doc ? Reflect.get(doc, 'inputPurl') : undefined
+  return typeof inputPurl === 'string' ? inputPurl : undefined
+}
+
+// Wait for the packages the first lookup left unscored. Only those are
+// polled: poll=true answers pendingScan for many already-scored packages
+// while Socket re-analyzes them. Within a package a scored artifact always
+// replaces its unscored siblings, so deduplication never picks one of them.
+async function pollUnscored(
+  responseText: string,
+  isNdjson: boolean,
+  accessToken: string,
+  userAgent: string | undefined,
+): Promise<string> {
+  const lines = isNdjson ? responseText.split(/\r?\n/) : [responseText]
+  const unscored = new Set<string>()
+  const scored = new Map<string, string[]>()
+  for (let i = 0, { length } = lines; i < length; i += 1) {
+    const doc = parseArtifact(lines[i]!)
+    const inputPurl = inputPurlOf(doc)
+    if (inputPurl !== undefined) {
+      if (hasOverallScore(doc)) {
+        scored.set(inputPurl, [])
+      } else {
+        unscored.add(inputPurl)
+      }
+    }
+  }
+  if (!unscored.size) {
+    return responseText
+  }
+  const toPoll = new Set([...unscored].filter(purl => !scored.has(purl)))
+
+  if (toPoll.size) {
+    try {
+      const response = await httpRequest(SOCKET_API_POLL_URL, {
+        method: 'POST',
+        headers: buildSocketHeaders(accessToken, userAgent),
+        body: JSON.stringify({
+          components: [...toPoll].map(purl => ({ purl })),
+        }),
+      })
+      if (response.status === 200) {
+        const polled = response.text().split(/\r?\n/)
+        for (let i = 0, { length } = polled; i < length; i += 1) {
+          const doc = parseArtifact(polled[i]!)
+          const inputPurl = inputPurlOf(doc)
+          if (
+            inputPurl !== undefined &&
+            toPoll.has(inputPurl) &&
+            hasOverallScore(doc)
+          ) {
+            const replacements = scored.get(inputPurl) ?? []
+            replacements.push(polled[i]!.trim())
+            scored.set(inputPurl, replacements)
+          }
+        }
+      }
+    } catch {
+      logger.warn({ tool: 'depscore' }, 'poll for unscored packages failed')
+    }
+  }
+
+  const result: string[] = []
+  for (let i = 0, { length } = lines; i < length; i += 1) {
+    const doc = parseArtifact(lines[i]!)
+    const inputPurl = inputPurlOf(doc)
+    const replacements =
+      inputPurl !== undefined && !hasOverallScore(doc)
+        ? scored.get(inputPurl)
+        : undefined
+    if (!replacements) {
+      result.push(lines[i]!)
+      continue
+    }
+    // The first unscored artifact of a package takes the poll's scored ones;
+    // its other unscored artifacts are dropped.
+    result.push(...replacements)
+    replacements.length = 0
+  }
+  return result.join('\n')
 }
 
 // Parse an NDJSON response body — one JSON document per line — into result

@@ -447,6 +447,181 @@ describe('handleDepscore', () => {
     expect(result.content[0]!.text).toMatch(/pkg:npm\/express@4.18.2/)
   })
 
+  test('polls only the packages the first lookup left unscored', async () => {
+    const scanned = {
+      inputPurl: 'pkg:npm/express@4.18.2',
+      type: 'npm',
+      name: 'express',
+      version: '4.18.2',
+      score: { overall: 0.88, supplyChain: 0.97 },
+    }
+    const missing = {
+      inputPurl: 'pkg:npm/fresh@1.0.0',
+      type: 'npm',
+      name: 'fresh',
+      version: '1.0.0',
+      alerts: [{ type: 'notFound' }],
+    }
+    nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === undefined && q['timeoutSec'] === undefined)
+      .reply(200, `${JSON.stringify(scanned)}\n${JSON.stringify(missing)}\n`, {
+        'content-type': 'application/x-ndjson',
+      })
+    const poll = nock(API)
+      .post('/v0/purl', { components: [{ purl: 'pkg:npm/fresh@1.0.0' }] })
+      .query(q => q['poll'] === 'true' && q['timeoutSec'] === '20')
+      .reply(
+        200,
+        JSON.stringify({
+          ...missing,
+          alerts: [],
+          score: { overall: 0.95, maintenance: 0.96 },
+        }),
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const result = await handleDepscore(
+      [
+        { depname: 'express', version: '4.18.2' },
+        { depname: 'fresh', version: '1.0.0' },
+      ],
+      undefined,
+      'tok',
+    )
+    expect(poll.isDone()).toBe(true)
+    expect(result.content[0]!.text).toMatch(/express@4\.18\.2: supplyChain: 97/)
+    expect(result.content[0]!.text).toMatch(/fresh@1\.0\.0: maintenance: 96/)
+  })
+
+  test.each([
+    ['application/x-ndjson', undefined, /pkg:pypi\/demo@1\.0\.0: quality: 90/],
+    [
+      'application/x-ndjson',
+      'win32-x64',
+      /pkg:pypi\/demo@1\.0\.0: quality: 50/,
+    ],
+    ['application/json', undefined, /pkg:pypi\/demo@1\.0\.0: quality: 90/],
+    ['application/json', 'win32-x64', /pkg:pypi\/demo@1\.0\.0: quality: 50/],
+  ])(
+    'uses every scored artifact the poll returns (%s first response, platform %s)',
+    async (contentType, platform, expected) => {
+      const base = {
+        inputPurl: 'pkg:pypi/demo@1.0.0',
+        type: 'pypi',
+        name: 'demo',
+        version: '1.0.0',
+      }
+      const sdist = { ...base, release: 'demo-1.0.0.tar.gz' }
+      const wheel = { ...base, release: 'demo-1.0.0-cp312-win_amd64.whl' }
+      const ndjson = (...docs: object[]) =>
+        docs.map(doc => JSON.stringify(doc)).join('\n')
+      nock(API)
+        .post('/v0/purl')
+        .query(q => q['poll'] === undefined)
+        .reply(
+          200,
+          contentType === 'application/json'
+            ? JSON.stringify(sdist)
+            : ndjson(sdist, wheel),
+          { 'content-type': contentType },
+        )
+      nock(API)
+        .post('/v0/purl')
+        .query(q => q['poll'] === 'true')
+        .reply(
+          200,
+          ndjson(
+            { ...sdist, score: { overall: 0.9, quality: 0.9 } },
+            { ...wheel, score: { overall: 0.5, quality: 0.5 } },
+          ),
+          { 'content-type': 'application/x-ndjson' },
+        )
+
+      const result = await handleDepscore(
+        [{ ecosystem: 'pypi', depname: 'demo', version: '1.0.0' }],
+        platform,
+        'tok',
+      )
+      expect(result.content[0]!.text).toMatch(expected)
+    },
+  )
+
+  test('prefers a scored artifact over an unscored sibling', async () => {
+    const base = {
+      inputPurl: 'pkg:pypi/demo@1.0.0',
+      type: 'pypi',
+      name: 'demo',
+      version: '1.0.0',
+    }
+    nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === undefined)
+      .reply(
+        200,
+        [
+          { ...base, release: 'demo-1.0.0.tar.gz' },
+          {
+            ...base,
+            release: 'demo-1.0.0-py3-none-any.whl',
+            score: { overall: 0.7, quality: 0.7 },
+          },
+        ]
+          .map(doc => JSON.stringify(doc))
+          .join('\n'),
+        { 'content-type': 'application/x-ndjson' },
+      )
+    nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === 'true')
+      .reply(200, JSON.stringify({ ...base, release: 'demo-1.0.0.tar.gz' }), {
+        'content-type': 'application/x-ndjson',
+      })
+
+    const result = await handleDepscore(
+      [{ ecosystem: 'pypi', depname: 'demo', version: '1.0.0' }],
+      undefined,
+      'tok',
+    )
+    expect(result.content[0]!.text).toMatch(
+      /pkg:pypi\/demo@1\.0\.0: quality: 70/,
+    )
+  })
+
+  test('keeps the first answer when polling returns no score', async () => {
+    const missing = {
+      inputPurl: 'pkg:npm/new@0.0.1',
+      type: 'npm',
+      name: 'new',
+      version: '0.0.1',
+      alerts: [{ type: 'notFound' }],
+    }
+    nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === undefined)
+      .reply(200, JSON.stringify(missing), {
+        'content-type': 'application/x-ndjson',
+      })
+    const poll = nock(API)
+      .post('/v0/purl')
+      .query(q => q['poll'] === 'true')
+      .reply(
+        200,
+        JSON.stringify({ ...missing, alerts: [{ type: 'pendingScan' }] }),
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const result = await handleDepscore(
+      [{ depname: 'new', version: '0.0.1' }],
+      undefined,
+      'tok',
+    )
+    expect(poll.isDone()).toBe(true)
+    expect(result.content[0]!.text).toMatch(/new@0\.0\.1: No score found/)
+    expect(result.content[0]!.text).toMatch(/notFound/)
+    expect(result.content[0]!.text).not.toMatch(/pendingScan/)
+  })
+
   test('includes human-readable alert reasons from Socket metadata', async () => {
     nock(API)
       .post('/v0/purl')
