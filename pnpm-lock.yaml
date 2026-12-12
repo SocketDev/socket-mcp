@@ -192,8 +192,8 @@ catalogs:
       specifier: npm:@socketsecurity/lib@7.2.0
       version: 7.2.0
     '@socketsecurity/sdk-stable':
-      specifier: npm:@socketsecurity/sdk@4.3.0
-      version: 4.3.0
+      specifier: npm:@socketsecurity/sdk@4.5.0
+      version: 4.5.0
     '@types/node':
       specifier: 26.6.5
       version: 26.6.5
@@ -242,7 +242,7 @@ overrides:
   '@socketregistry/packageurl-js': 1.7.0
   '@socketsecurity/lib': 7.2.0
   '@socketsecurity/registry': 2.0.5
-  '@socketsecurity/sdk': 4.3.0
+  '@socketsecurity/sdk': 4.5.0
   '@swc/core': 1.16.1
   '@vitiate/core@0.3.1>@swc/core': 1.15.41
   brace-expansion@>=4: 5.0.12
@@ -356,11 +356,11 @@ importers:
         specifier: 'catalog:'
         version: '@socketsecurity/lib@7.2.0(typescript@7.1.0-dev.20261015.1)'
       '@socketsecurity/sdk':
-        specifier: 4.3.0
-        version: 4.3.0
+        specifier: 4.5.0
+        version: 4.5.0
       '@socketsecurity/sdk-stable':
         specifier: 'catalog:'
-        version: '@socketsecurity/sdk@4.3.0'
+        version: '@socketsecurity/sdk@4.5.0'
       '@termless/core':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=38ffbca72f99f8532af54a935ccafb88b75d9bcbc3058745f3c66cf4b5153400)(node-pty@1.2.0-beta.18)
@@ -1028,9 +1028,9 @@ packages:
       typescript:
         optional: true
 
-  '@socketsecurity/sdk@4.3.0':
-    resolution: {integrity: sha512-CtqYv5o10aW7d1fXjhltuLMYSsnfRaGtET5Y+SMiQ9XQI4U9SBHIo0YnjtzZkdsANW4ILthto7ip9kBhRqmhVQ==}
-    engines: {node: '>=18.20.8', npm: '>=12.2.0', pnpm: '>=12.12.0'}
+  '@socketsecurity/sdk@4.5.0':
+    resolution: {integrity: sha512-LQdNBXCEntfmx2qSJPldJzSaro27NfEuJPI2nkpx2mQzElLnFIicmrAJ75vWsIP3oZgYvthfMQdIP9zWcWxkag==}
+    engines: {node: '>=18.20.8', npm: '>=10.8.2', pnpm: '>=12.23.0'}
 
   '@swc/core-darwin-arm64@1.15.41':
     resolution: {integrity: sha512-kREh6J5paQFvP3i7f/4FbqRNOJREutVFVOkder4GVyCBQ39YmER55cW/y1NNjwrchzFqgYswFn0mMDCqbqKzrw==}
@@ -2663,7 +2663,7 @@ snapshots:
     optionalDependencies:
       typescript: 7.1.0-dev.20261015.1
 
-  '@socketsecurity/sdk@4.3.0': {}
+  '@socketsecurity/sdk@4.5.0': {}
 
   '@swc/core-darwin-arm64@1.15.41':
     optional: true
