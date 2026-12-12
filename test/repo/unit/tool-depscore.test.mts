@@ -371,6 +371,23 @@ describe('formatDepscoreOutcomes', () => {
     expect(outcome.lines[0]).toMatch(/^pkg:npm\/@types\/node@22.0.0: /)
   })
 
+  test('never scores a version Socket left out', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        { index: 0, purl: 'pkg:npm/a@2.0.0' },
+        { index: 1, purl: 'pkg:npm/a@1.0.1' },
+        { index: 2, purl: 'pkg:npm/a' },
+      ],
+      parsed([scored('a', '1.0.1')]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(1)
+    expect(outcome.lines[0]).toBe('pkg:npm/a@2.0.0: Not found (packages[0])')
+    // The exact and the versionless request both take the document.
+    expect(outcome.lines[1]).toMatch(/^pkg:npm\/a@1.0.1: /)
+    expect(outcome.lines[2]).toMatch(/^pkg:npm\/a@1.0.1: /)
+  })
+
   test('renders the synthetic notFound record as missing, with its reason', () => {
     const outcome = formatDepscoreOutcomes(
       [{ index: 0, purl: 'pkg:npm/is-number@99.99.99' }],
@@ -884,6 +901,23 @@ describe('handleDepscore', () => {
     expect(result.isError).toBe(true)
     // Unresolved purls are the caller's outcome, not a failure to report.
     expect(classifyToolFailure(result)).toBeUndefined()
+  })
+
+  test('marks control frames plus malformed lines as an upstream failure', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, '{"_type":"summary"}\n{ truncated\n', {
+        'content-type': 'application/x-ndjson',
+      })
+    const result = await handleDepscore(
+      [{ depname: 'a', version: '2.0.0' }],
+      undefined,
+      'tok',
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(/No valid JSON objects/)
+    expect(classifyToolFailure(result)?.cause).toBe('exception')
   })
 
   test('treats a body with no content-type as a single JSON document', async () => {

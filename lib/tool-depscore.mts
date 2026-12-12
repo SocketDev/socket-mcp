@@ -415,11 +415,7 @@ export async function handleDepscoreRequest(
     const contentTypeValue = response.headers['content-type'] || ''
     const isNdjson = contentTypeValue.includes('x-ndjson')
     const parsed = parseDepscoreBody(responseText, isNdjson)
-    if (
-      !parsed.documents.length &&
-      !parsed.controlFrames.length &&
-      parsed.malformed
-    ) {
+    if (!parsed.documents.length && parsed.malformed) {
       return markUpstreamHttpOutcome(
         errorResult('No valid JSON objects found in NDJSON response'),
         new Error('depscore response had no parseable documents'),
@@ -581,8 +577,7 @@ function documentPart(document: Record<string, unknown>, key: string): string {
 
 // Find the requests a response document answers. Socket echoes the purl it was
 // sent as `inputPurl`; when that is absent or normalized differently, fall back
-// to the package identity: an exact version first, then a request without a
-// version (Socket resolved one), then any version of the same package.
+// to the package identity.
 export function matchDocumentToRequests(
   document: Record<string, unknown>,
   requests: readonly DepscoreRequest[],
@@ -602,26 +597,23 @@ export function matchDocumentToRequests(
   const name = documentPart(document, 'name')
   const versionRaw = document['version']
   const version = typeof versionRaw === 'string' ? versionRaw : ''
-  const samePackage: number[] = []
+  // A request for this exact version, or one without a version (Socket
+  // resolved it). Never another concrete version: that would score a
+  // version Socket left out.
+  const matches: number[] = []
   for (let i = 0, { length } = requests; i < length; i += 1) {
     const parts = requestParts[i]
     if (
       parts &&
       parts.type === type &&
       parts.namespace === namespace &&
-      parts.name === name
+      parts.name === name &&
+      (parts.version === undefined || parts.version === version)
     ) {
-      samePackage.push(i)
+      matches.push(i)
     }
   }
-  const exact = samePackage.filter(i => requestParts[i]!.version === version)
-  if (exact.length) {
-    return exact
-  }
-  const versionless = samePackage.filter(
-    i => requestParts[i]!.version === undefined,
-  )
-  return versionless.length ? versionless : samePackage
+  return matches
 }
 
 // A synthetic record Socket returns for a purl it could not resolve: no
