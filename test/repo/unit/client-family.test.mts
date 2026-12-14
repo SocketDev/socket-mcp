@@ -9,15 +9,17 @@ describe('parseClientFamily', () => {
   test.each([
     ['claude-code', undefined, 'claude-code'],
     ['Claude Code', undefined, 'claude-code'],
-    ['claude-ai', undefined, 'claude-desktop'],
+    ['claude-ai', undefined, 'claude-ai'],
+    ['Claude Desktop', undefined, 'claude-ai'],
     ['cursor-vscode', undefined, 'cursor'],
     ['codex-mcp-client', undefined, 'codex'],
     ['gemini-cli-mcp-client', undefined, 'gemini-cli'],
     ['hermes-agent', undefined, 'hermes'],
     ['devin', undefined, 'devin'],
-    ['openai-mcp', undefined, 'chatgpt'],
+    ['ChatGPT', undefined, 'chatgpt'],
     ['github-copilot-cli', undefined, 'copilot'],
     ['Visual Studio Code', undefined, 'vscode'],
+    ['Code - OSS', undefined, 'vscode'],
     ['windsurf', undefined, 'windsurf'],
   ] as const)('maps the client name %s to %s', (name, agent, family) => {
     expect(parseClientFamily(name, agent)).toBe(family)
@@ -51,6 +53,13 @@ describe('parseClientFamily', () => {
     ]) {
       expect(CLIENT_FAMILIES).toContain(parseClientFamily(input, input))
     }
+  })
+
+  test('does not count Responses API traffic or claude bridges as a product', () => {
+    expect(parseClientFamily('openai-mcp')).toBe('other')
+    expect(parseClientFamily(undefined, 'openai-mcp/1.0.0')).toBe('other')
+    expect(parseClientFamily('claude-bridge')).toBe('other')
+    expect(parseClientFamily('claude-mcp-proxy')).toBe('other')
   })
 
   test('puts claude-code ahead of the broader claude names', () => {

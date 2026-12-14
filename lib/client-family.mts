@@ -15,8 +15,8 @@
 
 export const CLIENT_FAMILIES = Object.freeze([
   'chatgpt',
+  'claude-ai',
   'claude-code',
-  'claude-desktop',
   'codex',
   'copilot',
   'cursor',
@@ -38,16 +38,21 @@ type Matchable = Exclude<ClientFamily, 'other' | 'unknown'>
 const CLIENT_PATTERNS: ReadonlyArray<readonly [Matchable, RegExp]> =
   Object.freeze([
     ['claude-code', /claude[-_ ]?code/],
-    ['claude-desktop', /claude[-_ ]?(?:desktop|ai)|^claude(?:[/ -]|$)/],
+    // Claude.ai on the web and the Claude desktop app both announce
+    // `claude-ai`, so this is the Claude app, not only the desktop one. A
+    // third-party `claude-*` bridge is not matched.
+    ['claude-ai', /^claude[-_ ]?ai(?:[/ -]|$)|^claude[-_ ]?desktop(?:[/ -]|$)/],
     ['cursor', /cursor/],
     ['windsurf', /windsurf|codeium/],
     ['codex', /codex/],
     ['gemini-cli', /gemini/],
     ['hermes', /hermes/],
     ['devin', /devin|cognition/],
-    ['chatgpt', /chatgpt|openai/],
+    // `openai-mcp` is also the User-Agent of the Responses API, so it is not
+    // matched here: it would count API traffic as ChatGPT.
+    ['chatgpt', /chatgpt/],
     ['copilot', /copilot/],
-    ['vscode', /vscode|visual studio code/],
+    ['vscode', /vscode|visual studio code|code\s*[-_]?\s*oss/],
   ])
 
 function matchFamily(value: string | undefined): Matchable | undefined {
