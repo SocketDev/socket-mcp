@@ -1,6 +1,6 @@
 import { parseClientFamily, parseClientIdFamily } from './client-family.mts'
 import type { ClientFamily } from './client-family.mts'
-import type { ClientSource, ClientSourcePlugin } from './client-source.mts'
+import type { ClientSource } from './client-source.mts'
 import { sanitizeToolArguments } from './tool-audit-sanitizer.mts'
 import type { SanitizedToolArguments } from './tool-audit-sanitizer.mts'
 import type { JsonValue } from './tool-types.mts'
@@ -256,9 +256,10 @@ export interface ToolAuditClient {
   readonly family: ClientFamily
   readonly name?: string | undefined
   readonly version?: string | undefined
-  // The Socket plugin the request says it came through, from the fixed list
-  // in `client-source.mts`. Absent for traffic that did not come through one.
-  readonly source?: ClientSourcePlugin | undefined
+  // The Socket plugin the request says it came through, as a `ClientFamily`
+  // (`other` for a name that is not one). Absent for traffic with no marker.
+  // This is the field to group by; `sourceVersion` is for reading events.
+  readonly source?: ClientFamily | undefined
   readonly sourceVersion?: string | undefined
 }
 

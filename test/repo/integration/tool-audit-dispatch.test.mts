@@ -274,7 +274,7 @@ describe('MCP dispatch audit over real HTTP transport', () => {
       })
     ).text()
     await (
-      await postCall(2, 'alerts', {}, token, { query: '?source=hermes' })
+      await postCall(2, 'alerts', {}, token, { query: '?socket_source=hermes' })
     ).text()
     await (await postCall(3, 'alerts', {}, token)).text()
     const [header, query, none] = readEvents()
