@@ -51,6 +51,9 @@ export async function fetchAlerts(config: FetchAlertsConfig): Promise<unknown> {
     throw e
   }
   if (!result.success) {
+    if (result.status < 400) {
+      throw new Error(result.error, { cause: result.cause })
+    }
     throw new UpstreamHttpError(
       result.status,
       `alerts endpoint ${result.status}: ${result.error}`,
