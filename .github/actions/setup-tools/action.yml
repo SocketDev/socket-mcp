@@ -1,0 +1,15 @@
+name: Set up CI tools
+description: Install locked tools for the remaining steps in this job.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npm ci --ignore-scripts --no-audit --no-fund
+        (cd node_modules/pnpm && node install.js)
+        # pnpm now points to .exe files. Refresh the shims npm created before setup.
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          npm rebuild --ignore-scripts pnpm
+        fi
+        node expose-tools.mjs
