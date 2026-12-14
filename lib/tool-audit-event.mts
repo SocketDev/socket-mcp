@@ -1,5 +1,6 @@
 import { parseClientFamily, parseClientIdFamily } from './client-family.mts'
 import type { ClientFamily } from './client-family.mts'
+import type { ClientSource, ClientSourcePlugin } from './client-source.mts'
 import { sanitizeToolArguments } from './tool-audit-sanitizer.mts'
 import type { SanitizedToolArguments } from './tool-audit-sanitizer.mts'
 import type { JsonValue } from './tool-types.mts'
@@ -255,12 +256,17 @@ export interface ToolAuditClient {
   readonly family: ClientFamily
   readonly name?: string | undefined
   readonly version?: string | undefined
+  // The Socket plugin the request says it came through, from the fixed list
+  // in `client-source.mts`. Absent for traffic that did not come through one.
+  readonly source?: ClientSourcePlugin | undefined
+  readonly sourceVersion?: string | undefined
 }
 
 export interface ToolAuditClientInput {
   // The OAuth `client_id` (a CIMD URL for hosted clients), when there is one.
   readonly clientId?: string | undefined
   readonly name?: string | undefined
+  readonly source?: ClientSource | undefined
   readonly userAgent?: string | undefined
   readonly version?: string | undefined
 }
@@ -285,6 +291,10 @@ export function normalizeClient(
       family,
       ...(name === undefined ? {} : { name }),
       ...(version === undefined ? {} : { version }),
+      ...(input.source === undefined ? {} : { source: input.source.plugin }),
+      ...(input.source?.version === undefined
+        ? {}
+        : { sourceVersion: input.source.version }),
     },
     null,
   )

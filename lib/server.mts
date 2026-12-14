@@ -16,6 +16,8 @@ import {
   traceToolCall,
 } from './error-reporting.mts'
 import { registerEventHandlers } from './events.mts'
+import { readClientSource } from './client-source.mts'
+import type { ClientSource } from './client-source.mts'
 import { isOauthEnabled } from './oauth-config.mts'
 import { registerSkillHandlers } from './skills.mts'
 import { buildToolAuditEvent } from './tool-audit-event.mts'
@@ -217,6 +219,7 @@ export function createConfiguredServer(
       clientInfo,
       clientUserAgent,
       ctx.http?.authInfo?.clientId,
+      readClientSource(requestContext?.requestInfo),
     )
     let outcome: ToolAuditOutcome = 'failure'
     return traceToolCall(
@@ -455,6 +458,7 @@ function toAuditClientInput(
   clientInfo: unknown,
   userAgent: string | undefined,
   clientId: string | undefined,
+  source: ClientSource | undefined,
 ): ToolAuditClientInput {
   const name =
     typeof clientInfo === 'object' && clientInfo !== null
@@ -467,6 +471,7 @@ function toAuditClientInput(
   return {
     clientId,
     name: typeof name === 'string' ? name : undefined,
+    source,
     userAgent,
     version: typeof version === 'string' ? version : undefined,
   }

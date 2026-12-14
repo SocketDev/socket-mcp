@@ -245,10 +245,12 @@ describe('MCP dispatch audit over real HTTP transport', () => {
     name: string,
     args: Record<string, unknown>,
     token?: string,
+    extra?: { headers?: Record<string, string>; query?: string },
   ) =>
-    await fetch(endpoint, {
+    await fetch(`${endpoint}${extra?.query ?? ''}`, {
       method: 'POST',
       headers: {
+        ...extra?.headers,
         accept: 'application/json, text/event-stream',
         'content-type': 'application/json',
         'mcp-method': 'tools/call',
@@ -263,6 +265,29 @@ describe('MCP dispatch audit over real HTTP transport', () => {
         params: { name, arguments: args, _meta: MODERN_META },
       }),
     })
+
+  test('records the client and the plugin source from the request', async () => {
+    const token = 'synthetic_caller_bearer_token'
+    await (
+      await postCall(1, 'alerts', {}, token, {
+        headers: { 'x-socket-source': 'cursor/1.2.0' },
+      })
+    ).text()
+    await (
+      await postCall(2, 'alerts', {}, token, { query: '?source=hermes' })
+    ).text()
+    await (await postCall(3, 'alerts', {}, token)).text()
+    const [header, query, none] = readEvents()
+    expect(header?.['client']).toEqual({
+      family: 'other',
+      name: 'audit-test',
+      version: '1',
+      source: 'cursor',
+      sourceVersion: '1.2.0',
+    })
+    expect(query?.['client']).toMatchObject({ source: 'hermes' })
+    expect(none?.['client']).not.toHaveProperty('source')
+  })
 
   test('records bearer identity, and an anonymous request never reaches dispatch', async () => {
     // With OAuth off, a request without a token is refused at the transport,
