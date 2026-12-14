@@ -254,7 +254,7 @@ test('shows OAuth discovery success and failure in HTTP mode', async () => {
   onTestFinished(() => issuer.server[Symbol.asyncDispose]())
   const env = {
     ...(await commandEnv()),
-    SOCKET_DEBUG: '1',
+    SOCKET_DEBUG: 'true',
     MCP_PORT: '0',
     SOCKET_OAUTH_INTROSPECTION_CLIENT_ID: 'terminal-client',
     SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET: 'test-placeholder',
