@@ -14,6 +14,10 @@ export interface FetchAlertsConfig {
   userAgent?: string | undefined
   // Socket access token, sent as `Authorization: Bearer <token>`.
   authToken: string
+  // Cancels the request, for example when an events stream closes.
+  signal?: AbortSignal | undefined
+  // Per-request timeout in milliseconds.
+  timeout?: number | undefined
 }
 
 /**
@@ -30,6 +34,8 @@ export async function fetchAlerts(config: FetchAlertsConfig): Promise<unknown> {
     // One attempt, as before the SDK: the agent decides whether to retry.
     retries: 0,
     ...(config.userAgent ? { userAgent: config.userAgent } : {}),
+    ...(config.signal ? { signal: config.signal } : {}),
+    ...(config.timeout ? { timeout: config.timeout } : {}),
   })
 
   let result

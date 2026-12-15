@@ -299,20 +299,22 @@ export const socketAlertSource: AlertSource = async (
       userAgent,
       timeout: REQUEST_TIMEOUT_MS,
       ...(page.signal ? { signal: page.signal } : {}),
-      filters: {
-        status: 'open',
-        perPage: PAGE_SIZE,
-        ...(query.severity ? { severity: query.severity } : {}),
-        ...(query.repo_slug ? { repoSlug: query.repo_slug } : {}),
-        ...(query.package ? { artifactName: query.package } : {}),
-        ...(query.patchOnly ? { patchStatus: 'patch_available' } : {}),
+      query: {
+        'filters.alertStatus': 'open',
+        per_page: PAGE_SIZE,
+        ...(query.severity ? { 'filters.alertSeverity': query.severity } : {}),
+        ...(query.repo_slug ? { 'filters.repoSlug': query.repo_slug } : {}),
+        ...(query.package ? { 'filters.artifactName': query.package } : {}),
+        ...(query.patchOnly
+          ? { 'filters.cvePatchStatus': 'patch_available' }
+          : {}),
         ...(query.createdSince
-          ? { createdAtGte: apiTime(query.createdSince) }
+          ? { 'filters.alertCreatedAt.gte': apiTime(query.createdSince) }
           : {}),
         ...(query.updatedSince
-          ? { updatedAtGte: apiTime(query.updatedSince) }
+          ? { 'filters.alertUpdatedAt.gte': apiTime(query.updatedSince) }
           : {}),
-        ...(cursor ? { cursor } : {}),
+        ...(cursor ? { startAfterCursor: cursor } : {}),
       },
     })
     const record = isPlainObject(body) ? body : {}
