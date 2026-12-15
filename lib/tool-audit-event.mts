@@ -1,4 +1,4 @@
-import { parseClientFamily } from './client-family.mts'
+import { parseClientFamily, parseClientIdFamily } from './client-family.mts'
 import type { ClientFamily } from './client-family.mts'
 import { sanitizeToolArguments } from './tool-audit-sanitizer.mts'
 import type { SanitizedToolArguments } from './tool-audit-sanitizer.mts'
@@ -275,13 +275,10 @@ export function normalizeClient(
   const version = cleanClientField(input.version)
   let family = parseClientFamily(input.name, input.userAgent)
   // Stateless traffic never announces a name, but its OAuth `client_id` can
-  // still say who it is (Hermes, Devin). It only fills in a family the name
-  // and User-Agent could not, and is never recorded itself.
+  // still say who it is (Claude.ai, Hermes, Devin). It only fills in a family
+  // the name and User-Agent could not, and is never recorded itself.
   if (family === 'other' || family === 'unknown') {
-    const fromClientId = parseClientFamily(input.clientId)
-    if (fromClientId !== 'other' && fromClientId !== 'unknown') {
-      family = fromClientId
-    }
+    family = parseClientIdFamily(input.clientId) ?? family
   }
   return Object.setPrototypeOf(
     {

@@ -811,6 +811,11 @@ describe('tool audit client', () => {
     expect(build({ client: { clientId: cimd } }).client).toEqual({
       family: 'hermes',
     })
+    expect(
+      build({
+        client: { clientId: 'https://claude.ai/oauth/mcp-client-metadata' },
+      }).client,
+    ).toEqual({ family: 'claude-ai' })
     expect(build({ client: { clientId: 'socket-api-key' } }).client).toEqual({
       family: 'unknown',
     })
