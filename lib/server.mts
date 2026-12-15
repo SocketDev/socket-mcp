@@ -213,7 +213,11 @@ export function createConfiguredServer(
     const clientInfo = readEnvelopeClientInfo(ctx) ?? server.getClientVersion()
     const clientUserAgent =
       requestContext?.requestInfo?.headers.get('user-agent') ?? undefined
-    const auditClient = toAuditClientInput(clientInfo, clientUserAgent)
+    const auditClient = toAuditClientInput(
+      clientInfo,
+      clientUserAgent,
+      ctx.http?.authInfo?.clientId,
+    )
     let outcome: ToolAuditOutcome = 'failure'
     return traceToolCall(
       {
@@ -450,6 +454,7 @@ export function readEnvelopeClientInfo(ctx: ServerContext): unknown {
 function toAuditClientInput(
   clientInfo: unknown,
   userAgent: string | undefined,
+  clientId: string | undefined,
 ): ToolAuditClientInput {
   const name =
     typeof clientInfo === 'object' && clientInfo !== null
@@ -460,6 +465,7 @@ function toAuditClientInput(
       ? Reflect.get(clientInfo, 'version')
       : undefined
   return {
+    clientId,
     name: typeof name === 'string' ? name : undefined,
     userAgent,
     version: typeof version === 'string' ? version : undefined,

@@ -784,7 +784,7 @@ describe('tool audit client', () => {
     expect(build({ client: {} }).client).toEqual({ family: 'unknown' })
   })
 
-  test('strips control characters and bounds the free-form fields', () => {
+  test('reduces the free-form fields to a safe alphabet and bounds them', () => {
     const event = build({
       client: {
         name: `evil\r\nclient${'x'.repeat(500)}`,
@@ -792,8 +792,33 @@ describe('tool audit client', () => {
       },
     })
     expect(event.client?.name).toHaveLength(64)
-    expect(event.client?.name).not.toMatch(/[\r\n]/u)
-    expect(event.client?.version).toBe('1.0')
+    expect(event.client?.name).toMatch(/^[a-z0-9._-]+$/u)
+    expect(event.client?.name).toMatch(/^evil-client/u)
+    expect(event.client?.version).toBe('1-.0')
     expect(event.client?.family).toBe('other')
+  })
+
+  test('drops bidi and zero-width characters', () => {
+    const event = build({
+      client: { name: 'cur\u202esor\u200b', version: '1\u200b.2' },
+    })
+    expect(event.client?.name).toBe('cur-sor')
+    expect(event.client?.version).toBe('1-.2')
+  })
+
+  test('uses the OAuth client_id only to fill in a missing family', () => {
+    const cimd = 'https://hermes.example.com/oauth/client.json'
+    expect(build({ client: { clientId: cimd } }).client).toEqual({
+      family: 'hermes',
+    })
+    expect(build({ client: { clientId: 'socket-api-key' } }).client).toEqual({
+      family: 'unknown',
+    })
+    expect(
+      build({ client: { name: 'codex', clientId: cimd } }).client?.family,
+    ).toBe('codex')
+    expect(
+      build({ client: { name: 'codex', clientId: cimd } }).client,
+    ).not.toHaveProperty('clientId')
   })
 })

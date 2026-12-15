@@ -258,6 +258,8 @@ export interface ToolAuditClient {
 }
 
 export interface ToolAuditClientInput {
+  // The OAuth `client_id` (a CIMD URL for hosted clients), when there is one.
+  readonly clientId?: string | undefined
   readonly name?: string | undefined
   readonly userAgent?: string | undefined
   readonly version?: string | undefined
@@ -271,9 +273,19 @@ export function normalizeClient(
   }
   const name = cleanClientField(input.name)
   const version = cleanClientField(input.version)
+  let family = parseClientFamily(input.name, input.userAgent)
+  // Stateless traffic never announces a name, but its OAuth `client_id` can
+  // still say who it is (Hermes, Devin). It only fills in a family the name
+  // and User-Agent could not, and is never recorded itself.
+  if (family === 'other' || family === 'unknown') {
+    const fromClientId = parseClientFamily(input.clientId)
+    if (fromClientId !== 'other' && fromClientId !== 'unknown') {
+      family = fromClientId
+    }
+  }
   return Object.setPrototypeOf(
     {
-      family: parseClientFamily(input.name, input.userAgent),
+      family,
       ...(name === undefined ? {} : { name }),
       ...(version === undefined ? {} : { version }),
     },
@@ -281,23 +293,19 @@ export function normalizeClient(
   )
 }
 
+// Reduce a client-reported string to `[a-z0-9._-]`. Control, bidi and
+// zero-width characters all fall outside it, so none can reach a log line or
+// a label; the result is ASCII, so the length cap is also a byte cap.
 function cleanClientField(value: string | undefined): string | undefined {
   if (typeof value !== 'string') {
     return undefined
   }
-  // Control characters have no place in a client name; drop them before
-  // bounding the length.
-  let kept = ''
-  for (const character of value) {
-    const code = character.codePointAt(0) ?? 0
-    if (code > 0x1f && code !== 0x7f) {
-      kept += character
-    }
-  }
-  const text = kept.trim()
-  return text.length === 0
-    ? undefined
-    : utf8Prefix(text, MAX_CLIENT_FIELD_BYTES).value
+  const text = value
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/gu, '-')
+    .slice(0, MAX_CLIENT_FIELD_BYTES)
+    .replace(/^[-.]+|[-.]+$/gu, '')
+  return text.length === 0 ? undefined : text
 }
 
 export type ToolAuditOutcome =
