@@ -591,7 +591,7 @@ test('each poll uses the current token, so a watch follows a refreshed sign-in',
   await client.close()
 })
 
-test('a baseline alert updated after the watch started still fires', async () => {
+test('a patch landing during the first poll fires', async () => {
   const later = new Date(Date.now() + 60_000).toISOString()
   const scope = nock(API)
     .get('/v0/orgs/my-org/alerts')
@@ -782,15 +782,22 @@ test('a first poll the API refuses fails the request, with no active', async () 
 })
 
 test('after activation, a 5xx retries and a permanent 4xx terminates', async () => {
+  const windows: string[] = []
+  const record = (q: object) => {
+    windows.push(
+      String((q as Record<string, string>)['filters.alertCreatedAt.gte']),
+    )
+    return true
+  }
   nock(API)
     .get('/v0/orgs/my-org/alerts')
     .query(true)
     .reply(200, { items: [] })
     .get('/v0/orgs/my-org/alerts')
-    .query(true)
+    .query(record)
     .reply(503, {})
     .get('/v0/orgs/my-org/alerts')
-    .query(true)
+    .query(record)
     .reply(200, { items: [] })
     .get('/v0/orgs/my-org/alerts')
     .query(true)
@@ -813,6 +820,8 @@ test('after activation, a 5xx retries and a permanent 4xx terminates', async () 
     methods.indexOf('error'),
   )
   expect(notes.at(-1)?.params).toMatchObject({ error: { code: -32_602 } })
+  // The retry after the 503 asked for the same window.
+  expect(windows[1]).toBe(windows[0])
   expect(nock.isDone()).toBe(true)
   await client.close()
 })
@@ -882,4 +891,31 @@ test('events/stream rejects an unknown severity', async () => {
   const { done } = openStream(client, { org_slug: 'o', severity: 'hgh' })
   expect(await done).toMatchObject({ code: -32_602 })
   await client.close()
+})
+
+test('a cancel during the first poll sends nothing', async () => {
+  const controller = new AbortController()
+  const sent: unknown[] = []
+  await streamAlerts(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    {
+      mcpReq: {
+        id: 1,
+        signal: controller.signal,
+        notify: async (note: unknown) => {
+          sent.push(note)
+        },
+      },
+    } as unknown as ServerContext,
+    {
+      pollMs: 60_000,
+      heartbeatMs: 60_000,
+      // The client cancels while the poll is in flight; the source still answers.
+      poll: async () => {
+        controller.abort()
+        return { alerts: [] }
+      },
+    },
+  )
+  expect(sent).toEqual([])
 })

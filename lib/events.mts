@@ -715,7 +715,7 @@ export async function streamAlerts(
   let activated = false
   let closed = false
   const activate = async () => {
-    if (!activated) {
+    if (!activated && !signal.aborted) {
       activated = true
       logger.info({ event: params.name }, 'events stream opened')
       await send('active', {
@@ -726,7 +726,7 @@ export async function streamAlerts(
     }
   }
   const notify = async (method: string, body: Record<string, unknown>) => {
-    if (activated && !closed) {
+    if (activated && !closed && !signal.aborted) {
       await send(method, body)
     }
   }
@@ -788,8 +788,10 @@ export async function streamAlerts(
         error: { code, message: 'UpstreamError', data: { reason } },
       }
       if (denied || permanent) {
-        await notify('terminated', payload)
+        // Closed before the send, so no heartbeat can follow `terminated`.
+        clearInterval(beat)
         closed = true
+        await send('terminated', payload)
         return 'closed'
       }
       // Keep `pending` and `highWater`: the next tick retries the same window.
