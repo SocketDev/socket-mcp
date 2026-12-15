@@ -30,7 +30,9 @@ const MEMORY_LIMIT_BYTES = 64 * 1024 * 1024
 const SEARCH_TIMEOUT_MS = 5_000
 const EXECUTE_TIMEOUT_MS = 30_000
 const MAX_REQUESTS_PER_EXECUTE = 50
-const SPEC_FETCH_TIMEOUT_MS = 15_000
+// Ends before the search does, so a slow first fetch fails with its own error
+// and leaves the sandbox time to process the spec.
+const SPEC_FETCH_TIMEOUT_MS = SEARCH_TIMEOUT_MS - 1_000
 // About 6,000 tokens. Longer results are cut, with a note telling the model
 // to return less.
 const MAX_RESULT_CHARS = 24_000
@@ -180,8 +182,9 @@ async () => {
 // The public spec, fetched once per process. A failed fetch is not cached, so
 // the next search retries it.
 function loadOpenApiSpec(extra: ToolHandlerExtra): Promise<unknown> {
+  // A signal rather than the SDK's `timeout`, which must be at least 5 s.
   openApiSpec ??= createApiClient(extra, {
-    timeout: SPEC_FETCH_TIMEOUT_MS,
+    signal: AbortSignal.timeout(SPEC_FETCH_TIMEOUT_MS),
   }).getApi<unknown>('openapi', { responseType: 'json' })
   openApiSpec.catch(() => {
     openApiSpec = undefined
@@ -193,7 +196,6 @@ function createApiClient(
   extra: ToolHandlerExtra,
   options: {
     readonly signal?: AbortSignal | undefined
-    readonly timeout?: number | undefined
   },
 ): SocketSdk {
   return new SocketSdk(extra.accessToken, {
@@ -201,7 +203,6 @@ function createApiClient(
     baseUrl: `${apiV0Base()}/`,
     retries: 0,
     signal: options.signal,
-    timeout: options.timeout,
     userAgent: resolveMcpUserAgent(extra.userAgent),
   })
 }
