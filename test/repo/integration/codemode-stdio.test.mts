@@ -89,6 +89,8 @@ interface SeenRequest {
 const seen: SeenRequest[] = []
 // Resolves when the client drops its request to /v0/slow, which never answers.
 let slowClosed = Promise.withResolvers<void>()
+// When set, the next /v0/openapi request never answers.
+let stallNextSpec = false
 let api: Server
 let apiOrigin = ''
 
@@ -114,6 +116,8 @@ beforeAll(async () => {
       res.end(`"${'x'.repeat(11 * 1024 * 1024)}"`)
     } else if (url.pathname === '/v0/slow') {
       res.on('close', () => slowClosed.resolve())
+    } else if (url.pathname === '/v0/openapi' && stallNextSpec) {
+      stallNextSpec = false
     } else if (url.pathname === '/v0/openapi') {
       reply(200, FAKE_SPEC)
     } else if (url.pathname === '/v0/organizations') {
@@ -181,6 +185,31 @@ describe('Code Mode off (default)', () => {
       const { tools } = await client.listTools()
       expect(tools.map(tool => tool.name)).not.toContain('search')
       expect(tools.map(tool => tool.name)).not.toContain('execute')
+    } finally {
+      await client.close()
+    }
+  })
+})
+
+describe('Code Mode cold search', () => {
+  test('a stalled first spec fetch fails before the search deadline, and the next search refetches', async () => {
+    const client = await startServer(true)
+    try {
+      const search = async (): Promise<CallToolResult> =>
+        (await client.callTool({
+          name: 'search',
+          arguments: {
+            code: 'async () => Object.keys((await spec()).paths).length',
+          },
+        })) as CallToolResult
+      stallNextSpec = true
+      const started = Date.now()
+      const cold = await search()
+      expect(cold.isError).toBe(true)
+      expect(text(cold)).toMatch(/openapi[\s\S]*aborted due to timeout/u)
+      expect(Date.now() - started).toBeLessThan(5_000)
+      const warm = await search()
+      expect(text(warm)).toBe(String(Object.keys(FAKE_SPEC.paths).length))
     } finally {
       await client.close()
     }
