@@ -37,7 +37,9 @@ const EVENT_KEYS = [
   'cause',
   'credential',
   'durationMs',
+  'family',
   'outcome',
+  'source',
   'tool',
   'traffic',
   'type',
@@ -208,6 +210,24 @@ describe('tool completion events over real HTTP dispatch', () => {
     })
     expect(event['durationMs']).toBeTypeOf('number')
     expect(event['durationMs']).toBeGreaterThanOrEqual(0)
+    // The test client is not a known one, and sent no plugin marker.
+    expect(event).toMatchObject({ family: 'other', source: 'none' })
+  })
+
+  test('carries the client family and the plugin source as bounded values', async () => {
+    nock(API).post('/v0/purl').query(true).reply(503, 'unavailable')
+
+    await callTool('depscore', depscoreArgs, {
+      'user-agent': 'claude-code/2.1.0',
+      'x-socket-source': 'cursor/1.2.0',
+    })
+
+    // The name is unknown, so the User-Agent decides the family; the source is
+    // the plugin the request named, never its version.
+    expect(onlyEvent()).toMatchObject({
+      family: 'claude-code',
+      source: 'cursor',
+    })
   })
 
   test('an upstream 5xx surfaces as a failure inside an HTTP 200', async () => {
@@ -282,7 +302,9 @@ describe('tool completion event construction', () => {
       cause: 'none',
       credential: 'oauth',
       durationMs: 0,
+      family: 'unknown',
       outcome: 'success',
+      source: 'none',
       tool: 'other',
       traffic: 'probe',
     })

@@ -3,19 +3,20 @@
  *   this server runs as a Node child process with an IPC channel and
  *   SOCKET_MCP_TOOL_COMPLETION_IPC is set, every dispatched `tools/call` sends
  *   the parent exactly one bounded message: the tool, its outcome, the failure
- *   cause, the credential path, the host-assigned traffic class and the
- *   duration. It never carries arguments, results, tokens, identity hashes or
- *   any other request text, so a host can turn it straight into metrics. A
- *   tool error returned inside a 200 response is visible here, where the
- *   transport cannot see it. Without the channel or the variable this module
- *   sends nothing.
+ *   cause, the credential path, the host-assigned traffic class, the client
+ *   family, the plugin source and the duration. It never carries arguments,
+ *   results, tokens, identity hashes or any other request text, so a host can
+ *   turn it straight into metrics. A tool error returned inside a 200 response
+ *   is visible here, where the transport cannot see it. Without the channel or
+ *   the variable this module sends nothing.
  */
 
 import process from 'node:process'
 
 import { envBool } from './env.mts'
+import type { ClientFamily } from './client-family.mts'
 import type { FailureCause } from './error-reporting.mts'
-import type { ToolAuditOutcome } from './tool-audit-event.mts'
+import type { ToolAuditClient, ToolAuditOutcome } from './tool-audit-event.mts'
 
 export const TOOL_COMPLETION_IPC_ENV = 'SOCKET_MCP_TOOL_COMPLETION_IPC'
 
@@ -37,13 +38,21 @@ export interface ToolCompletionEventV1 {
   readonly cause: FailureCause | 'none'
   readonly credential: ToolCompletionCredential
   readonly durationMs: number
+  // The calling client, bucketed into the fixed `ClientFamily` list, so it is
+  // safe as a metrics label. `unknown` when the request named no client.
+  readonly family: ClientFamily
   readonly outcome: ToolAuditOutcome
+  // The Socket plugin the request says it came through, from the same list,
+  // or `none` for traffic with no marker.
+  readonly source: ClientFamily | 'none'
   // A registered tool name, or `other` for a name this server does not serve.
   readonly tool: string
   readonly traffic: ToolCompletionTraffic
 }
 
 export interface ToolCompletionInput {
+  // The normalized client of the request (`normalizeClient`), when it has one.
+  readonly client?: ToolAuditClient | undefined
   readonly cause: FailureCause | undefined
   readonly credential: ToolCompletionCredential
   readonly durationMs: number
@@ -64,7 +73,9 @@ export function buildToolCompletionEvent(
     durationMs: Number.isFinite(input.durationMs)
       ? Math.max(0, Math.round(input.durationMs))
       : 0,
+    family: input.client?.family ?? 'unknown',
     outcome: input.outcome,
+    source: input.client?.source ?? 'none',
     tool: input.registered ? input.tool : 'other',
     traffic:
       input.trafficHeader?.trim().toLowerCase() === 'probe' ? 'probe' : 'user',
