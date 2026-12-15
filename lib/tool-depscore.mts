@@ -672,13 +672,21 @@ interface PurlParts {
   version: string | undefined
 }
 
+// Maven and Go package names are case-sensitive: `Foo` and `foo` are
+// different packages, so only those keep their case.
+function packagePart(type: string, value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return type === 'maven' || type === 'golang' ? value : value.toLowerCase()
+}
+
 function requestPurlParts(purl: string): PurlParts | undefined {
   try {
     const parsed = PackageURL.fromString(purl)
+    const type = String(parsed.type ?? '').toLowerCase()
     return {
-      type: String(parsed.type ?? '').toLowerCase(),
-      namespace: String(parsed.namespace ?? '').toLowerCase(),
-      name: String(parsed.name ?? '').toLowerCase(),
+      type,
+      namespace: packagePart(type, parsed.namespace),
+      name: packagePart(type, parsed.name),
       version: parsed.version ?? undefined,
     }
   } catch {
@@ -687,8 +695,9 @@ function requestPurlParts(purl: string): PurlParts | undefined {
 }
 
 function documentPart(document: Record<string, unknown>, key: string): string {
-  const value = document[key]
-  return typeof value === 'string' ? value.toLowerCase() : ''
+  const raw = document['type']
+  const type = typeof raw === 'string' ? raw.toLowerCase() : ''
+  return key === 'type' ? type : packagePart(type, document[key])
 }
 
 // Find the requests a response document answers. Socket echoes the purl it was

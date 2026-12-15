@@ -371,6 +371,30 @@ describe('formatDepscoreOutcomes', () => {
     expect(outcome.lines[0]).toMatch(/^pkg:npm\/@types\/node@22.0.0: /)
   })
 
+  test('falls back to identity case-sensitively for Maven', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        { index: 0, purl: 'pkg:maven/com.example/Foo@1.0.0' },
+        { index: 1, purl: 'pkg:maven/com.example/foo@1.0.0' },
+      ],
+      parsed([
+        {
+          type: 'maven',
+          namespace: 'com.example',
+          name: 'Foo',
+          version: '1.0.0',
+          score: { overall: 0.9 },
+        },
+      ]),
+      undefined,
+    )
+    expect(outcome.missing).toBe(1)
+    expect(outcome.lines[0]).toMatch(/^pkg:maven\/com.example\/Foo@1.0.0: /)
+    expect(outcome.lines[1]).toBe(
+      'pkg:maven/com.example/foo@1.0.0: Not found (packages[1])',
+    )
+  })
+
   test('never scores a version Socket left out', () => {
     const outcome = formatDepscoreOutcomes(
       [
@@ -772,7 +796,9 @@ describe('handleDepscore', () => {
       'tok',
     )
     expect(poll.isDone()).toBe(true)
-    expect(result.content[0]!.text).toMatch(/new@0\.0\.1: Not found \(packages\[0\]\)/)
+    expect(result.content[0]!.text).toMatch(
+      /new@0\.0\.1: Not found \(packages\[0\]\)/,
+    )
     expect(result.content[0]!.text).toMatch(/notFound/)
     expect(result.content[0]!.text).not.toMatch(/pendingScan/)
   })
