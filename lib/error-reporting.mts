@@ -325,6 +325,18 @@ export function resolveMcpClient(
   return { name: 'unknown' }
 }
 
+// Why a finished tool call failed: `thrown` when its handler threw, otherwise
+// the upstream cause its result carries, if any.
+export function resolveFailureCause(
+  threw: boolean,
+  result: object | undefined,
+): FailureCause | undefined {
+  if (threw) {
+    return 'thrown'
+  }
+  return result ? classifyToolFailure(result)?.cause : undefined
+}
+
 export function resolveAuthOutcome(
   identity: ToolAuditIdentity,
   cause: FailureCause | undefined,
