@@ -239,6 +239,8 @@ Tool results use text content. `organizations`, `alerts`, and `threat_feed` seri
 
 Each tool call produces a bounded, versioned audit event. By default, the server appends JSONL records to `~/.socket/mcp-audit.jsonl`. Set `SOCKET_MCP_AUDIT_LOG` to choose another file or `SOCKET_MCP_AUDIT_SINK=stderr` to write records to stderr. The default sink is JSONL. Unknown sink values produce a diagnostic and fall back to JSONL. Existing records are left in place.
 
+Each event names the calling client in a `client` object. `client.family` is the field to group by: one of `claude-code`, `claude-desktop`, `cursor`, `codex`, `gemini-cli`, `hermes`, `devin`, `chatgpt`, `copilot`, `vscode`, `windsurf`, `other` (a client that identified itself but was not recognized), or `unknown` (a request that carried no client name or `User-Agent`). The family comes from the client's own MCP name and `User-Agent`, so it is for analytics and is not a security signal. `client.name` and `client.version` repeat what the client reported in the request's `clientInfo` (requests on the 2026-07-28 protocol carry it; for others they are absent and the family comes from the `User-Agent`), with control characters removed and each cut to 64 bytes, so use them to read single events and not as a grouping key.
+
 ### Tool completion events
 
 A hosting process can count tool outcomes without parsing responses. When the server runs as a Node child process with an IPC channel and `SOCKET_MCP_TOOL_COMPLETION_IPC=1` is set, every dispatched `tools/call` sends the parent exactly one message:

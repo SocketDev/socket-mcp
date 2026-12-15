@@ -1,3 +1,5 @@
+import { parseClientFamily } from './client-family.mts'
+import type { ClientFamily } from './client-family.mts'
 import { sanitizeToolArguments } from './tool-audit-sanitizer.mts'
 import type { SanitizedToolArguments } from './tool-audit-sanitizer.mts'
 import type { JsonValue } from './tool-types.mts'
@@ -5,10 +7,12 @@ import type { JsonValue } from './tool-types.mts'
 export const TOOL_AUDIT_LIMITS: Readonly<{
   eventBytes: number
   idBytes: number
+  clientFieldBytes: number
   resourceFieldBytes: number
   resources: number
   toolBytes: number
 }> = Object.freeze({
+  clientFieldBytes: 64,
   eventBytes: 16 * 1024,
   idBytes: 128,
   resourceFieldBytes: 256,
@@ -17,6 +21,7 @@ export const TOOL_AUDIT_LIMITS: Readonly<{
 })
 
 const {
+  clientFieldBytes: MAX_CLIENT_FIELD_BYTES,
   resources: MAX_RESOURCE_COUNT,
   resourceFieldBytes: MAX_RESOURCE_FIELD_BYTES,
   eventBytes: MAX_EVENT_BYTES,
@@ -44,6 +49,7 @@ export function buildToolAuditEvent(
   argumentsValue: unknown,
   options?:
     | {
+        readonly client?: ToolAuditClientInput | undefined
         readonly inputValidated?: boolean | undefined
         readonly requestId?: string | number | undefined
       }
@@ -74,6 +80,7 @@ export function buildToolAuditEvent(
       safeOptions.inputValidated,
   })
   const requestId = normalizeRequestId(safeOptions.requestId)
+  const client = normalizeClient(safeOptions.client)
   const event: ToolAuditEventV1 = Object.setPrototypeOf(
     {
       event: 'socket.mcp.tool_call',
@@ -82,6 +89,7 @@ export function buildToolAuditEvent(
       ...(requestId.value === undefined ? {} : { requestId: requestId.value }),
       timestamp: normalizeTimestamp(timestamp),
       identity: normalizeIdentity(identity),
+      ...(client === undefined ? {} : { client }),
       tool: boundedTool.value,
       outcome,
       resources: extracted.resources,
@@ -237,6 +245,61 @@ export function extractToolAuditResources(
   return accumulator
 }
 
+/**
+ * Who called the tool, as far as the request says. `family` is one of a fixed
+ * set (see `parseClientFamily`) and is the only field meant for grouping.
+ * `name` and `version` are the client's own words, kept short and for
+ * reading individual events, never for a metrics label.
+ */
+export interface ToolAuditClient {
+  readonly family: ClientFamily
+  readonly name?: string | undefined
+  readonly version?: string | undefined
+}
+
+export interface ToolAuditClientInput {
+  readonly name?: string | undefined
+  readonly userAgent?: string | undefined
+  readonly version?: string | undefined
+}
+
+export function normalizeClient(
+  input: ToolAuditClientInput | undefined,
+): ToolAuditClient | undefined {
+  if (input === undefined) {
+    return undefined
+  }
+  const name = cleanClientField(input.name)
+  const version = cleanClientField(input.version)
+  return Object.setPrototypeOf(
+    {
+      family: parseClientFamily(input.name, input.userAgent),
+      ...(name === undefined ? {} : { name }),
+      ...(version === undefined ? {} : { version }),
+    },
+    null,
+  )
+}
+
+function cleanClientField(value: string | undefined): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  // Control characters have no place in a client name; drop them before
+  // bounding the length.
+  let kept = ''
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0
+    if (code > 0x1f && code !== 0x7f) {
+      kept += character
+    }
+  }
+  const text = kept.trim()
+  return text.length === 0
+    ? undefined
+    : utf8Prefix(text, MAX_CLIENT_FIELD_BYTES).value
+}
+
 export type ToolAuditOutcome =
   | 'success'
   | 'failure'
@@ -276,6 +339,7 @@ export interface ToolAuditEventV1 {
   readonly requestId?: string | number | undefined
   readonly timestamp: string
   readonly identity: ToolAuditIdentity
+  readonly client?: ToolAuditClient | undefined
   readonly tool: string
   readonly outcome: ToolAuditOutcome
   readonly resources: readonly ToolAuditResource[]
