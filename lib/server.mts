@@ -208,7 +208,9 @@ export function createConfiguredServer(
   server.setRequestHandler('tools/call', (request, ctx) => {
     const { name } = request.params
     const tool = specsByName.has(name) ? name : 'unknown'
-    const clientInfo = readEnvelopeClientInfo(ctx)
+    // A 2026-07-28 request carries its client in the envelope. A long-lived
+    // server (stdio) keeps the one its `initialize` announced instead.
+    const clientInfo = readEnvelopeClientInfo(ctx) ?? server.getClientVersion()
     const clientUserAgent =
       requestContext?.requestInfo?.headers.get('user-agent') ?? undefined
     const auditClient = toAuditClientInput(clientInfo, clientUserAgent)
