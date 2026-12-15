@@ -239,6 +239,27 @@ Tool results use text content. `organizations`, `alerts`, and `threat_feed` seri
 
 Each tool call produces a bounded, versioned audit event. By default, the server appends JSONL records to `~/.socket/mcp-audit.jsonl`. Set `SOCKET_MCP_AUDIT_LOG` to choose another file or `SOCKET_MCP_AUDIT_SINK=stderr` to write records to stderr. The default sink is JSONL. Unknown sink values produce a diagnostic and fall back to JSONL. Existing records are left in place.
 
+### Tool completion events
+
+A hosting process can count tool outcomes without parsing responses. When the server runs as a Node child process with an IPC channel and `SOCKET_MCP_TOOL_COMPLETION_IPC=1` is set, every dispatched `tools/call` sends the parent exactly one message:
+
+```json
+{
+  "type": "socket-mcp.tool_call.completed",
+  "version": 1,
+  "tool": "depscore",
+  "outcome": "failure",
+  "cause": "upstream_5xx",
+  "credential": "oauth",
+  "traffic": "user",
+  "durationMs": 412
+}
+```
+
+`tool` is a registered tool name or `other`. `outcome` is `success`, `failure`, `denied`, `invalid` or `unknown`, so a tool error returned inside an HTTP 200 is visible. `cause` is `none` or the failure cause error reporting uses. `credential` is `api_key`, `oauth`, `operator` (stdio) or `none`. `traffic` is `probe` only when the request carried `X-Socket-MCP-Traffic: probe`, which a host must strip from public requests and set only for its own synthetic checks; any other value reads as `user`. The message never carries arguments, results, tokens or identity hashes. Without the channel or the variable nothing is sent, and a failed send never affects the call.
+
+When the OAuth child rejects an active token for a missing or mismatched audience, the same channel carries a version-1 `socket-mcp.oauth.resource_rejected` event. Its `reason` is `missing_audience` or `resource_mismatch`. The event omits the audience and credential.
+
 ### Error reporting
 
 Error reporting is off by default. Set `SOCKET_MCP_SENTRY_DSN` in HTTP mode to send errors to Sentry, and `SOCKET_MCP_SENTRY_ENVIRONMENT` to name the environment (Sentry's default is `production`). Without the DSN, the Sentry SDK is never loaded and nothing is sent. stdio mode never reports, even when the DSN is set. The DSN must use HTTPS; cleartext HTTP is accepted only for a loopback host, for local testing. A DSN that does not parse, or uses HTTP elsewhere, logs one line, and the server starts without reporting.

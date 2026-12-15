@@ -1,0 +1,125 @@
+/**
+ * @file Opt-in tool-call completion events for a hosting parent process. When
+ *   this server runs as a Node child process with an IPC channel and
+ *   SOCKET_MCP_TOOL_COMPLETION_IPC is set, every dispatched `tools/call` sends
+ *   the parent exactly one bounded message: the tool, its outcome, the failure
+ *   cause, the credential path, the host-assigned traffic class and the
+ *   duration. It never carries arguments, results, tokens, identity hashes or
+ *   any other request text, so a host can turn it straight into metrics. A
+ *   tool error returned inside a 200 response is visible here, where the
+ *   transport cannot see it. Without the channel or the variable this module
+ *   sends nothing.
+ */
+
+import process from 'node:process'
+
+import { envBool } from './env.mts'
+import type { FailureCause } from './error-reporting.mts'
+import type { ToolAuditOutcome } from './tool-audit-event.mts'
+
+export const TOOL_COMPLETION_IPC_ENV = 'SOCKET_MCP_TOOL_COMPLETION_IPC'
+
+// The host sets this request header to `probe` on its own synthetic checks
+// and strips any value a public client sent. Anything else reads as `user`.
+export const TOOL_COMPLETION_TRAFFIC_HEADER = 'x-socket-mcp-traffic'
+
+export const TOOL_COMPLETION_EVENT_TYPE = 'socket-mcp.tool_call.completed'
+
+// `operator` is the local stdio user; `none` is an HTTP call without a token,
+// which the dispatcher refuses before any tool runs.
+export type ToolCompletionCredential = 'api_key' | 'none' | 'oauth' | 'operator'
+
+export type ToolCompletionTraffic = 'probe' | 'user'
+
+export interface ToolCompletionEventV1 {
+  readonly type: typeof TOOL_COMPLETION_EVENT_TYPE
+  readonly version: 1
+  readonly cause: FailureCause | 'none'
+  readonly credential: ToolCompletionCredential
+  readonly durationMs: number
+  readonly outcome: ToolAuditOutcome
+  // A registered tool name, or `other` for a name this server does not serve.
+  readonly tool: string
+  readonly traffic: ToolCompletionTraffic
+}
+
+export interface ToolCompletionInput {
+  readonly cause: FailureCause | undefined
+  readonly credential: ToolCompletionCredential
+  readonly durationMs: number
+  readonly outcome: ToolAuditOutcome
+  readonly registered: boolean
+  readonly tool: string
+  readonly trafficHeader: string | null | undefined
+}
+
+export function buildToolCompletionEvent(
+  input: ToolCompletionInput,
+): ToolCompletionEventV1 {
+  return {
+    type: TOOL_COMPLETION_EVENT_TYPE,
+    version: 1,
+    cause: input.cause ?? 'none',
+    credential: input.credential,
+    durationMs: Number.isFinite(input.durationMs)
+      ? Math.max(0, Math.round(input.durationMs))
+      : 0,
+    outcome: input.outcome,
+    tool: input.registered ? input.tool : 'other',
+    traffic:
+      input.trafficHeader?.trim().toLowerCase() === 'probe' ? 'probe' : 'user',
+  }
+}
+
+export function isToolCompletionChannelEnabled(): boolean {
+  return (
+    envBool(TOOL_COMPLETION_IPC_ENV) &&
+    typeof process.send === 'function' &&
+    process.connected
+  )
+}
+
+// Send one event to the parent. Never throws and never waits: a closed or
+// failing channel drops the event rather than touching the tool call.
+export function emitToolCompletionEvent(event: ToolCompletionEventV1): void {
+  sendHostedEvent(event)
+}
+
+export function emitOAuthResourceRejection(
+  reason: 'missing_audience' | 'resource_mismatch',
+): void {
+  sendHostedEvent({
+    type: 'socket-mcp.oauth.resource_rejected',
+    version: 1,
+    reason,
+  })
+}
+
+function sendHostedEvent(
+  event:
+    | ToolCompletionEventV1
+    | {
+        readonly type: 'socket-mcp.oauth.resource_rejected'
+        readonly version: 1
+        readonly reason: 'missing_audience' | 'resource_mismatch'
+      },
+): void {
+  if (!isToolCompletionChannelEnabled()) {
+    return
+  }
+  try {
+    process.send?.(event, undefined, undefined, ignoreSendError)
+  } catch {
+    // The channel closed between the check and the send.
+  }
+}
+
+// An idle IPC channel would otherwise keep this process alive after the HTTP
+// server closes, so the parent's stop signal is what ends it.
+export function releaseToolCompletionChannel(): void {
+  if (envBool(TOOL_COMPLETION_IPC_ENV)) {
+    process.channel?.unref()
+  }
+}
+
+function ignoreSendError(): void {}
