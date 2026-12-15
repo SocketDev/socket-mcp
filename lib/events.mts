@@ -43,6 +43,9 @@ const FORBIDDEN = -32_024
 // The SDK's HeaderMismatch code, which it answers for a missing or wrong
 // `Mcp-Name` on the methods it knows (SEP-2243).
 const HEADER_MISMATCH = -32_020
+const INVALID_PARAMS = -32_602
+
+const SEVERITIES = ['low', 'medium', 'high', 'critical']
 
 // Each poll looks back this far past the previous one, so an alert that is
 // indexed a little after its timestamp is still found. Re-found alerts are
@@ -207,6 +210,29 @@ function passthrough<T>(
   }
 }
 
+/**
+ * The cursor is opaque to clients: the start time of the last completed poll
+ * (the high-water mark), then `|` and the start time of the original watch.
+ * Carrying the watch start lets a resume keep skipping alerts that already
+ * existed when the user subscribed, even inside the overlap window.
+ */
+function encodeCursor(highWater: string, watchStart: string): string {
+  return `${highWater}|${watchStart}`
+}
+
+function decodeCursor(
+  cursor: string,
+): { highWater: string; watchStart?: string | undefined } | undefined {
+  const [highWater = '', watchStart, extra] = cursor.split('|')
+  if (extra !== undefined || Number.isNaN(Date.parse(highWater))) {
+    return undefined
+  }
+  if (watchStart !== undefined && Number.isNaN(Date.parse(watchStart))) {
+    return undefined
+  }
+  return { highWater, ...(watchStart === undefined ? {} : { watchStart }) }
+}
+
 export function parseStreamParams(value: unknown): StreamParams {
   const params = isPlainObject(value) ? value : {}
   const name = params['name']
@@ -234,10 +260,18 @@ export function parseStreamParams(value: unknown): StreamParams {
   if (!orgSlug) {
     throw new Error('arguments.org_slug must be a non-empty string')
   }
+  const badSeverity = splitList(args.severity)?.find(
+    item => !SEVERITIES.includes(item),
+  )
+  if (badSeverity !== undefined) {
+    throw new Error(
+      `arguments.severity must list ${SEVERITIES.join(', ')}, not "${badSeverity}"`,
+    )
+  }
   const cursor = params['cursor']
   if (cursor !== undefined && cursor !== null) {
-    if (typeof cursor !== 'string' || Number.isNaN(Date.parse(cursor))) {
-      throw new Error('cursor must be a timestamp from this server, or null')
+    if (typeof cursor !== 'string' || !decodeCursor(cursor)) {
+      throw new Error('cursor must be a cursor from this server, or null')
     }
   }
   const maxAgeMs = params['maxAgeMs']
@@ -510,14 +544,13 @@ export function registerEventHandlers(
   server.setRequestHandler(
     'events/list',
     { params: passthrough(value => value) },
-    () => ({ events: EVENT_DEFINITIONS }),
+    () => ({ events: EVENT_DEFINITIONS, resultType: 'complete' }),
   )
 
   server.setRequestHandler(
     'events/stream',
     { params: passthrough(parseStreamParams) },
     async (params, ctx) => {
-      requireMcpNameHeader(ctx, params.name)
       if (!EVENT_DEFINITIONS.some(event => event.name === params.name)) {
         throw new ProtocolError(NOT_FOUND, `Unknown event: ${params.name}`, {
           kind: 'event',
@@ -558,29 +591,44 @@ function decodeMcpName(header: string): string | undefined {
 
 /**
  * SEP-3415: over Streamable HTTP, `events/stream` must carry an `Mcp-Name`
- * header equal to `params.name`. The SDK checks `Mcp-Name` only for the core
- * methods it knows, so this custom method checks it here, on every HTTP
- * request whatever its protocol revision. Stdio has no headers.
+ * header equal to `params.name`, and a missing or different one is an HTTP
+ * 400 with -32020. The SDK checks `Mcp-Name` only for the core methods it
+ * knows, and an error thrown from a handler is answered in-band with HTTP 200,
+ * so the HTTP server calls this on the parsed body before dispatch. It
+ * applies to every protocol revision. Returns the rejection, or undefined.
  */
-function requireMcpNameHeader(ctx: ServerContext, name: string): void {
-  const headers = ctx.http?.req?.headers
-  if (!headers) {
-    return
+export function mcpNameRejection(
+  body: unknown,
+  header: string | undefined,
+): { id: unknown; code: number; message: string } | undefined {
+  for (const message of Array.isArray(body) ? body : [body]) {
+    if (!isPlainObject(message) || message['method'] !== 'events/stream') {
+      continue
+    }
+    const params = isPlainObject(message['params']) ? message['params'] : {}
+    const name = params['name']
+    if (typeof name !== 'string') {
+      // Malformed params are the handler's to reject.
+      continue
+    }
+    const id = message['id'] ?? null
+    if (header === undefined) {
+      return {
+        id,
+        code: HEADER_MISMATCH,
+        message: `the body carries params.name="${name}" but the required Mcp-Name header is absent`,
+      }
+    }
+    const value = decodeMcpName(header.trim())
+    if (value !== name) {
+      return {
+        id,
+        code: HEADER_MISMATCH,
+        message: `the body carries params.name="${name}" but the Mcp-Name header names "${value ?? header}"`,
+      }
+    }
   }
-  const raw = headers.get('mcp-name')
-  if (raw === null) {
-    throw new ProtocolError(
-      HEADER_MISMATCH,
-      `the body carries params.name="${name}" but the required Mcp-Name header is absent`,
-    )
-  }
-  const value = decodeMcpName(raw.trim())
-  if (value !== name) {
-    throw new ProtocolError(
-      HEADER_MISMATCH,
-      `the body carries params.name="${name}" but the Mcp-Name header names "${value ?? raw}"`,
-    )
-  }
+  return undefined
 }
 
 /**
@@ -599,6 +647,13 @@ function requireMcpNameHeader(ctx: ServerContext, name: string): void {
  *   fire.
  * - A resume with `maxAgeMs` never replays anything older than that, and reports
  *   `truncated: true` on `active` when the cursor was older.
+ * - The cursor carries the original watch start, so a resume applies the same
+ *   start-instant rule and never fires an alert that predates the watch.
+ * - `active` is sent once the first poll answers (or after one heartbeat interval
+ *   if it is slow). A first poll the API refuses fails the request itself:
+ *   401/403 with -32024, another permanent 4xx with -32602. Later, a 401/403 or
+ *   permanent 4xx sends `terminated`; a timeout, 408, 429, 5xx or network error
+ *   sends a recoverable `error` and retries the same window.
  *
  * A poll with more than MAX_PAGES pages finishes over several ticks: each one
  * continues from the page cursor with the same time window, and the stream
@@ -619,10 +674,10 @@ export async function streamAlerts(
       page: { cursor?: string | undefined; signal: AbortSignal },
     ) => Promise<AlertBatch>
   },
-): Promise<{ _meta: Record<string, unknown> }> {
+): Promise<{ resultType: 'complete'; _meta: Record<string, unknown> }> {
   const { signal } = ctx.mcpReq
   const meta = { [SUBSCRIPTION_ID_META_KEY]: ctx.mcpReq.id }
-  const notify = (method: string, body: Record<string, unknown>) =>
+  const send = (method: string, body: Record<string, unknown>) =>
     ctx.mcpReq.notify({
       method: `notifications/events/${method}`,
       params: { ...body, _meta: meta },
@@ -631,18 +686,26 @@ export async function streamAlerts(
   const timeField = patchEvent ? 'updatedAt' : 'createdAt'
   const startedAt = new Date().toISOString()
   const startMs = Date.parse(startedAt)
-  const resumed = params.cursor !== null
+  const resumedFrom =
+    params.cursor === null ? undefined : decodeCursor(params.cursor)
+  // The watch this stream continues: a resume keeps the original start. A
+  // cursor without one (from an older server) skips the start-instant rule.
+  const watchStart = resumedFrom ? resumedFrom.watchStart : startedAt
+  const watchStartMs =
+    watchStart === undefined ? Number.NEGATIVE_INFINITY : Date.parse(watchStart)
   // The oldest time a resume may replay (SEP-3415 `maxAgeMs`).
   const replayFloor =
-    resumed && params.maxAgeMs !== undefined
-      ? floorSecond(Date.parse(startedAt) - params.maxAgeMs)
+    resumedFrom && params.maxAgeMs !== undefined
+      ? startMs - params.maxAgeMs
       : Number.NEGATIVE_INFINITY
   const truncated =
-    params.cursor !== null && Date.parse(params.cursor) < replayFloor
-  let cursor = truncated
+    resumedFrom !== undefined && Date.parse(resumedFrom.highWater) < replayFloor
+  let highWater = truncated
     ? new Date(replayFloor).toISOString()
-    : (params.cursor ?? startedAt)
-  let needsBaseline = patchEvent && !resumed
+    : (resumedFrom?.highWater ?? startedAt)
+  const cursorOf = () =>
+    watchStart === undefined ? highWater : encodeCursor(highWater, watchStart)
+  let needsBaseline = patchEvent && !resumedFrom
   const seen = new Set<string>()
   // A poll that has more pages: its window, start time and page cursor.
   let pending: {
@@ -650,6 +713,28 @@ export async function streamAlerts(
     pollStart: string
     page: string
   } | null = null
+
+  let activated = false
+  const notify = async (method: string, body: Record<string, unknown>) => {
+    if (!activated) {
+      activated = true
+      logger.info({ event: params.name }, 'events stream opened')
+      await send('active', {
+        cursor: cursorOf(),
+        truncated,
+        heartbeatMs: opts.heartbeatMs,
+      })
+    }
+    await send(method, body)
+  }
+
+  // An alert that predates the watch never fires: created before its start
+  // instant, or (patch event) last updated at or before it.
+  const predatesWatch = (alert: Alert) =>
+    watchStartMs !== Number.NEGATIVE_INFINITY &&
+    (patchEvent
+      ? !(timeMs(alert, 'updatedAt') > watchStartMs)
+      : !(timeMs(alert, 'createdAt') >= watchStartMs))
 
   // 'more' means the current poll has pages left.
   const tick = async (): Promise<'closed' | 'done' | 'more'> => {
@@ -661,7 +746,7 @@ export async function streamAlerts(
       pollStart = new Date().toISOString()
       // The overlap never reaches past what a resume may replay.
       const since = new Date(
-        Math.max(Date.parse(cursor) - POLL_OVERLAP_MS, replayFloor),
+        Math.max(Date.parse(highWater) - POLL_OVERLAP_MS, replayFloor),
       ).toISOString()
       query = {
         ...params.arguments,
@@ -675,7 +760,7 @@ export async function streamAlerts(
     }
     // A long poll must not starve heartbeats: clients drop a quiet stream.
     const beat = setInterval(() => {
-      void notify('heartbeat', { cursor }).catch(() => {})
+      void notify('heartbeat', { cursor: cursorOf() }).catch(() => {})
     }, opts.heartbeatMs)
     let batch: AlertBatch
     try {
@@ -688,24 +773,41 @@ export async function streamAlerts(
         return 'closed'
       }
       const status = error instanceof UpstreamHttpError ? error.status : 0
-      const payload = {
-        error: {
-          code: status === 401 || status === 403 ? FORBIDDEN : -32_603,
-          message: 'UpstreamError',
-          data: { reason: (error as Error).message },
-        },
+      const denied = status === 401 || status === 403
+      // 408 and 429 are worth retrying; any other 4xx will fail the same way.
+      const permanent =
+        status >= 400 && status < 500 && status !== 408 && status !== 429
+      const code = denied ? FORBIDDEN : permanent ? INVALID_PARAMS : -32_603
+      const reason = (error as Error).message
+      if (!activated && (denied || permanent)) {
+        throw new ProtocolError(
+          code,
+          `The alerts API refused the watch: ${reason}`,
+        )
       }
-      if (status === 401 || status === 403) {
+      const payload = {
+        error: { code, message: 'UpstreamError', data: { reason } },
+      }
+      if (denied || permanent) {
         await notify('terminated', payload)
         return 'closed'
       }
-      // Keep `pending` and `cursor`: the next tick retries the same window.
+      // Keep `pending` and `highWater`: the next tick retries the same window.
       await notify('error', payload)
       return 'done'
     } finally {
       clearInterval(beat)
     }
-    const ordered = batch.alerts.toSorted(
+    // One poll can return the same id twice, for example when results shift
+    // between pages: keep the newest copy.
+    const newest = new Map<string, Alert>()
+    for (const alert of batch.alerts) {
+      const kept = newest.get(alert.id)
+      if (!kept || timeMs(alert, timeField) > timeMs(kept, timeField)) {
+        newest.set(alert.id, alert)
+      }
+    }
+    const ordered = [...newest.values()].toSorted(
       (a, b) => (timeMs(a, timeField) || 0) - (timeMs(b, timeField) || 0),
     )
     for (const alert of ordered) {
@@ -714,34 +816,21 @@ export async function streamAlerts(
       if (signal.aborted) {
         return 'closed'
       }
-      // Only the watched repo's patches count. Checked before dedupe, so an
-      // alert patchable only elsewhere can still fire once it gains a patch
-      // in this repo.
+      if (seen.has(alert.id) || predatesWatch(alert)) {
+        continue
+      }
+      if (timeMs(alert, timeField) < replayFloor) {
+        continue
+      }
+      // Only the watched repo's patches count, so an alert patchable only
+      // elsewhere stays unseen and can still fire once it gains one here.
       const patches = patchEvent
         ? availablePatches(alert, params.arguments.repo_slug)
         : []
       if (patchEvent && patches.length === 0) {
         continue
       }
-      // Checked per alert: one poll can return the same id twice, for
-      // example when results shift between pages.
-      if (seen.has(alert.id)) {
-        continue
-      }
       seen.add(alert.id)
-      // Baseline alerts already existed when the user subscribed, unless
-      // they changed after the stream started.
-      if (needsBaseline && !(timeMs(alert, 'updatedAt') > startMs)) {
-        continue
-      }
-      // The overlap window reaches back before the stream started; those
-      // alerts already existed when the user subscribed.
-      if (!resumed && !patchEvent && !(timeMs(alert, 'createdAt') >= startMs)) {
-        continue
-      }
-      if (timeMs(alert, timeField) < replayFloor) {
-        continue
-      }
       await notify('event', {
         eventId: `${params.arguments.org_slug}:${alert.id}`,
         name: params.name,
@@ -751,27 +840,21 @@ export async function streamAlerts(
           alert,
           ...(patchEvent ? { patches } : {}),
         },
-        cursor,
+        cursor: cursorOf(),
       })
     }
     if (batch.next) {
       pending = { query, pollStart, page: batch.next }
-      await notify('heartbeat', { cursor })
+      await notify('heartbeat', { cursor: cursorOf() })
       return 'more'
     }
     pending = null
     needsBaseline = false
-    cursor = pollStart
-    await notify('heartbeat', { cursor })
+    highWater = pollStart
+    await notify('heartbeat', { cursor: cursorOf() })
     return 'done'
   }
 
-  logger.info({ event: params.name }, 'events stream opened')
-  await notify('active', {
-    cursor,
-    truncated,
-    heartbeatMs: opts.heartbeatMs,
-  })
   let state = await tick()
   let lastPoll = Date.now()
   while (state !== 'closed' && !signal.aborted) {
@@ -787,9 +870,9 @@ export async function streamAlerts(
       lastPoll = Date.now()
       state = await tick()
     } else {
-      await notify('heartbeat', { cursor })
+      await notify('heartbeat', { cursor: cursorOf() })
     }
   }
   logger.info({ event: params.name }, 'events stream closed')
-  return { _meta: meta }
+  return { resultType: 'complete', _meta: meta }
 }

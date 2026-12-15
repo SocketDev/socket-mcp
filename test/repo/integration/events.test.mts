@@ -275,11 +275,20 @@ test('events/stream heartbeats between slow polls', async () => {
 // Already-existing alerts default to a minute ago: a baseline alert updated in
 // or after the second the stream starts in fires.
 const MINUTE_AGO = () => new Date(Date.now() - 60_000).toISOString()
+const soonIso = () => new Date(Date.now() + 60_000).toISOString()
+
+// An alert whose patch arrives after the watch starts: gaining a patch
+// bumps its updatedAt.
+const gainsPatch = (id: string, uuid: string) => ({
+  ...patchable(id, uuid),
+  updatedAt: new Date(Date.now() + 60_000).toISOString(),
+})
 
 const patchable = (id: string, uuid: string, createdAt = MINUTE_AGO()) => ({
   id,
   severity: 'critical',
   createdAt,
+  updatedAt: createdAt,
   vulnerability: { cveId: 'CVE-2021-44906' },
   locations: [
     {
@@ -315,7 +324,7 @@ test('socket.patch.available fires only for alerts with a certified patch', asyn
   }
   appendFileSync(
     file,
-    `${JSON.stringify(plain)}\n${JSON.stringify(patchable('fixable', 'patch-1'))}\n`,
+    `${JSON.stringify(plain)}\n${JSON.stringify(gainsPatch('fixable', 'patch-1'))}\n`,
   )
   await vi.waitFor(() => expect(events()).toHaveLength(1), { timeout: 5000 })
   const heartbeats = notes.length
@@ -352,7 +361,7 @@ test('socket.patch.available baselines, then fires when an alert gains a patch',
     .reply(200, {
       items: [
         patchable('already-patchable', 'patch-0'),
-        patchable('gained-patch', 'patch-1'),
+        gainsPatch('gained-patch', 'patch-1'),
       ],
     })
   const { client, notes } = await connect()
@@ -493,7 +502,7 @@ test('a patch baseline over the page cap covers every page', async () => {
     queries,
     n => patchable(`old${n}`, `patch-${n}`),
     patchable('old-last-page', 'patch-last'),
-    patchable('gained', 'patch-new'),
+    gainsPatch('gained', 'patch-new'),
   )
   const { client, notes } = await connect()
   const { controller, done } = openStream(
@@ -766,4 +775,130 @@ test('a cancel during delivery skips the rest of the batch', async () => {
     },
   )
   expect(eventIds(notes)).toEqual(['o:first'])
+})
+
+// A request that fails before the stream activates, through the real
+// fetchAlerts and its UpstreamHttpError mapping.
+test('a first poll the API refuses fails the request, with no active', async () => {
+  nock(API).get('/v0/orgs/my-org/alerts').query(true).reply(403, {})
+  nock(API).get('/v0/orgs/no-such-org/alerts').query(true).reply(404, {})
+  const { client, notes } = await connect()
+  expect(await openStream(client, { org_slug: 'my-org' }).done).toMatchObject({
+    code: -32_024,
+  })
+  expect(
+    await openStream(client, { org_slug: 'no-such-org' }).done,
+  ).toMatchObject({ code: -32_602 })
+  expect(notes).toEqual([])
+  await client.close()
+})
+
+test('after activation, a 5xx retries and a permanent 4xx terminates', async () => {
+  nock(API)
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(200, { items: [] })
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(503, {})
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(200, { items: [] })
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(404, {})
+  const { client, notes } = await connect()
+  const { done } = openStream(client, { org_slug: 'my-org' })
+  await vi.waitFor(
+    () =>
+      expect(
+        notes.some(n => n.method === 'notifications/events/terminated'),
+      ).toBe(true),
+    { timeout: 5000 },
+  )
+  await done
+  const methods = notes.map(n => n.method.replace('notifications/events/', ''))
+  expect(methods[0]).toBe('active')
+  // The 503 is a recoverable error, followed by a successful retry.
+  expect(methods.indexOf('error')).toBeGreaterThan(0)
+  expect(methods.lastIndexOf('heartbeat')).toBeGreaterThan(
+    methods.indexOf('error'),
+  )
+  expect(notes.at(-1)?.params).toMatchObject({ error: { code: -32_602 } })
+  expect(nock.isDone()).toBe(true)
+  await client.close()
+})
+
+test('a resume inside the overlap still skips alerts that predate the watch', async () => {
+  const watchStart = new Date(Date.now() - 10_000).toISOString()
+  const before = new Date(Date.parse(watchStart) - 1000).toISOString()
+  const after = new Date(Date.parse(watchStart) + 1000).toISOString()
+  // A cursor from the original watch, which started 10 seconds ago.
+  const cursor = `${watchStart}|${watchStart}`
+  const created = await runStream(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor },
+    [alert('predates', before), alert('new', after)],
+  )
+  expect(eventIds(created.notes)).toEqual(['o:new'])
+  expect(created.notes[0]?.params['cursor']).toBe(cursor)
+  const patched = await runStream(
+    { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor },
+    [
+      { ...patchable('already-patchable', 'p0'), updatedAt: before },
+      { ...patchable('gained', 'p1'), updatedAt: after },
+    ],
+  )
+  expect(eventIds(patched.notes)).toEqual(['o:gained'])
+})
+
+test('a duplicate id in one batch keeps the newest copy', async () => {
+  const { notes } = await runStream(
+    { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    [
+      // Two pages saw the same alert: before and after its patch landed.
+      { ...patchable('a', 'p-new'), updatedAt: soonIso() },
+      { ...patchable('a', 'p-old'), updatedAt: MINUTE_AGO() },
+    ],
+  )
+  expect(eventIds(notes)).toEqual(['o:a'])
+})
+
+test('maxAgeMs cuts off at the millisecond, not the second', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-09T12:00:00.900Z'))
+  try {
+    const { notes } = await runStream(
+      {
+        name: ALERT_CREATED_EVENT,
+        arguments: { org_slug: 'o' },
+        cursor: '2026-12-09T12:00:00.000Z',
+        maxAgeMs: 0,
+      },
+      [alert('earlier-this-second', '2026-12-09T12:00:00.400Z')],
+    )
+    expect(notes[0]?.params).toMatchObject({ truncated: true })
+    expect(eventIds(notes)).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('events/stream rejects an unknown severity', async () => {
+  const { client } = await connect()
+  const { done } = openStream(client, { org_slug: 'o', severity: 'hgh' })
+  expect(await done).toMatchObject({ code: -32_602 })
+  await client.close()
+})
+
+test('the stream result is complete', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const result = await streamAlerts(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    {
+      mcpReq: { id: 1, signal: controller.signal, notify: async () => {} },
+    } as unknown as ServerContext,
+    { pollMs: 60_000, heartbeatMs: 60_000, poll: async () => ({ alerts: [] }) },
+  )
+  expect(result.resultType).toBe('complete')
 })

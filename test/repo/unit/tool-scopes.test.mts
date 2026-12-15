@@ -80,6 +80,15 @@ test('getRequiredToolScopes unions a batch in the resource order', () => {
   )
 })
 
+test('an events stream needs the alerts scope it polls with', () => {
+  expect(
+    getRequiredToolScopes(
+      { jsonrpc: '2.0', id: 1, method: 'events/stream', params: {} },
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual(['alerts:list'])
+})
+
 test('getRequiredToolScopes enforces only advertised scopes', () => {
   expect(getRequiredToolScopes(call('alerts'), ['packages:list'])).toEqual([])
   expect(getRequiredToolScopes(call('depscore'), ['packages:list'])).toEqual([

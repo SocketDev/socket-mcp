@@ -94,7 +94,7 @@ export function writeCorsHeaders(res: ServerResponse, origin: string): void {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, Accept, Mcp-Session-Id',
+    'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Method, Mcp-Name, MCP-Protocol-Version',
   )
   res.setHeader(
     'Access-Control-Expose-Headers',

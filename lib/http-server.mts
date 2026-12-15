@@ -16,6 +16,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIPv4, isIPv6 } from 'node:net'
 import { DEFAULT_MCP_HOST } from './env.mts'
 import { reportServerError } from './error-reporting.mts'
+import { mcpNameRejection } from './events.mts'
 import type { ServerErrorReport } from './error-reporting.mts'
 import { createConfiguredServer } from './server.mts'
 import { releaseToolCompletionChannel } from './tool-completion.mts'
@@ -199,6 +200,21 @@ export async function handleMcpRequest(
         return
       }
     }
+  }
+  // `events/stream` needs a matching Mcp-Name, answered with HTTP 400 like
+  // the SDK's own standard-header checks; a handler can only answer in-band.
+  const nameHeader = req.headers?.['mcp-name']
+  const nameRejection = mcpNameRejection(
+    parsedBody,
+    Array.isArray(nameHeader) ? nameHeader.join(',') : nameHeader,
+  )
+  if (nameRejection) {
+    writeJson(res, 400, {
+      jsonrpc: '2.0',
+      error: { code: nameRejection.code, message: nameRejection.message },
+      id: nameRejection.id,
+    })
+    return
   }
   if (authorizeBody && !authorizeBody(parsedBody)) {
     return

@@ -129,6 +129,9 @@ describe('writeCorsHeaders', () => {
     )
     expect(headers['Access-Control-Allow-Methods']).toContain('POST')
     expect(headers['Access-Control-Expose-Headers']).toContain('Mcp-Session-Id')
+    // The MCP routing headers a browser must be allowed to send.
+    expect(headers['Access-Control-Allow-Headers']).toContain('Mcp-Name')
+    expect(headers['Access-Control-Allow-Headers']).toContain('Mcp-Method')
   })
 
   test('writes nothing when origin is empty', () => {

@@ -471,6 +471,7 @@ describe('events/stream standard headers', () => {
 
   test('rejects events/stream without the Mcp-Name header', async () => {
     const res = await postModern('events/stream', streamParams)
+    expect(res.status).toBe(400)
     expect(res.json()).toMatchObject({
       error: {
         code: -32_020,
@@ -483,6 +484,7 @@ describe('events/stream standard headers', () => {
     const res = await postModern('events/stream', streamParams, {
       'mcp-name': 'socket.alert.created',
     })
+    expect(res.status).toBe(400)
     expect(res.json()).toMatchObject({ error: { code: -32_020 } })
   })
 
@@ -498,6 +500,11 @@ describe('events/stream standard headers', () => {
     expect(sentinel.json()).toMatchObject({ error: { code: -32_023 } })
   })
 
+  test('events/list carries resultType complete on the wire', async () => {
+    const res = await postModern('events/list')
+    expect(res.json()).toMatchObject({ result: { resultType: 'complete' } })
+  })
+
   test('requires Mcp-Name on a 2025-era events/stream too', async () => {
     const legacy = (headers?: Record<string, string>) =>
       postJson(
@@ -509,9 +516,9 @@ describe('events/stream standard headers', () => {
         },
         { 'mcp-protocol-version': LEGACY_PROTOCOL_VERSION, ...headers },
       )
-    expect(parseSseData((await legacy()).text())).toMatchObject({
-      error: { code: -32_020 },
-    })
+    const missing = await legacy()
+    expect(missing.status).toBe(400)
+    expect(missing.json()).toMatchObject({ error: { code: -32_020 } })
     expect(
       parseSseData((await legacy({ 'mcp-name': 'no.such.event' })).text()),
     ).toMatchObject({ error: { code: -32_023 } })
