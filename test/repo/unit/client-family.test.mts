@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest'
 import {
   CLIENT_FAMILIES,
   parseClientFamily,
+  parseClientIdFamily,
 } from '../../../lib/client-family.mts'
 
 describe('parseClientFamily', () => {
@@ -64,5 +65,36 @@ describe('parseClientFamily', () => {
 
   test('puts claude-code ahead of the broader claude names', () => {
     expect(parseClientFamily('claude-code-desktop-bridge')).toBe('claude-code')
+  })
+})
+
+describe('parseClientIdFamily', () => {
+  test('recognizes a client by the host of its client_id URL', () => {
+    expect(
+      parseClientIdFamily('https://claude.ai/oauth/mcp-client-metadata'),
+    ).toBe('claude-ai')
+    expect(parseClientIdFamily('https://www.claude.ai/x')).toBe('claude-ai')
+  })
+
+  test('does not let a path, a look-alike host or http pick a family', () => {
+    expect(parseClientIdFamily('https://evil.example/claude.ai')).toBe(
+      undefined,
+    )
+    expect(parseClientIdFamily('https://claude.ai.evil.example/x')).toBe(
+      undefined,
+    )
+    expect(parseClientIdFamily('http://claude.ai/x')).toBe(undefined)
+  })
+
+  test('ignores the path of a client_id URL', () => {
+    expect(parseClientIdFamily('https://evil.example/cursor')).toBe(undefined)
+  })
+
+  test('falls back to the name patterns for other client_ids', () => {
+    expect(parseClientIdFamily('https://hermes.example.com/client.json')).toBe(
+      'hermes',
+    )
+    expect(parseClientIdFamily('socket-api-key')).toBe(undefined)
+    expect(parseClientIdFamily(undefined)).toBe(undefined)
   })
 })

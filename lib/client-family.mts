@@ -71,6 +71,50 @@ function matchFamily(value: string | undefined): Matchable | undefined {
   return undefined
 }
 
+// OAuth `client_id`s that are a URL (client ID metadata documents) name the
+// client by the host that serves the document, so the host decides the family.
+// A client that announces no name still carries one of these. Add a host here
+// to recognize its stateless traffic. A host matches itself and its
+// subdomains, and only over https.
+const CLIENT_ID_HOSTS: ReadonlyMap<string, Matchable> = new Map([
+  ['claude.ai', 'claude-ai'],
+])
+
+/**
+ * The family an OAuth `client_id` names, or undefined when it does not name
+ * one. A URL `client_id` is matched on its host alone: a known host maps to
+ * its family, and any other host goes through the name patterns, so a path
+ * cannot pick a family. Whoever controls a host can still choose its name, so
+ * like every family this is for analytics, not security. A `client_id` that is
+ * not a URL (an API key marker, say) goes through the name patterns as is.
+ */
+export function parseClientIdFamily(
+  clientId?: string | undefined,
+): Matchable | undefined {
+  if (clientId === undefined) {
+    return undefined
+  }
+  let url: URL | undefined
+  try {
+    url = new URL(clientId.trim())
+  } catch {
+    url = undefined
+  }
+  if (url === undefined) {
+    return matchFamily(clientId)
+  }
+  if (url.protocol !== 'https:') {
+    return undefined
+  }
+  const host = url.hostname.toLowerCase()
+  for (const [known, family] of CLIENT_ID_HOSTS) {
+    if (host === known || host.endsWith(`.${known}`)) {
+      return family
+    }
+  }
+  return matchFamily(host)
+}
+
 export function parseClientFamily(
   clientName?: string | undefined,
   userAgent?: string | undefined,
