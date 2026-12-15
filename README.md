@@ -268,25 +268,22 @@ The servers also implement the [MCP Skills extension](https://modelcontextprotoc
 - `watch-socket-alerts` teaches an agent to turn these events into an automation. A user can say "watch my Socket alerts for patches" instead of spelling out the automation.
 - `apply-socket-patch` teaches an agent to find, preview, apply, verify, and roll back a Socket Certified Patch with `socket-patch`, with or without an event.
 
-| Variable                             | Default | Purpose                                                                                                                                                                                                                                |
-| ------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SOCKET_MCP_EVENTS_POLL_MS`          | `60000` | Poll interval                                                                                                                                                                                                                          |
-| `SOCKET_MCP_EVENTS_HEARTBEAT_MS`     | `10000` | Heartbeat interval, capped at the poll interval. Clients drop a quiet stream (OpenCode 2.4 after 30 seconds)                                                                                                                           |
-| `SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE` | unset   | Demo mode: read alerts from this local NDJSON file (one alert object with an `id` per line) instead of the Socket API, with no token or network. Lines present when a stream opens are the baseline, and each appended line fires once |
+| Variable                         | Default | Purpose                                                                                                      |
+| -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKET_MCP_EVENTS_POLL_MS`      | `60000` | Poll interval                                                                                                |
+| `SOCKET_MCP_EVENTS_HEARTBEAT_MS` | `10000` | Heartbeat interval, capped at the poll interval. Clients drop a quiet stream (OpenCode 2.4 after 30 seconds) |
 
-Recipe for OpenCode 2.4 (demo mode, checked against 2.4.2):
+Recipe for OpenCode 2.4 (checked against 2.4.2):
 
 1. Build this checkout with `pnpm install && pnpm run build`, then register it in your project. Use absolute paths, because the desktop app doesn't inherit your shell's `PATH`:
 
    ```sh
    cd your-project
-   opencode mcp add \
-     --env SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE="$PWD/.socket/fake-alerts.ndjson" --env SOCKET_MCP_EVENTS_POLL_MS=3000 \
-     socket -- "$(command -v node)" /path/to/socket-mcp/dist/index.cjs
+   opencode mcp add socket -- "$(command -v node)" /path/to/socket-mcp/dist/index.cjs
    opencode service restart
    ```
 
-   This writes `mcp.servers.socket` to the project's `opencode.json`. Drop `SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE` to watch real alerts. The server then uses your `socket-mcp login` session or `SOCKET_API_TOKEN`.
+   This writes `mcp.servers.socket` to the project's `opencode.json`. The server uses your `socket-mcp login` session or `SOCKET_API_TOKEN`.
 
 2. In an OpenCode session, ask it to run `list_mcp_events` for server `socket`. It shows `socket.alert.created`, with its `args` and `data` schemas.
 3. Ask it to create the automation. An event watch can only be created from a session, not over the HTTP API:
@@ -308,13 +305,7 @@ Recipe for OpenCode 2.4 (demo mode, checked against 2.4.2):
    })
    ```
 
-4. In demo mode, append an alert to fire it on cue:
-
-   ```sh
-   printf '{"id":"demo-1","type":"cve","severity":"high","artifact":{"type":"npm","name":"lodash","version":"4.17.20"},"createdAt":"%s"}\n' "$(node -p 'new Date().toISOString()')" >> .socket/fake-alerts.ndjson
-   ```
-
-   The automation fires within one poll interval. The watch skips alerts created before it started, so the timestamp is generated when the line is appended.
+   The automation fires within one poll interval of a new alert.
 
 ### Adjusting tool usage via client rules
 
