@@ -105,16 +105,28 @@ export function defineAlertsTool(): ValidatedToolSpec {
           orgSlug: args.org_slug,
           userAgent: resolveMcpUserAgent(extra.userAgent),
           authToken: extra.accessToken,
-          filters: {
-            ...(args.severity ? { severity: args.severity } : {}),
-            ...(args.status ? { status: args.status } : {}),
-            ...(args.category ? { category: args.category } : {}),
-            ...(args.artifact_type ? { artifactType: args.artifact_type } : {}),
-            ...(args.artifact_name ? { artifactName: args.artifact_name } : {}),
-            ...(args.alert_type ? { alertType: args.alert_type } : {}),
-            ...(args.repo_slug ? { repoSlug: args.repo_slug } : {}),
-            perPage: args.per_page ?? 100,
-            ...(args.cursor ? { cursor: args.cursor } : {}),
+          // API query names. Unset arguments stay out: the SDK would send
+          // undefined as the string "undefined".
+          query: {
+            ...(args.severity
+              ? { 'filters.alertSeverity': args.severity }
+              : {}),
+            ...(args.status ? { 'filters.alertStatus': args.status } : {}),
+            ...(args.category
+              ? { 'filters.alertCategory': args.category }
+              : {}),
+            ...(args.artifact_type
+              ? { 'filters.artifactType': args.artifact_type }
+              : {}),
+            ...(args.artifact_name
+              ? { 'filters.artifactName': args.artifact_name }
+              : {}),
+            ...(args.alert_type
+              ? { 'filters.alertType': args.alert_type }
+              : {}),
+            ...(args.repo_slug ? { 'filters.repoSlug': args.repo_slug } : {}),
+            per_page: args.per_page ?? 100,
+            ...(args.cursor ? { startAfterCursor: args.cursor } : {}),
           },
         })
         return {
