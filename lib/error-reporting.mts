@@ -410,7 +410,9 @@ export function reportToolCall(report: ToolCallReport): void {
     const failure = report.result
       ? classifyToolFailure(report.result)
       : undefined
-    const cause = resolveFailureCause(report.threw, report.result)
+    const cause: FailureCause | undefined = report.threw
+      ? 'thrown'
+      : failure?.cause
     const auth = resolveAuthOutcome(report.identity, cause)
     if (!isReportableToolCall(report.outcome, cause, auth)) {
       active.addBreadcrumb({

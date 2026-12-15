@@ -101,9 +101,13 @@ beforeEach(async () => {
     void routeRequest(mcpHandler, request, response, port)
   })
   const activeServer = httpServer
-  await new Promise<void>(resolve =>
-    activeServer.listen(0, '127.0.0.1', resolve),
-  )
+  await new Promise<void>((resolve, reject) => {
+    activeServer.once('error', reject)
+    activeServer.listen(0, '127.0.0.1', () => {
+      activeServer.off('error', reject)
+      resolve()
+    })
+  })
   const address = activeServer.address()
   port = typeof address === 'object' && address !== null ? address.port : 0
   endpoint = `http://127.0.0.1:${port}/`
