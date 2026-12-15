@@ -559,13 +559,12 @@ function decodeMcpName(header: string): string | undefined {
 /**
  * SEP-3415: over Streamable HTTP, `events/stream` must carry an `Mcp-Name`
  * header equal to `params.name`. The SDK checks `Mcp-Name` only for the core
- * methods it knows, so this custom method checks it here. Like the SDK, it
- * applies to 2026-era requests (those with `Mcp-Method`); stdio and 2025-era
- * requests have no such header.
+ * methods it knows, so this custom method checks it here, on every HTTP
+ * request whatever its protocol revision. Stdio has no headers.
  */
 function requireMcpNameHeader(ctx: ServerContext, name: string): void {
   const headers = ctx.http?.req?.headers
-  if (!headers?.has('mcp-method')) {
+  if (!headers) {
     return
   }
   const raw = headers.get('mcp-name')
@@ -588,17 +587,16 @@ function requireMcpNameHeader(ctx: ServerContext, name: string): void {
  * Run one push subscription until the client cancels it.
  *
  * - `socket.alert.created` asks for alerts created since the previous poll (minus
- *   the overlap) and never emits one created before the second the stream
- *   started in, unless the client resumed from a cursor. The API's time filter
- *   has whole-second precision, so an alert from that same second fires: at
- *   least once, never lost.
+ *   the overlap) and never emits one created before the stream started, unless
+ *   the client resumed from a cursor. One created at or after the start instant
+ *   fires.
  * - `socket.patch.available` first fetches every currently patchable alert as the
  *   baseline, then asks for patchable alerts updated since the previous poll,
  *   which also catches an existing alert that just gained a patch. A baseline
- *   alert updated in or after the second the stream started in fires too, so a
- *   patch that lands while the baseline is in flight is not lost. With
- *   `repo_slug`, `patches` lists only that repo's locations, and an alert with
- *   none there does not fire.
+ *   alert updated after the stream started fires too, so a patch that lands
+ *   while the baseline is in flight is not lost. With `repo_slug`, `patches`
+ *   lists only that repo's locations, and an alert with none there does not
+ *   fire.
  * - A resume with `maxAgeMs` never replays anything older than that, and reports
  *   `truncated: true` on `active` when the cursor was older.
  *
@@ -632,7 +630,7 @@ export async function streamAlerts(
   const patchEvent = params.name === PATCH_AVAILABLE_EVENT
   const timeField = patchEvent ? 'updatedAt' : 'createdAt'
   const startedAt = new Date().toISOString()
-  const startSecond = floorSecond(Date.parse(startedAt))
+  const startMs = Date.parse(startedAt)
   const resumed = params.cursor !== null
   // The oldest time a resume may replay (SEP-3415 `maxAgeMs`).
   const replayFloor =
@@ -732,17 +730,13 @@ export async function streamAlerts(
       }
       seen.add(alert.id)
       // Baseline alerts already existed when the user subscribed, unless
-      // they changed in or after the second the stream started in.
-      if (needsBaseline && !(timeMs(alert, 'updatedAt') >= startSecond)) {
+      // they changed after the stream started.
+      if (needsBaseline && !(timeMs(alert, 'updatedAt') > startMs)) {
         continue
       }
       // The overlap window reaches back before the stream started; those
       // alerts already existed when the user subscribed.
-      if (
-        !resumed &&
-        !patchEvent &&
-        !(timeMs(alert, 'createdAt') >= startSecond)
-      ) {
+      if (!resumed && !patchEvent && !(timeMs(alert, 'createdAt') >= startMs)) {
         continue
       }
       if (timeMs(alert, timeField) < replayFloor) {

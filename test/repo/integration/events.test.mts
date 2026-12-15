@@ -664,22 +664,21 @@ const eventIds = (notes: Note[]) =>
     .filter(n => n.method === 'notifications/events/event')
     .map(n => n.params['eventId'])
 
-test('an alert from the same second the watch started in fires', async () => {
+test('an alert created at or after the start instant fires, one before does not', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-09T10:00:05.500Z'))
   try {
     const { notes } = await runStream(
       { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
       [
-        // Earlier in the same second: the API's second-precision filter
-        // cannot order it against the subscription, so it fires.
-        alert('same-second', '2026-12-09T10:00:05.200Z'),
+        alert('at-start', '2026-12-09T10:00:05.500Z'),
+        alert('after-start', '2026-12-09T10:00:05.501Z'),
+        alert('just-before', '2026-12-09T10:00:05.499Z'),
         // A second-precision timestamp, as an API might send it.
         alert('same-second-no-ms', '2026-12-09T10:00:05Z'),
-        alert('previous-second', '2026-12-09T10:00:04.900Z'),
       ],
     )
-    expect(eventIds(notes)).toEqual(['o:same-second-no-ms', 'o:same-second'])
+    expect(eventIds(notes)).toEqual(['o:at-start', 'o:after-start'])
   } finally {
     vi.useRealTimers()
   }

@@ -497,4 +497,23 @@ describe('events/stream standard headers', () => {
     })
     expect(sentinel.json()).toMatchObject({ error: { code: -32_023 } })
   })
+
+  test('requires Mcp-Name on a 2025-era events/stream too', async () => {
+    const legacy = (headers?: Record<string, string>) =>
+      postJson(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'events/stream',
+          params: streamParams,
+        },
+        { 'mcp-protocol-version': LEGACY_PROTOCOL_VERSION, ...headers },
+      )
+    expect(parseSseData((await legacy()).text())).toMatchObject({
+      error: { code: -32_020 },
+    })
+    expect(
+      parseSseData((await legacy({ 'mcp-name': 'no.such.event' })).text()),
+    ).toMatchObject({ error: { code: -32_023 } })
+  })
 })
