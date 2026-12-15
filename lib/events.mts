@@ -638,22 +638,19 @@ export function mcpNameRejection(
  *   the overlap) and never emits one created before the stream started, unless
  *   the client resumed from a cursor. One created at or after the start instant
  *   fires.
- * - `socket.patch.available` first fetches every currently patchable alert as the
- *   baseline, then asks for patchable alerts updated since the previous poll,
- *   which also catches an existing alert that just gained a patch. A baseline
- *   alert updated after the stream started fires too, so a patch that lands
- *   while the baseline is in flight is not lost. With `repo_slug`, `patches`
- *   lists only that repo's locations, and an alert with none there does not
- *   fire.
+ * - `socket.patch.available` asks for patchable alerts updated since the previous
+ *   poll, which catches an existing alert that just gained a patch, and fires
+ *   one updated after the stream started. With `repo_slug`, `patches` lists
+ *   only that repo's locations, and an alert with none there does not fire.
  * - A resume with `maxAgeMs` never replays anything older than that, and reports
  *   `truncated: true` on `active` when the cursor was older.
  * - The cursor carries the original watch start, so a resume applies the same
  *   start-instant rule and never fires an alert that predates the watch.
- * - `active` is sent once the first poll answers (or after one heartbeat interval
- *   if it is slow). A first poll the API refuses fails the request itself:
- *   401/403 with -32024, another permanent 4xx with -32602. Later, a 401/403 or
- *   permanent 4xx sends `terminated`; a timeout, 408, 429, 5xx or network error
- *   sends a recoverable `error` and retries the same window.
+ * - `active` is sent once the first poll succeeds; until then nothing is sent. A
+ *   first poll that fails fails the request itself: 401/403 with -32024,
+ *   another permanent 4xx with -32602, anything else with -32603. Later, a
+ *   401/403 or permanent 4xx sends `terminated`; a timeout, 408, 429, 5xx or
+ *   network error sends a recoverable `error` and retries the same window.
  *
  * A poll with more than MAX_PAGES pages finishes over several ticks: each one
  * continues from the page cursor with the same time window, and the stream
@@ -705,7 +702,6 @@ export async function streamAlerts(
     : (resumedFrom?.highWater ?? startedAt)
   const cursorOf = () =>
     watchStart === undefined ? highWater : encodeCursor(highWater, watchStart)
-  let needsBaseline = patchEvent && !resumedFrom
   const seen = new Set<string>()
   // A poll that has more pages: its window, start time and page cursor.
   let pending: {
@@ -714,8 +710,11 @@ export async function streamAlerts(
     page: string
   } | null = null
 
+  // `active` goes out only after the first poll succeeds, so a watch the API
+  // refuses fails the request itself. Nothing is sent after `terminated`.
   let activated = false
-  const notify = async (method: string, body: Record<string, unknown>) => {
+  let closed = false
+  const activate = async () => {
     if (!activated) {
       activated = true
       logger.info({ event: params.name }, 'events stream opened')
@@ -725,7 +724,11 @@ export async function streamAlerts(
         heartbeatMs: opts.heartbeatMs,
       })
     }
-    await send(method, body)
+  }
+  const notify = async (method: string, body: Record<string, unknown>) => {
+    if (activated && !closed) {
+      await send(method, body)
+    }
   }
 
   // An alert that predates the watch never fires: created before its start
@@ -751,11 +754,7 @@ export async function streamAlerts(
       query = {
         ...params.arguments,
         patchOnly: patchEvent,
-        ...(needsBaseline
-          ? {}
-          : patchEvent
-            ? { updatedSince: since }
-            : { createdSince: since }),
+        ...(patchEvent ? { updatedSince: since } : { createdSince: since }),
       }
     }
     // A long poll must not starve heartbeats: clients drop a quiet stream.
@@ -779,10 +778,10 @@ export async function streamAlerts(
         status >= 400 && status < 500 && status !== 408 && status !== 429
       const code = denied ? FORBIDDEN : permanent ? INVALID_PARAMS : -32_603
       const reason = (error as Error).message
-      if (!activated && (denied || permanent)) {
+      if (!activated) {
         throw new ProtocolError(
           code,
-          `The alerts API refused the watch: ${reason}`,
+          `The alerts API did not answer the watch: ${reason}`,
         )
       }
       const payload = {
@@ -790,6 +789,7 @@ export async function streamAlerts(
       }
       if (denied || permanent) {
         await notify('terminated', payload)
+        closed = true
         return 'closed'
       }
       // Keep `pending` and `highWater`: the next tick retries the same window.
@@ -798,12 +798,17 @@ export async function streamAlerts(
     } finally {
       clearInterval(beat)
     }
+    await activate()
     // One poll can return the same id twice, for example when results shift
-    // between pages: keep the newest copy.
+    // between pages: keep the newest copy, ranked by its last update.
+    const rank = (alert: Alert) => {
+      const ms = timeMs(alert, 'updatedAt')
+      return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms
+    }
     const newest = new Map<string, Alert>()
     for (const alert of batch.alerts) {
       const kept = newest.get(alert.id)
-      if (!kept || timeMs(alert, timeField) > timeMs(kept, timeField)) {
+      if (!kept || rank(alert) > rank(kept)) {
         newest.set(alert.id, alert)
       }
     }
@@ -849,7 +854,6 @@ export async function streamAlerts(
       return 'more'
     }
     pending = null
-    needsBaseline = false
     highWater = pollStart
     await notify('heartbeat', { cursor: cursorOf() })
     return 'done'

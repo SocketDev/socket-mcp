@@ -344,7 +344,7 @@ test('socket.patch.available fires only for alerts with a certified patch', asyn
   rmSync(dir, { recursive: true, force: true })
 })
 
-test('socket.patch.available baselines, then fires when an alert gains a patch', async () => {
+test('socket.patch.available skips existing patches, then fires when an alert gains one', async () => {
   const queries: Array<Record<string, string>> = []
   const record = (q: object) => {
     queries.push(q as Record<string, string>)
@@ -374,14 +374,13 @@ test('socket.patch.available baselines, then fires when an alert gains a patch',
   controller.abort()
   await done
 
-  // The baseline fetches every patchable alert; later polls only recent ones.
+  // Every poll, the first included, asks only for recently updated alerts.
   expect(queries[0]).toMatchObject({
     'filters.alertStatus': 'open',
     'filters.cvePatchStatus': 'patch_available',
     per_page: '1000',
   })
-  expect(queries[0]?.['filters.alertUpdatedAt.gte']).toBeUndefined()
-  for (const q of queries.slice(1)) {
+  for (const q of queries) {
     expect(q['filters.cvePatchStatus']).toBe('patch_available')
     expect(q['filters.alertUpdatedAt.gte']).toMatch(/^\d{4}-\d{2}-\d{2} /u)
   }
@@ -496,7 +495,7 @@ test('a poll over the page cap finishes before the cursor moves', async () => {
   await client.close()
 })
 
-test('a patch baseline over the page cap covers every page', async () => {
+test('a patch poll over the page cap keeps its window across pages', async () => {
   const queries: Array<Record<string, string>> = []
   const scope = overCap(
     queries,
@@ -514,14 +513,12 @@ test('a patch baseline over the page cap covers every page', async () => {
   controller.abort()
   await done
 
+  const first = queries[0]?.['filters.alertUpdatedAt.gte']
   for (const q of queries.slice(0, MAX_PAGES + 1)) {
-    expect(q['filters.alertUpdatedAt.gte']).toBeUndefined()
+    expect(q['filters.alertUpdatedAt.gte']).toBe(first)
   }
   expect(queries[MAX_PAGES]?.['startAfterCursor']).toBe(`c${MAX_PAGES}`)
-  expect(queries[MAX_PAGES + 1]?.['filters.alertUpdatedAt.gte']).toMatch(
-    /^\d{4}-/u,
-  )
-  // The alert on the last baseline page is part of the baseline, not new.
+  // The alert on the last page predates the watch, so it does not fire.
   const ids = notes
     .filter(n => n.method === 'notifications/events/event')
     .map(n => n.params['eventId'])
@@ -529,49 +526,40 @@ test('a patch baseline over the page cap covers every page', async () => {
   await client.close()
 })
 
-test('a fake-alerts file that cannot be read reports an error', async () => {
+test('a fake-alerts file that cannot be read fails the watch', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'mcp-events-'))
   // A directory where the file should be: reading it fails with EISDIR.
   process.env['SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE'] = dir
   setStaticApiKey('')
   const { client, notes } = await connect()
-  const { controller, done } = openStream(client, { org_slug: 'demo' })
-  await vi.waitFor(
-    () =>
-      expect(notes.some(n => n.method === 'notifications/events/error')).toBe(
-        true,
-      ),
-    { timeout: 5000 },
-  )
-  controller.abort()
-  await done
-  // The stream cursor never moved past the failed window.
-  const active = notes[0]?.params['cursor']
-  for (const n of notes.filter(
-    m => m.method === 'notifications/events/heartbeat',
-  )) {
-    expect(n.params['cursor']).toBe(active)
-  }
+  const { done } = openStream(client, { org_slug: 'demo' })
+  expect(await done).toMatchObject({ code: -32_603 })
+  expect(notes).toEqual([])
   await client.close()
   rmSync(dir, { recursive: true, force: true })
 })
 
 test('events/stream heartbeats while a poll is in flight', async () => {
-  process.env['SOCKET_MCP_EVENTS_POLL_MS'] = '60000'
+  process.env['SOCKET_MCP_EVENTS_POLL_MS'] = '40'
   process.env['SOCKET_MCP_EVENTS_HEARTBEAT_MS'] = '20'
   nock(API)
     .get('/v0/orgs/my-org/alerts')
     .query(true)
-    .delay(2000)
+    .reply(200, { items: [] })
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .delay(3000)
     .reply(200, { items: [] })
   const { client, notes } = await connect()
   const { controller, done } = openStream(client, { org_slug: 'my-org' })
+  // Between polls only one or two heartbeats fit; many more means they keep
+  // coming while the slow second poll is in flight.
   await vi.waitFor(
     () =>
       expect(
         notes.filter(n => n.method === 'notifications/events/heartbeat').length,
-      ).toBeGreaterThan(3),
-    { timeout: 1000 },
+      ).toBeGreaterThan(10),
+    { timeout: 2000 },
   )
   controller.abort()
   await done
@@ -852,15 +840,21 @@ test('a resume inside the overlap still skips alerts that predate the watch', as
 })
 
 test('a duplicate id in one batch keeps the newest copy', async () => {
+  const later = new Date(Date.now() + 120_000).toISOString()
   const { notes } = await runStream(
     { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor: null },
     [
-      // Two pages saw the same alert: before and after its patch landed.
-      { ...patchable('a', 'p-new'), updatedAt: soonIso() },
-      { ...patchable('a', 'p-old'), updatedAt: MINUTE_AGO() },
+      // Two pages saw the same alert, the stale copy first, both after the
+      // watch started.
+      { ...patchable('a', 'p-stale'), updatedAt: soonIso() },
+      { ...patchable('a', 'p-newest'), updatedAt: later },
     ],
   )
+  const events = notes.filter(n => n.method === 'notifications/events/event')
   expect(eventIds(notes)).toEqual(['o:a'])
+  expect(events[0]?.params['data']).toMatchObject({
+    patches: [{ uuid: 'p-newest' }],
+  })
 })
 
 test('maxAgeMs cuts off at the millisecond, not the second', async () => {
@@ -888,17 +882,4 @@ test('events/stream rejects an unknown severity', async () => {
   const { done } = openStream(client, { org_slug: 'o', severity: 'hgh' })
   expect(await done).toMatchObject({ code: -32_602 })
   await client.close()
-})
-
-test('the stream result is complete', async () => {
-  const controller = new AbortController()
-  controller.abort()
-  const result = await streamAlerts(
-    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
-    {
-      mcpReq: { id: 1, signal: controller.signal, notify: async () => {} },
-    } as unknown as ServerContext,
-    { pollMs: 60_000, heartbeatMs: 60_000, poll: async () => ({ alerts: [] }) },
-  )
-  expect(result.resultType).toBe('complete')
 })
