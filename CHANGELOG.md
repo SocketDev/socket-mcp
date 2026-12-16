@@ -7,14 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.8.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.8.0) - 2026-12-16
 
-- fix(depscore): name each requested package Socket did not find (#272) (f3447a7)
-- feat: report MCP tool outcomes to hosting processes (#266) (16535c6)
-- fix(depscore): poll for packages not yet scanned (SURF-2362) (#265) (1b8bca1)
-- fix(organizations): send the access token as Bearer auth (SURF-2403) (#268) (08bf547)
-- fix(threat_feed): use startAfterCursor instead of deprecated page_cursor (SURF-2363) (#264) (3782773)
-- fix(depscore): handle validateRequiredByType errors (DEPSCAN-4P0N) (#262) (bea8bcc)
-- fix(oauth): SSRF-harden issuer discovery and introspection requests (SEC-976) (#260) (4c3e93f)
-- fix(http)!: bind local HTTP mode to 127.0.0.1 by default (SEC-974) (#261) (820f89b)
+> **⚠ BREAKING: `--http` listens on `127.0.0.1` by default.** It used to bind every IPv4 and IPv6 interface. A self-hosted HTTP server that other machines must reach, such as one in a container, now needs `--host 0.0.0.0` or `MCP_HOST=0.0.0.0`. Local stdio is unchanged (#261).
+
+### Features
+
+- **`http`** — report tool outcomes to a hosting process over Node IPC, opted in with `SOCKET_MCP_TOOL_COMPLETION_IPC=1`, so a host can tell a failed tool result inside HTTP 200 from a successful one (#266) (16535c6)
+
+### Fixes
+
+- **`http`** — **BREAKING:** bind local HTTP mode to `127.0.0.1` by default, with a new `--host <address>` flag that takes precedence over `MCP_HOST` and a warning on a non-loopback bind (SEC-974) (#261) (820f89b)
+- **`oauth`** — SSRF-harden issuer discovery and token introspection requests (SEC-976) (#260) (4c3e93f)
+- **`depscore`** — poll for packages Socket has not scanned yet instead of reporting them missing (SURF-2362) (#265) (1b8bca1)
+- **`depscore`** — name each requested package Socket did not find (#272) (f3447a7)
+- **`depscore`** — handle `validateRequiredByType` errors (DEPSCAN-4P0N) (#262) (bea8bcc)
+- **`organizations`** — send the access token as Bearer auth (SURF-2403) (#268) (08bf547)
+- **`threat_feed`** — page with `startAfterCursor` instead of the deprecated `page_cursor` (SURF-2363) (#264) (3782773)
+- **`deps`** — update the Socket SDK to 4.5.0, which keeps SDK debug logs off the stdio stream (#273) (1ea123d)
 
 ## [0.7.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.7.0) - 2026-12-01
 
