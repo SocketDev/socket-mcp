@@ -352,8 +352,14 @@ export const socketAlertSource: AlertSource = async (
       },
     })
     const record = isPlainObject(body) ? body : {}
-    const items = record['items'] ?? record['results'] ?? []
-    alerts.push(...toAlerts(Array.isArray(items) ? items : []))
+    const items = record['items'] ?? record['results']
+    // A success without an alert list is not an empty poll: treating it as one
+    // would move the cursor past alerts never delivered. Fail it, so the
+    // stream retries the same window.
+    if (!Array.isArray(items)) {
+      throw new Error('The alerts API response is missing an alert list')
+    }
+    alerts.push(...toAlerts(items))
     const next = record['endCursor']
     if (typeof next !== 'string' || !next) {
       return { alerts }

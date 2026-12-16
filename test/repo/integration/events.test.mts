@@ -919,3 +919,41 @@ test('a cancel during the first poll sends nothing', async () => {
   )
   expect(sent).toEqual([])
 })
+
+test('a malformed alerts response retries the same window, then delivers', async () => {
+  const windows: string[] = []
+  const record = (q: object) => {
+    windows.push(
+      String((q as Record<string, string>)['filters.alertCreatedAt.gte']),
+    )
+    return true
+  }
+  const fresh = alert('after-retry', soonIso())
+  nock(API)
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .reply(200, { items: [] })
+    .get('/v0/orgs/my-org/alerts')
+    .query(record)
+    .reply(200, { unexpected: true })
+    .get('/v0/orgs/my-org/alerts')
+    .query(record)
+    .reply(200, { items: [fresh] })
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(client, { org_slug: 'my-org' })
+  await vi.waitFor(
+    () =>
+      expect(notes.some(n => n.method === 'notifications/events/event')).toBe(
+        true,
+      ),
+    { timeout: 5000 },
+  )
+  controller.abort()
+  await done
+  const methods = notes.map(n => n.method.replace('notifications/events/', ''))
+  expect(methods.indexOf('error')).toBeGreaterThan(0)
+  expect(methods.indexOf('event')).toBeGreaterThan(methods.indexOf('error'))
+  expect(windows).toHaveLength(2)
+  expect(windows[1]).toBe(windows[0])
+  await client.close()
+})
