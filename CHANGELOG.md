@@ -5,6 +5,17 @@ All notable changes to `@socketsecurity/mcp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.8.0) - 2026-12-16
+
+- fix(depscore): name each requested package Socket did not find (#272) (f3447a7)
+- feat: report MCP tool outcomes to hosting processes (#266) (16535c6)
+- fix(depscore): poll for packages not yet scanned (SURF-2362) (#265) (1b8bca1)
+- fix(organizations): send the access token as Bearer auth (SURF-2403) (#268) (08bf547)
+- fix(threat_feed): use startAfterCursor instead of deprecated page_cursor (SURF-2363) (#264) (3782773)
+- fix(depscore): handle validateRequiredByType errors (DEPSCAN-4P0N) (#262) (bea8bcc)
+- fix(oauth): SSRF-harden issuer discovery and introspection requests (SEC-976) (#260) (4c3e93f)
+- fix(http)!: bind local HTTP mode to 127.0.0.1 by default (SEC-974) (#261) (820f89b)
+
 ## [0.7.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.7.0) - 2026-12-01
 
 > **⚠ BREAKING: sign-in is required for every tool.** There is no anonymous use of the hosted server or of a self-hosted HTTP server. Every request needs the caller's own OAuth access token or Socket API token, and a request without one gets `401`. The hosted server must run with OAuth enabled (`SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET`) so clients can sign in from the `WWW-Authenticate` challenge. Local stdio is unchanged. The README and `docs/service.md` describe the sign-in flow, the scopes to request, and how each client steps up (#250, #254, #258).
