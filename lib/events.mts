@@ -357,7 +357,9 @@ export const socketAlertSource: AlertSource = async (
     // would move the cursor past alerts never delivered. Fail it, so the
     // stream retries the same window.
     if (!Array.isArray(items)) {
-      throw new Error('The alerts API response is missing an alert list')
+      throw new Error(
+        'The Socket Alerts API did not return an alert list. Retry if the watch did not start.',
+      )
     }
     alerts.push(...toAlerts(items))
     const next = record['endCursor']
