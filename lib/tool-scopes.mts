@@ -46,6 +46,12 @@ export function getToolCallNames(body: unknown): string[] {
   return names
 }
 
+// Non-tool methods that read through a tool's upstream endpoint: an events
+// stream polls the alerts list with the caller's token.
+const METHOD_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['events/stream', ['alerts:list']],
+])
+
 // The scopes a body's tool calls need, limited to `enforcedScopes` (the scopes
 // this resource advertises). A deployment that advertises no scopes enforces
 // none, so its tokens keep working whatever they carry. Unknown tool names
@@ -57,6 +63,14 @@ export function getRequiredToolScopes(
   const required = new Set<string>()
   for (const name of getToolCallNames(body)) {
     for (const scope of TOOL_REQUIRED_SCOPES.get(name) ?? []) {
+      required.add(scope)
+    }
+  }
+  for (const message of Array.isArray(body) ? body : [body]) {
+    const method = isPlainObject(message) ? message['method'] : undefined
+    for (const scope of typeof method === 'string'
+      ? (METHOD_REQUIRED_SCOPES.get(method) ?? [])
+      : []) {
       required.add(scope)
     }
   }

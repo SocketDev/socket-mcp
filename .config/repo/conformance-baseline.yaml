@@ -3,8 +3,8 @@
 #
 # The CLI exits 1 on a failure that is not listed here (a regression) and on a
 # listed scenario that now passes (a stale entry: delete it). Every entry has a
-# one-line reason. socket-mcp advertises only the `tools` capability, and the
-# tools-call-* scenarios call fixture tools (test_image_content, ...) that only
+# one-line reason. socket-mcp advertises the `tools` capability, and
+# `resources` only to serve its MCP Skills files; the tools-call-* scenarios call fixture tools (test_image_content, ...) that only
 # the suite's reference server defines.
 server:
   # No `logging` capability: logging/setLevel answers -32601.
@@ -31,17 +31,15 @@ server:
   - elicitation-sep1034-defaults
   # Fixture tool for SEP-1330 elicitation enums does not exist; no elicitation.
   - elicitation-sep1330-enums
-  # No `resources` capability: resources/list answers -32601.
-  - resources-list
-  # No `resources` capability: resources/read answers -32601.
+  # Fixture text resource does not exist; only skill:// files are served.
   - resources-read-text
-  # No `resources` capability: resources/read answers -32601.
+  # Fixture binary resource does not exist; only skill:// files are served.
   - resources-read-binary
-  # No `resources` capability: resources/templates/list answers -32601.
+  # No resource templates: resources/templates/list answers -32601.
   - resources-templates-read
-  # No `resources` capability: resources/subscribe answers -32601.
+  # No resource subscriptions: resources/subscribe answers -32601.
   - resources-subscribe
-  # No `resources` capability: resources/unsubscribe answers -32601.
+  # No resource subscriptions: resources/unsubscribe answers -32601.
   - resources-unsubscribe
   # No `prompts` capability: prompts/list answers -32601.
   - prompts-list
