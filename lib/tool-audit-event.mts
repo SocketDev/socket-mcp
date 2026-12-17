@@ -1,3 +1,5 @@
+import { parseClientFamily, parseClientIdFamily } from './client-family.mts'
+import type { ClientFamily } from './client-family.mts'
 import { sanitizeToolArguments } from './tool-audit-sanitizer.mts'
 import type { SanitizedToolArguments } from './tool-audit-sanitizer.mts'
 import type { JsonValue } from './tool-types.mts'
@@ -5,10 +7,12 @@ import type { JsonValue } from './tool-types.mts'
 export const TOOL_AUDIT_LIMITS: Readonly<{
   eventBytes: number
   idBytes: number
+  clientFieldBytes: number
   resourceFieldBytes: number
   resources: number
   toolBytes: number
 }> = Object.freeze({
+  clientFieldBytes: 64,
   eventBytes: 16 * 1024,
   idBytes: 128,
   resourceFieldBytes: 256,
@@ -17,6 +21,7 @@ export const TOOL_AUDIT_LIMITS: Readonly<{
 })
 
 const {
+  clientFieldBytes: MAX_CLIENT_FIELD_BYTES,
   resources: MAX_RESOURCE_COUNT,
   resourceFieldBytes: MAX_RESOURCE_FIELD_BYTES,
   eventBytes: MAX_EVENT_BYTES,
@@ -44,6 +49,7 @@ export function buildToolAuditEvent(
   argumentsValue: unknown,
   options?:
     | {
+        readonly client?: ToolAuditClientInput | undefined
         readonly inputValidated?: boolean | undefined
         readonly requestId?: string | number | undefined
       }
@@ -74,6 +80,7 @@ export function buildToolAuditEvent(
       safeOptions.inputValidated,
   })
   const requestId = normalizeRequestId(safeOptions.requestId)
+  const client = normalizeClient(safeOptions.client)
   const event: ToolAuditEventV1 = Object.setPrototypeOf(
     {
       event: 'socket.mcp.tool_call',
@@ -82,6 +89,7 @@ export function buildToolAuditEvent(
       ...(requestId.value === undefined ? {} : { requestId: requestId.value }),
       timestamp: normalizeTimestamp(timestamp),
       identity: normalizeIdentity(identity),
+      ...(client === undefined ? {} : { client }),
       tool: boundedTool.value,
       outcome,
       resources: extracted.resources,
@@ -237,6 +245,66 @@ export function extractToolAuditResources(
   return accumulator
 }
 
+/**
+ * Who called the tool, as far as the request says. `family` is one of a fixed
+ * set (see `parseClientFamily`) and is the only field meant for grouping.
+ * `name` and `version` are the client's own words, kept short and for
+ * reading individual events, never for a metrics label.
+ */
+export interface ToolAuditClient {
+  readonly family: ClientFamily
+  readonly name?: string | undefined
+  readonly version?: string | undefined
+}
+
+export interface ToolAuditClientInput {
+  // The OAuth `client_id` (a CIMD URL for hosted clients), when there is one.
+  readonly clientId?: string | undefined
+  readonly name?: string | undefined
+  readonly userAgent?: string | undefined
+  readonly version?: string | undefined
+}
+
+export function normalizeClient(
+  input: ToolAuditClientInput | undefined,
+): ToolAuditClient | undefined {
+  if (input === undefined) {
+    return undefined
+  }
+  const name = cleanClientField(input.name)
+  const version = cleanClientField(input.version)
+  let family = parseClientFamily(input.name, input.userAgent)
+  // Stateless traffic never announces a name, but its OAuth `client_id` can
+  // still say who it is (Claude.ai, Hermes, Devin). It only fills in a family
+  // the name and User-Agent could not, and is never recorded itself.
+  if (family === 'other' || family === 'unknown') {
+    family = parseClientIdFamily(input.clientId) ?? family
+  }
+  return Object.setPrototypeOf(
+    {
+      family,
+      ...(name === undefined ? {} : { name }),
+      ...(version === undefined ? {} : { version }),
+    },
+    null,
+  )
+}
+
+// Reduce a client-reported string to `[a-z0-9._-]`. Control, bidi and
+// zero-width characters all fall outside it, so none can reach a log line or
+// a label; the result is ASCII, so the length cap is also a byte cap.
+function cleanClientField(value: string | undefined): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  const text = value
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/gu, '-')
+    .slice(0, MAX_CLIENT_FIELD_BYTES)
+    .replace(/^[-.]+|[-.]+$/gu, '')
+  return text.length === 0 ? undefined : text
+}
+
 export type ToolAuditOutcome =
   | 'success'
   | 'failure'
@@ -276,6 +344,7 @@ export interface ToolAuditEventV1 {
   readonly requestId?: string | number | undefined
   readonly timestamp: string
   readonly identity: ToolAuditIdentity
+  readonly client?: ToolAuditClient | undefined
   readonly tool: string
   readonly outcome: ToolAuditOutcome
   readonly resources: readonly ToolAuditResource[]

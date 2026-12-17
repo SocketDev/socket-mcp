@@ -749,3 +749,81 @@ describe('tool audit v1 event builder', () => {
     ).toBeLessThanOrEqual(16 * 1024)
   })
 })
+
+describe('tool audit client', () => {
+  const build = (client?: Parameters<typeof buildToolAuditEvent>[6]) =>
+    buildToolAuditEvent(
+      'event',
+      '2026-10-11T12:00:00.000Z',
+      { kind: 'anonymous' },
+      'depscore',
+      'success',
+      {},
+      client,
+    )
+
+  test('omits the client when the request carried none', () => {
+    expect(build()).not.toHaveProperty('client')
+  })
+
+  test('records the family with the client name and version', () => {
+    const event = build({
+      client: { name: 'claude-code', version: '2.1.0', userAgent: 'x/1' },
+    })
+    expect(event.client).toEqual({
+      family: 'claude-code',
+      name: 'claude-code',
+      version: '2.1.0',
+    })
+  })
+
+  test('falls back to the user agent and marks an empty client unknown', () => {
+    expect(build({ client: { userAgent: 'Cursor/1.2' } }).client).toEqual({
+      family: 'cursor',
+    })
+    expect(build({ client: {} }).client).toEqual({ family: 'unknown' })
+  })
+
+  test('reduces the free-form fields to a safe alphabet and bounds them', () => {
+    const event = build({
+      client: {
+        name: `evil\r\nclient${'x'.repeat(500)}`,
+        version: '1\u0000.0',
+      },
+    })
+    expect(event.client?.name).toHaveLength(64)
+    expect(event.client?.name).toMatch(/^[a-z0-9._-]+$/u)
+    expect(event.client?.name).toMatch(/^evil-client/u)
+    expect(event.client?.version).toBe('1-.0')
+    expect(event.client?.family).toBe('other')
+  })
+
+  test('drops bidi and zero-width characters', () => {
+    const event = build({
+      client: { name: 'cur\u202esor\u200b', version: '1\u200b.2' },
+    })
+    expect(event.client?.name).toBe('cur-sor')
+    expect(event.client?.version).toBe('1-.2')
+  })
+
+  test('uses the OAuth client_id only to fill in a missing family', () => {
+    const cimd = 'https://hermes.example.com/oauth/client.json'
+    expect(build({ client: { clientId: cimd } }).client).toEqual({
+      family: 'hermes',
+    })
+    expect(
+      build({
+        client: { clientId: 'https://claude.ai/oauth/mcp-client-metadata' },
+      }).client,
+    ).toEqual({ family: 'claude-ai' })
+    expect(build({ client: { clientId: 'socket-api-key' } }).client).toEqual({
+      family: 'unknown',
+    })
+    expect(
+      build({ client: { name: 'codex', clientId: cimd } }).client?.family,
+    ).toBe('codex')
+    expect(
+      build({ client: { name: 'codex', clientId: cimd } }).client,
+    ).not.toHaveProperty('clientId')
+  })
+})

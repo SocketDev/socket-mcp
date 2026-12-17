@@ -19,6 +19,7 @@ import { registerEventHandlers } from './events.mts'
 import { isOauthEnabled } from './oauth-config.mts'
 import { registerSkillHandlers } from './skills.mts'
 import { buildToolAuditEvent } from './tool-audit-event.mts'
+import type { ToolAuditClientInput } from './tool-audit-event.mts'
 import type {
   ToolAuditEventV1,
   ToolAuditIdentity,
@@ -152,6 +153,7 @@ export function createConfiguredServer(
     args: unknown,
     options?:
       | {
+          readonly client?: ToolAuditClientInput | undefined
           readonly inputValidated?: boolean | undefined
           readonly requestId?: string | number | undefined
         }
@@ -206,9 +208,16 @@ export function createConfiguredServer(
   server.setRequestHandler('tools/call', (request, ctx) => {
     const { name } = request.params
     const tool = specsByName.has(name) ? name : 'unknown'
-    const clientInfo = readEnvelopeClientInfo(ctx)
+    // A 2026-07-28 request carries its client in the envelope. A long-lived
+    // server (stdio) keeps the one its `initialize` announced instead.
+    const clientInfo = readEnvelopeClientInfo(ctx) ?? server.getClientVersion()
     const clientUserAgent =
       requestContext?.requestInfo?.headers.get('user-agent') ?? undefined
+    const auditClient = toAuditClientInput(
+      clientInfo,
+      clientUserAgent,
+      ctx.http?.authInfo?.clientId,
+    )
     let outcome: ToolAuditOutcome = 'failure'
     return traceToolCall(
       {
@@ -245,7 +254,7 @@ export function createConfiguredServer(
             name,
             outcome,
             args,
-            { requestId },
+            { client: auditClient, requestId },
           )
           return errorResult(`Unknown tool: ${name}`)
         }
@@ -258,7 +267,7 @@ export function createConfiguredServer(
             name,
             outcome,
             args,
-            { requestId },
+            { client: auditClient, requestId },
           )
           return errorResult(formatToolValidationFailure(validation))
         }
@@ -269,7 +278,7 @@ export function createConfiguredServer(
           name,
           'failure',
           args,
-          { inputValidated, requestId },
+          { client: auditClient, inputValidated, requestId },
         )
         // Every tool needs the caller's own token. There is no anonymous
         // path: without one, no handler runs and nothing reaches upstream.
@@ -301,7 +310,7 @@ export function createConfiguredServer(
               name,
               outcome,
               {},
-              { requestId },
+              { client: auditClient, requestId },
             )
           if (snapshot === undefined) {
             reportToolAuditFailure('mcp audit event construction failed\n')
@@ -437,6 +446,30 @@ export function readEnvelopeClientInfo(ctx: ServerContext): unknown {
   return typeof envelope === 'object' && envelope !== null
     ? Reflect.get(envelope, CLIENT_INFO_META_KEY)
     : undefined
+}
+
+// The client a tool call names, for the audit event: the envelope's
+// clientInfo name and version when it carries them, and the request's
+// User-Agent. `buildToolAuditEvent` buckets and bounds both.
+function toAuditClientInput(
+  clientInfo: unknown,
+  userAgent: string | undefined,
+  clientId: string | undefined,
+): ToolAuditClientInput {
+  const name =
+    typeof clientInfo === 'object' && clientInfo !== null
+      ? Reflect.get(clientInfo, 'name')
+      : undefined
+  const version =
+    typeof clientInfo === 'object' && clientInfo !== null
+      ? Reflect.get(clientInfo, 'version')
+      : undefined
+  return {
+    clientId,
+    name: typeof name === 'string' ? name : undefined,
+    userAgent,
+    version: typeof version === 'string' ? version : undefined,
+  }
 }
 
 export function reportToolAuditFailure(message: string): void {

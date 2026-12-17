@@ -101,6 +101,13 @@ function assertValidEvent(event: Record<string, unknown>): void {
     version: 1,
     identity: { kind: 'operator' },
   })
+  // The client the MCP session announced reaches the event, bucketed into
+  // the fixed family list (the test client is not a known one, so `other`).
+  expect(event['client']).toMatchObject({
+    family: 'other',
+    name: 'stdio-audit-test',
+    version: '1.0.0',
+  })
   expect(typeof event['eventId']).toBe('string')
   expect(event['eventId']).not.toBe(event['requestId'])
   expect(
