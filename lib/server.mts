@@ -20,7 +20,7 @@ import { readClientSource } from './client-source.mts'
 import type { ClientSource } from './client-source.mts'
 import { isOauthEnabled } from './oauth-config.mts'
 import { registerSkillHandlers } from './skills.mts'
-import { buildToolAuditEvent } from './tool-audit-event.mts'
+import { buildToolAuditEvent, normalizeClient } from './tool-audit-event.mts'
 import type { ToolAuditClientInput } from './tool-audit-event.mts'
 import type {
   ToolAuditEventV1,
@@ -355,6 +355,7 @@ export function createConfiguredServer(
         emitToolCompletionEvent(
           buildToolCompletionEvent({
             cause: resolveFailureCause(threw, handlerResult),
+            client: normalizeClient(auditClient),
             credential: resolveToolCompletionCredential(
               transport,
               ctx.http?.authInfo?.token,

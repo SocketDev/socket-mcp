@@ -258,11 +258,13 @@ A hosting process can count tool outcomes without parsing responses. When the se
   "cause": "upstream_5xx",
   "credential": "oauth",
   "traffic": "user",
+  "family": "claude-code",
+  "source": "cursor",
   "durationMs": 412
 }
 ```
 
-`tool` is a registered tool name or `other`. `outcome` is `success`, `failure`, `denied`, `invalid` or `unknown`, so a tool error returned inside an HTTP 200 is visible. `cause` is `none` or the failure cause error reporting uses. `credential` is `api_key`, `oauth`, `operator` (stdio) or `none`. `traffic` is `probe` only when the request carried `X-Socket-MCP-Traffic: probe`, which a host must strip from public requests and set only for its own synthetic checks; any other value reads as `user`. The message never carries arguments, results, tokens or identity hashes. Without the channel or the variable nothing is sent, and a failed send never affects the call.
+`tool` is a registered tool name or `other`. `outcome` is `success`, `failure`, `denied`, `invalid` or `unknown`, so a tool error returned inside an HTTP 200 is visible. `cause` is `none` or the failure cause error reporting uses. `credential` is `api_key`, `oauth`, `operator` (stdio) or `none`. `traffic` is `probe` only when the request carried `X-Socket-MCP-Traffic: probe`, which a host must strip from public requests and set only for its own synthetic checks; any other value reads as `user`. `family` is the client's family from the same fixed list as the audit event's `client.family` (`claude-code`, `claude-ai`, `cursor` and so on, `other`, or `unknown` when the request named no client), so one classifier serves both. `source` is the plugin the request says it came through, from that same list, or `none` when it carried no marker. Both are bounded, so they are safe as metrics labels; neither is a security signal. The message never carries arguments, results, tokens or identity hashes. Without the channel or the variable nothing is sent, and a failed send never affects the call.
 
 When the OAuth child rejects an active token for a missing or mismatched audience, the same channel carries a version-1 `socket-mcp.oauth.resource_rejected` event. Its `reason` is `missing_audience` or `resource_mismatch`. The event omits the audience and credential.
 
