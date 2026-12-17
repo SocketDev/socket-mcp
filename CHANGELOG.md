@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.9.0) - 2026-12-17
 
-- feat(telemetry): carry the client family and plugin source on tool completion events (#280) (1de769c)
-- feat(telemetry): record which Socket plugin a request came through (#279) (507806c)
-- feat(telemetry): record the calling client in tool audit events (#276) (5440050)
-- feat(telemetry): bucket MCP clients into a fixed set of families (#275) (d75e2ee)
-- feat(events): add MCP Events and Skills for new Socket alerts and certified patches (#245) (22b3d53)
+### Features
+
+- **`skills`** — serve MCP Skills (`io.modelcontextprotocol/skills`) over `skills/list` and `skills/get`, with each skill's `SKILL.md` at `skill://socket/<name>/SKILL.md` through `resources/list` and `resources/read`. Two skills ship: `watch-socket-alerts` and `apply-socket-patch` (SURF-2272) (#245) (22b3d53)
+- **`events`** — serve MCP Events (`io.modelcontextprotocol/events`, Beta) over `events/list` and `events/stream`: `socket.alert.created` for new alerts and `socket.patch.available` for alerts that gain a Socket Certified Patch, scoped by org and optionally repo, package and severity, polled every `SOCKET_MCP_EVENTS_POLL_MS` (default 60 s). Over HTTP, `events/stream` needs an `Mcp-Name` header matching the event name, and on OAuth deployments the `alerts:list` scope (SURF-2271) (#245) (22b3d53)
+- **`telemetry`** — record the calling client in each `socket.mcp.tool_call` audit event: a bounded client family (`claude-code`, `cursor`, `codex`, …, `other`, `unknown`) plus the reported name and version (#275, #276) (d75e2ee, 5440050)
+- **`telemetry`** — record which Socket plugin a request came through, from an `X-Socket-Source` header or `?source=` query parameter, as a bounded `source` and `sourceVersion` on the audit event (#279) (507806c)
+- **`telemetry`** — add the bounded client `family` and plugin `source` to the `socket-mcp.tool_call.completed` IPC event, so a host can build per-agent tool metrics (#280) (1de769c)
 
 ## [0.8.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.8.0) - 2026-12-16
 
