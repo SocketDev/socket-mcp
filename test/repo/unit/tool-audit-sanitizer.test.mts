@@ -784,6 +784,25 @@ describe('tool audit client', () => {
     expect(build({ client: {} }).client).toEqual({ family: 'unknown' })
   })
 
+  test('records the plugin source and its version when present', () => {
+    expect(
+      build({
+        client: {
+          name: 'cursor-vscode',
+          source: { plugin: 'cursor', version: '1.2.0' },
+        },
+      }).client,
+    ).toEqual({
+      family: 'cursor',
+      name: 'cursor-vscode',
+      source: 'cursor',
+      sourceVersion: '1.2.0',
+    })
+    expect(
+      build({ client: { name: 'cursor-vscode' } }).client,
+    ).not.toHaveProperty('source')
+  })
+
   test('reduces the free-form fields to a safe alphabet and bounds them', () => {
     const event = build({
       client: {
