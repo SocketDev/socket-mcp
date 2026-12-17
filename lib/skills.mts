@@ -1,10 +1,12 @@
 /**
- * @file MCP Skills (`io.modelcontextprotocol/skills`, Beta) for the local
- *   stdio and `--http` server. Two skills, each a single `SKILL.md`:
- *   `watch-socket-alerts` turns this server's events into an automation, and
- *   `apply-socket-patch` applies a Socket Certified Patch. The SDK has no
- *   skills support yet, so `skills/list` and `skills/get` are custom handlers,
- *   and each skill's file is served through `resources/read`.
+ * @file MCP Skills (`io.modelcontextprotocol/skills`, Beta) for the local stdio
+ *   and `--http` server. Each skill is a single `SKILL.md`:
+ *   `watch-socket-alerts` turns this server's events into an automation,
+ *   `apply-socket-patch` applies a Socket Certified Patch, and
+ *   `dependency-triage`, `package-audit` and `org-alert-response` are playbooks
+ *   for this server's tools. The SDK has no skills support yet, so
+ *   `skills/list` and `skills/get` are custom handlers, and each skill's file
+ *   is served through `resources/read`.
  */
 import { createHash } from 'node:crypto'
 
@@ -15,6 +17,9 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 export const SKILLS_EXTENSION = 'io.modelcontextprotocol/skills'
 export const WATCH_SKILL_URI = 'skill://socket/watch-socket-alerts/SKILL.md'
 export const PATCH_SKILL_URI = 'skill://socket/apply-socket-patch/SKILL.md'
+export const TRIAGE_SKILL_URI = 'skill://socket/dependency-triage/SKILL.md'
+export const AUDIT_SKILL_URI = 'skill://socket/package-audit/SKILL.md'
+export const ORG_ALERTS_SKILL_URI = 'skill://socket/org-alert-response/SKILL.md'
 
 const INVALID_PARAMS = -32_602
 // Skills only change when socket-mcp ships, so clients may cache them.
@@ -173,6 +178,116 @@ Commit what the CLI reports, together: \`.socket/vendor/\`, the lockfile,
 \`socket-patch vendor --revert\` also works. Reinstall afterwards.
 `
 
+const TRIAGE_DESCRIPTION =
+  "Decide whether a dependency is safe to add or keep, using the depscore tool's five Socket scores and its alerts. Use before adding, upgrading, or approving a package, or when the user asks if a package is safe."
+
+const TRIAGE_BODY = `# Triage a dependency
+
+## When to check
+
+- Before adding a package or bumping it to a new version.
+- When reviewing a diff that changes a manifest or lockfile.
+- When the user asks whether a package is safe, maintained, or licensed for
+  their use.
+
+## Steps
+
+1. Call \`depscore\` once with every package in \`packages\`:
+   \`{ ecosystem, depname, version }\`. \`ecosystem\` defaults to \`npm\`. Use
+   the exact version from the lockfile. \`^\` and \`~\` are stripped, and
+   \`unknown\` lets Socket pick a version that may differ from the installed
+   one.
+2. Read the five scores, each 0 to 100. Lower means riskier.
+
+   | Score | Low means |
+   | --- | --- |
+   | \`supplyChain\` | Malware, install scripts, network or shell access, typosquat signals |
+   | \`vulnerability\` | Known CVEs in this version |
+   | \`quality\` | Code-quality signals, such as unusual or minified code |
+   | \`maintenance\` | Stale or unmaintained package |
+   | \`license\` | Missing, restrictive, or conflicting license |
+
+3. Read the alert reasons. They explain the scores and carry their severity.
+4. Decide:
+   - A critical or high supply-chain alert (malware, typosquat, obfuscated
+     code): don't install it. Say why and offer an alternative.
+   - A vulnerability alert: look for a fixed version and check it with
+     \`depscore\` too. For a CVE that has a Socket Certified Patch, follow the
+     \`apply-socket-patch\` skill.
+   - Low \`maintenance\` or \`license\` alone: tell the user and let them choose.
+   - To see what triggered an alert in the code, follow the \`package-audit\`
+     skill.
+
+A package with no scores is not proven safe. Say that the scores were
+missing.
+`
+
+const AUDIT_DESCRIPTION =
+  "Inspect what a package actually ships without installing it: list its files, grep them, and read the suspicious ones with Socket's package_files, package_file_grep, and package_file_contents tools. Use when the user asks what a package does, or to confirm a depscore alert in the code."
+
+const AUDIT_BODY = `# Audit a package's files
+
+Nothing is installed or run: the files come from Socket.
+
+## Steps
+
+1. Call \`package_files\` with \`ecosystem\` (default \`npm\`), \`depname\`, and
+   an exact \`version\`. Add \`artifactId\` for ecosystems with several
+   artifacts per version (PyPI file, Maven artifact, NuGet asset), and
+   \`platform\` for per-OS builds. The result is a file tree: each entry shows
+   its size and a blob \`hash\`.
+2. Pick files to check: \`package.json\` (or the ecosystem's manifest), install
+   hooks such as \`preinstall\` and \`postinstall\`, entry points, \`setup.py\`,
+   native binaries, and any file that is unusually large or out of place.
+3. Call \`package_file_grep\` with a file's \`hash\` and a JavaScript regex
+   \`pattern\`, before reading the whole file. Useful patterns:
+   - \`child_process|exec\\(|spawn\\(\` for shell access
+   - \`https?://|fetch\\(|XMLHttpRequest|net\\.connect\` for network access
+   - \`eval\\(|new Function|atob\\(|Buffer\\.from\\(\` for hidden code
+   - \`process\\.env|\\.npmrc|\\.ssh|id_rsa\` for credential access
+
+   \`contextLines\` (0 to 5) shows nearby lines, \`caseInsensitive\` ignores
+   case, and \`maxMatches\` caps the result (default 100).
+4. Call \`package_file_contents\` with the \`hash\` to read a file in full. It
+   returns up to 1 MB of text, and only metadata for binary files.
+5. Report what the package does that matters: the file, the line, and why.
+   Quote the code. Don't run any of it.
+`
+
+const ORG_ALERTS_DESCRIPTION =
+  "Review and act on security alerts across a Socket organization: find the org, list its alerts, and check the threat feed, with Socket's organizations, alerts, and threat_feed tools. Use when the user asks what's wrong in their org, which repos are affected, or whether a flagged package is malware."
+
+const ORG_ALERTS_BODY = `# Respond to organization alerts
+
+## Steps
+
+1. Call \`organizations\` to get the \`org_slug\`. If the user belongs to
+   several organizations, ask which one.
+2. Call \`alerts\` with \`org_slug\`. Start narrow: \`status: "open"\` and
+   \`severity: "critical,high"\`. Add filters the user names:
+   - \`repo_slug\`: comma-separated repos. The current project's repo slug is
+     usually the repository name.
+   - \`category\`: subset of
+     \`supplyChainRisk,maintenance,quality,license,vulnerability\`.
+   - \`artifact_type\` (ecosystem), \`artifact_name\` (package), \`alert_type\`.
+
+   Results are paginated: pass the response's \`endCursor\` as \`cursor\` for
+   the next page.
+3. Group the alerts by package and by repo, and lead with supply-chain risk
+   (malware, typosquats) before vulnerabilities.
+4. For a suspected malicious package, call \`threat_feed\` with \`org_slug\`,
+   \`name\`, and \`ecosystem\` (and \`version\` if known). \`filter\` defaults
+   to \`mal\` (malware); \`typ\` is typosquat and \`obf\` is obfuscated code. A
+   match confirms Socket flagged it. Pass \`is_human_reviewed: true\` to keep
+   only reviewed items.
+5. Recommend one action per package: remove a malicious one, upgrade or
+   patch a vulnerable one (see the \`apply-socket-patch\` skill), and use the
+   \`dependency-triage\` skill to vet any replacement.
+
+To be told about new alerts as they appear, follow the
+\`watch-socket-alerts\` skill.
+`
+
 function defineSkill(name: string, description: string, body: string) {
   const uri = `skill://socket/${name}/SKILL.md`
   const text = `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`
@@ -195,6 +310,9 @@ function defineSkill(name: string, description: string, body: string) {
 const SKILLS = [
   defineSkill('watch-socket-alerts', WATCH_DESCRIPTION, WATCH_BODY),
   defineSkill('apply-socket-patch', PATCH_DESCRIPTION, PATCH_BODY),
+  defineSkill('dependency-triage', TRIAGE_DESCRIPTION, TRIAGE_BODY),
+  defineSkill('package-audit', AUDIT_DESCRIPTION, AUDIT_BODY),
+  defineSkill('org-alert-response', ORG_ALERTS_DESCRIPTION, ORG_ALERTS_BODY),
 ]
 
 function uriParams(): StandardSchemaV1<unknown, { uri: string }> {

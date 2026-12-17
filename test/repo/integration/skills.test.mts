@@ -7,10 +7,21 @@ import { expect, test } from 'vitest'
 import { EVENTS_EXTENSION } from '../../../lib/events.mts'
 import { createConfiguredServer } from '../../../lib/server.mts'
 import {
+  AUDIT_SKILL_URI,
+  ORG_ALERTS_SKILL_URI,
   PATCH_SKILL_URI,
   SKILLS_EXTENSION,
+  TRIAGE_SKILL_URI,
   WATCH_SKILL_URI,
 } from '../../../lib/skills.mts'
+
+const SKILL_URIS = [
+  WATCH_SKILL_URI,
+  PATCH_SKILL_URI,
+  TRIAGE_SKILL_URI,
+  AUDIT_SKILL_URI,
+  ORG_ALERTS_SKILL_URI,
+]
 
 const anything: StandardSchemaV1<unknown, Record<string, unknown>> = {
   '~standard': {
@@ -52,10 +63,7 @@ test('skills/list manifests match the bytes resources/read serves', async () => 
     anything,
   )
   const skills = list['skills'] as Array<Record<string, any>>
-  expect(skills.map(skill => skill['uri'])).toEqual([
-    WATCH_SKILL_URI,
-    PATCH_SKILL_URI,
-  ])
+  expect(skills.map(skill => skill['uri'])).toEqual(SKILL_URIS)
   expect(list['ttlMs']).toBeGreaterThan(0)
 
   for (const skill of skills) {
@@ -74,17 +82,19 @@ test('skills/list manifests match the bytes resources/read serves', async () => 
   }
 
   const { resources } = await client.listResources()
-  expect(resources.map(r => r.uri)).toEqual([WATCH_SKILL_URI, PATCH_SKILL_URI])
+  expect(resources.map(r => r.uri)).toEqual(SKILL_URIS)
   await client.close()
 })
 
 test('skills/get returns the skill and rejects unknown uris', async () => {
   const client = await connect()
-  const got = await client.request(
-    { method: 'skills/get', params: { uri: WATCH_SKILL_URI } },
-    anything,
-  )
-  expect((got['skill'] as Record<string, unknown>)['uri']).toBe(WATCH_SKILL_URI)
+  for (const uri of SKILL_URIS) {
+    const got = await client.request(
+      { method: 'skills/get', params: { uri } },
+      anything,
+    )
+    expect((got['skill'] as Record<string, unknown>)['uri']).toBe(uri)
+  }
   await expect(
     client.request(
       { method: 'skills/get', params: { uri: 'skill://socket/nope/SKILL.md' } },
