@@ -5,6 +5,16 @@ All notable changes to `@socketsecurity/mcp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.9.0) - 2026-12-17
+
+### Features
+
+- **`skills`** — serve MCP Skills (`io.modelcontextprotocol/skills`) over `skills/list` and `skills/get`, with each skill's `SKILL.md` at `skill://socket/<name>/SKILL.md` through `resources/list` and `resources/read`. Two skills ship: `watch-socket-alerts` and `apply-socket-patch` (SURF-2272) (#245) (22b3d53)
+- **`events`** — serve MCP Events (`io.modelcontextprotocol/events`, Beta) over `events/list` and `events/stream`: `socket.alert.created` for new alerts and `socket.patch.available` for alerts that gain a Socket Certified Patch, scoped by org and optionally repo, package and severity, polled every `SOCKET_MCP_EVENTS_POLL_MS` (default 60 s). Over HTTP, `events/stream` needs an `Mcp-Name` header matching the event name, and on OAuth deployments the `alerts:list` scope (SURF-2271) (#245) (22b3d53)
+- **`telemetry`** — record the calling client in each `socket.mcp.tool_call` audit event: a bounded client family (`claude-code`, `cursor`, `codex`, …, `other`, `unknown`) plus the reported name and version (#275, #276) (d75e2ee, 5440050)
+- **`telemetry`** — record which Socket plugin a request came through, from an `X-Socket-Source` header or `?source=` query parameter, as a bounded `source` and `sourceVersion` on the audit event (#279) (507806c)
+- **`telemetry`** — add the bounded client `family` and plugin `source` to the `socket-mcp.tool_call.completed` IPC event, so a host can build per-agent tool metrics (#280) (1de769c)
+
 ## [0.8.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.8.0) - 2026-12-16
 
 > **⚠ BREAKING: `--http` listens on `127.0.0.1` by default.** It used to bind every IPv4 and IPv6 interface. A self-hosted HTTP server that other machines must reach, such as one in a container, now needs `--host 0.0.0.0` or `MCP_HOST=0.0.0.0`. Local stdio is unchanged (#261).
