@@ -5,6 +5,14 @@ All notable changes to `@socketsecurity/mcp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.9.0) - 2026-12-17
+
+- feat(telemetry): carry the client family and plugin source on tool completion events (#280) (1de769c)
+- feat(telemetry): record which Socket plugin a request came through (#279) (507806c)
+- feat(telemetry): record the calling client in tool audit events (#276) (5440050)
+- feat(telemetry): bucket MCP clients into a fixed set of families (#275) (d75e2ee)
+- feat(events): add MCP Events and Skills for new Socket alerts and certified patches (#245) (22b3d53)
+
 ## [0.8.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.8.0) - 2026-12-16
 
 > **⚠ BREAKING: `--http` listens on `127.0.0.1` by default.** It used to bind every IPv4 and IPv6 interface. A self-hosted HTTP server that other machines must reach, such as one in a container, now needs `--host 0.0.0.0` or `MCP_HOST=0.0.0.0`. Local stdio is unchanged (#261).
