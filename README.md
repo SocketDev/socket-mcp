@@ -179,7 +179,7 @@ Add this local server configuration to your MCP client:
 }
 ```
 
-The bridge runs on your computer and receives OAuth redirects at `http://localhost:<port>/oauth/callback`. Keep it running while you authorize. Version 0.3.3 introduced the [mid-session authorization fix](https://github.com/punkpeye/mcp-remote/pull/340); the forwarding and reauthorization retry paths were verified against the published 0.8.3 package. This verification does not cover a complete browser sign-in.
+The bridge runs on your computer and receives OAuth redirects at `http://localhost:<port>/oauth/callback`. Keep it running while you authorize. Version 0.3.3 introduced the [mid-session authorization fix](https://github.com/punkpeye/mcp-remote/pull/340); the forwarding and reauthorization retry paths were verified against the published 0.8.3 package. A later [production browser run with 0.8.7](docs/hosted-oauth.md) verified sign-in, saved credentials, proactive refresh, cancellation recovery, and isolated grant revocation.
 
 Reuse saved authorization while it remains valid. If a browser reports connection refused at the localhost callback, check the bridge's version and process. The callback listener belongs to the bridge; changing the hosted MCP URL does not start it.
 
@@ -396,6 +396,8 @@ Snapshot dated October 2, 2026; tests ran September 29–October 1. Each result 
 | Zed Agent 1.22.0, hosted HTTP                             | Works after explicit OAuth.                                                                                        | `organizations` and `depscore` passed after login, restart, and a six-minute idle check.                                                        | Intermittent timeouts after idle, cause under investigation; four client timeouts matched fast server HTTP 400 responses.                                                                                                                                                                                                                     |
 
 Only `organizations` and `depscore` were tested. Token refresh, server-side revocation, and all-tool coverage were not tested. Claude Desktop, VS Code, Windsurf, and Factory were not tested in this matrix.
+
+For newer production observations, restart checks, and reauthorization instructions, see [Hosted OAuth setup and verification](docs/hosted-oauth.md). The observations above describe the earlier test run.
 
 ### Sign-in and scope step-up by client
 
