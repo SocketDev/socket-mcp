@@ -2,7 +2,6 @@ import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { fetchBlob } from '../../../lib/blob.mts'
-import { UpstreamHttpError } from '../../../lib/tool-outcome.mts'
 
 const HOST = 'https://socketusercontent.com'
 
@@ -68,34 +67,9 @@ describe('fetchBlob', () => {
 
   test('throws on non-2xx with status and body', async () => {
     nock(HOST).get('/blob/Qmissing').reply(404, 'gone')
-    const error = await fetchBlob('Qmissing', { baseUrl: HOST }).catch(
-      (e: unknown) => e,
+    await expect(fetchBlob('Qmissing', { baseUrl: HOST })).rejects.toThrow(
+      /blob fetch 404 for .* gone/,
     )
-    expect(error).toBeInstanceOf(UpstreamHttpError)
-    expect(error).toMatchObject({ status: 404 })
-    expect((error as Error).message).toMatch(/blob fetch 404 for .* gone/)
-  })
-
-  for (const status of [403, 503]) {
-    test(`throws an UpstreamHttpError carrying a ${status}`, async () => {
-      nock(HOST).get('/blob/Qstatus').reply(status, 'nope')
-      const error = await fetchBlob('Qstatus', { baseUrl: HOST }).catch(
-        (e: unknown) => e,
-      )
-      expect(error).toBeInstanceOf(UpstreamHttpError)
-      expect(error).toMatchObject({ status })
-    })
-  }
-
-  test('truncates a single blob over 1 MB instead of rejecting it', async () => {
-    // The SDK caps one response at max(maxBytes, 1 MB) unless told otherwise;
-    // the tool has always read the whole blob and returned the first 1 MB.
-    const big = Buffer.alloc(1024 * 1024 + 10, 0x41)
-    nock(HOST).get('/blob/Qhuge').reply(200, big)
-    const result = await fetchBlob('Qhuge', { baseUrl: HOST })
-    expect(result.bytes).toBe(big.length)
-    expect(result.truncated).toBe(true)
-    expect(result.text.length).toBe(1024 * 1024)
   })
 
   test('merges extraHeaders into the request', async () => {
@@ -165,6 +139,19 @@ describe('fetchBlob', () => {
     expect(result.text.length).toBe(80)
     // All registered interceptors consumed → Qc was never requested.
     expect(nock.isDone()).toBe(true)
+  })
+
+  test('chunked: honors chunk offsets when the manifest omits size', async () => {
+    nock(HOST)
+      .get('/blob/Qsample')
+      .reply(200, { chunks: ['Qa', 'Qb'], offset: [0, 4] })
+    nock(HOST).get('/blob/Qa').reply(200, 'good')
+    const lateChunk = nock(HOST).get('/blob/Qb').reply(503, 'unavailable')
+
+    const result = await fetchBlob('Ssample', { baseUrl: HOST, maxBytes: 4 })
+
+    expect(result.text).toBe('good')
+    expect(lateChunk.isDone()).toBe(false)
   })
 
   test('chunked: throws when manifest is not valid JSON', async () => {

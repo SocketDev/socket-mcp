@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest'
 
 import {
   assertSafeHttpUrl,
+  buildJsonApiHeaders,
   buildSocketHeaders,
   getForwardedHeaderValue,
   getRequestBaseUrl,
@@ -62,6 +63,24 @@ describe('assertSafeHttpUrl', () => {
 
   test('rejects a non-URL string', () => {
     expect(() => assertSafeHttpUrl('not a url', 'x')).toThrow(/not a valid URL/)
+  })
+})
+
+describe('buildJsonApiHeaders', () => {
+  test('always sets accept; adds the rest only when provided', () => {
+    expect(buildJsonApiHeaders({})).toEqual({ accept: 'application/json' })
+    expect(
+      buildJsonApiHeaders({
+        userAgent: 'ua/1',
+        authToken: 'tok',
+        extraHeaders: { 'x-extra': 'v' },
+      }),
+    ).toEqual({
+      accept: 'application/json',
+      'user-agent': 'ua/1',
+      authorization: 'Bearer tok',
+      'x-extra': 'v',
+    })
   })
 })
 

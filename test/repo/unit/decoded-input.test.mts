@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
+import { isChunkedManifest } from '../../../lib/blob.mts'
 import {
   buildToolSpecs,
   isJsonObject,
@@ -72,5 +73,12 @@ describe('decoded input boundaries', () => {
         inputSchema: { type: 'object', toJSON: () => null },
       }),
     ).toThrow()
+  })
+
+  test('rejects primitive and array chunk manifests', () => {
+    expect(isChunkedManifest({ chunks: ['Qexample'] })).toBe(true)
+    for (const value of [null, undefined, [], 'manifest', 1, false]) {
+      expect(isChunkedManifest(value)).toBe(false)
+    }
   })
 })

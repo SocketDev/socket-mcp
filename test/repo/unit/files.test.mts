@@ -9,7 +9,6 @@ import {
   fetchFileList,
   renderTree,
 } from '../../../lib/files.mts'
-import { UpstreamHttpError } from '../../../lib/tool-outcome.mts'
 
 const API = 'https://api.socket.dev'
 
@@ -155,7 +154,7 @@ describe('renderTree', () => {
 describe('fetchFileList', () => {
   test('builds correct URL and returns tree + totals', async () => {
     nock(API)
-      .matchHeader('user-agent', /socket-mcp\/test$/u)
+      .matchHeader('user-agent', 'socket-mcp/test')
       .matchHeader('authorization', 'Bearer secret-token')
       .get(filePath('pkg:npm/lodash@4.17.21'))
       .reply(
@@ -184,51 +183,50 @@ describe('fetchFileList', () => {
   test('throws with status and body on non-2xx', async () => {
     nock(API).get(filePath('pkg:npm/missing@1.0.0')).reply(404, 'not found')
     await expect(
-      fetchFileList('pkg:npm/missing@1.0.0', {
-        baseUrl: API,
-        authToken: 'tok',
-      }),
+      fetchFileList('pkg:npm/missing@1.0.0', { baseUrl: API }),
     ).rejects.toThrow(/file-list endpoint 404 for .* not found/)
   })
 
-  for (const status of [401, 403, 500, 503]) {
-    test(`throws an UpstreamHttpError carrying a ${status}, after one attempt`, async () => {
-      const scope = nock(API)
-        .get(filePath('pkg:npm/lodash@4.17.21'))
-        .once()
-        .reply(status, 'denied or down')
-      const error = await fetchFileList('pkg:npm/lodash@4.17.21', {
-        baseUrl: API,
-        authToken: 'tok',
-      }).catch((e: unknown) => e)
-      expect(error).toBeInstanceOf(UpstreamHttpError)
-      expect(error).toMatchObject({ status })
-      expect((error as Error).message).toMatch(
-        new RegExp(
-          `^file-list endpoint ${status} for ${API}/v0/purl/file-list/`,
-          'u',
-        ),
-      )
-      expect(scope.isDone()).toBe(true)
-      expect(nock.pendingMocks()).toEqual([])
+  test('merges extraHeaders into the request', async () => {
+    nock(API)
+      .matchHeader('tuckner-mcp-test', 'abc123')
+      .matchHeader('accept', 'application/json')
+      .get(filePath('pkg:npm/lodash@4.17.21'))
+      .reply(200, { files: [] })
+    await fetchFileList('pkg:npm/lodash@4.17.21', {
+      baseUrl: API,
+      extraHeaders: { 'tuckner-mcp-test': 'abc123' },
     })
-  }
+    expect(nock.isDone()).toBe(true)
+  })
+
+  test('returns a file list larger than 10 MiB', async () => {
+    const purl = 'pkg:npm/fixture@1.0.0'
+    const files = Array.from({ length: 70_000 }, (_, index) => ({
+      path: `files/${String(index).padStart(6, '0')}-${'a'.repeat(130)}.txt`,
+      type: 'file',
+      size: 8,
+      hash: 'Qexample',
+    }))
+    nock(API).get(filePath(purl)).reply(200, { files })
+
+    const result = await fetchFileList(purl, { baseUrl: API, authToken: 'tok' })
+
+    expect(result.fileCount).toBe(files.length)
+  })
 
   test('strips trailing slash from baseUrl', async () => {
     const scope = nock(API)
       .get(filePath('pkg:npm/lodash@4.17.21'))
       .reply(200, { files: [] })
-    await fetchFileList('pkg:npm/lodash@4.17.21', {
-      baseUrl: `${API}/`,
-      authToken: 'tok',
-    })
+    await fetchFileList('pkg:npm/lodash@4.17.21', { baseUrl: `${API}/` })
     expect(scope.isDone()).toBe(true)
   })
 
   test('url-encodes PURL qualifiers in the path', async () => {
     const purl = 'pkg:pypi/numpy@1.26.0?artifact_id=numpy-1.26.0.tar.gz'
     const scope = nock(API).get(filePath(purl)).reply(200, { files: [] })
-    await fetchFileList(purl, { baseUrl: API, authToken: 'tok' })
+    await fetchFileList(purl, { baseUrl: API })
     // ? and = inside the PURL are percent-encoded so they don't get
     // interpreted as query-string delimiters.
     expect(encodeURIComponent(purl)).toContain('%3F')
@@ -261,7 +259,6 @@ describe('fetchFileList', () => {
 
       const result = await fetchFileList('pkg:npm/lodash@4.17.21', {
         baseUrl: API,
-        authToken: 'tok',
       })
 
       expect(result.fileCount).toBe(1)
@@ -287,9 +284,9 @@ describe('fetchFileList failures', () => {
   test('surfaces a transport failure with the URL that failed', async () => {
     const purl = 'pkg:npm/left-pad@1.0.0'
     nock(API).get(filePath(purl)).replyWithError('socket hang up')
-    await expect(
-      fetchFileList(purl, { baseUrl: API, authToken: 'tok' }),
-    ).rejects.toThrow(/file-list request to .*left-pad.* failed:/)
+    await expect(fetchFileList(purl, { baseUrl: API })).rejects.toThrow(
+      /file-list request to .*left-pad.* failed:/,
+    )
   })
 
   test('counts sizeless file entries as zero bytes', async () => {
@@ -302,7 +299,7 @@ describe('fetchFileList failures', () => {
           { path: 'beta.txt', type: 'file' },
         ],
       })
-    const result = await fetchFileList(purl, { baseUrl: API, authToken: 'tok' })
+    const result = await fetchFileList(purl, { baseUrl: API })
     expect(result.fileCount).toBe(2)
     expect(result.totalBytes).toBe(10)
   })

@@ -1,7 +1,8 @@
 import { errorMessage } from '@socketsecurity/lib/errors/message'
+import { httpRequest } from '@socketsecurity/lib/http-request/request'
 import { normalizePath } from '@socketsecurity/lib/paths/normalize'
 
-import { createToolSdk, unwrapSdkServerError } from './socket-sdk.mts'
+import { buildJsonApiHeaders } from './http.mts'
 import { UpstreamHttpError } from './tool-outcome.mts'
 
 export function buildTree(entries: FileListEntry[]): TreeNode {
@@ -55,8 +56,10 @@ export interface FetchFileListConfig {
   baseUrl: string
   includeHashes?: boolean | undefined
   userAgent?: string | undefined
-  // Socket access token, sent as `Authorization: Bearer <token>`.
-  authToken: string
+  // Socket access token, sent as `Authorization: Bearer <token>` when set.
+  authToken?: string | undefined
+  // Extra headers merged into the outbound request (e.g. WAF bypass token).
+  extraHeaders?: Record<string, string> | undefined
   // Called with the resolved URL right before the request is dispatched.
   onRequest?: ((url: string) => void) | undefined
 }
@@ -114,10 +117,10 @@ export function extractFileList(
 }
 
 /**
- * Fetch the file manifest for a PURL via the Socket SDK's `getPurlFileList()`
- * (`GET /v0/purl/file-list/{purl}`). The full PURL string is URL-encoded into
- * the path. Throws an `UpstreamHttpError` on a non-2xx response with the
- * upstream status and error.
+ * Fetch the file manifest for a PURL from the Socket API's `GET
+ * /v0/purl/file-list/{purl}` endpoint. The full PURL string is URL-encoded into
+ * the path. Throws on non-2xx responses with the upstream status and body
+ * text.
  */
 export async function fetchFileList(
   purlStr: string,
@@ -126,36 +129,25 @@ export async function fetchFileList(
   config = { __proto__: null, ...config } as typeof config
   const baseUrl = config.baseUrl.replace(/\/$/u, '')
   const url = `${baseUrl}/v0/purl/file-list/${encodeURIComponent(purlStr)}`
-  const sdk = createToolSdk(config)
 
+  const headers = buildJsonApiHeaders(config)
   config.onRequest?.(url)
-  let result
+  let res
   try {
-    result = await sdk.getPurlFileList(purlStr)
+    res = await httpRequest(url, { headers })
   } catch (e) {
-    const error = unwrapSdkServerError(e, 'file-list endpoint', ` for ${url}`)
-    if (error instanceof UpstreamHttpError) {
-      throw error
-    }
     throw new Error(`file-list request to ${url} failed: ${errorMessage(e)}`, {
       cause: e,
     })
   }
-  if (!result.success) {
-    if (result.status < 400) {
-      throw new Error(
-        `file-list request to ${url} failed: ${result.error}${
-          result.cause ? ` (${result.cause})` : ''
-        }`,
-      )
-    }
+  if (!res.ok) {
     throw new UpstreamHttpError(
-      result.status,
-      `file-list endpoint ${result.status} for ${url}: ${result.error}`,
+      res.status,
+      `file-list endpoint ${res.status} for ${url}: ${res.text()}`,
     )
   }
 
-  const data: RawFileListResponse = result.data
+  const data = res.json<RawFileListResponse>()
   const includeHashes = config.includeHashes === true
   const files = extractFileList(
     data,
