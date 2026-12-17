@@ -263,10 +263,13 @@ The local stdio and `--http` servers implement the [MCP Events extension](https:
 
 With push delivery (`events/stream`), the server polls `GET /v0/orgs/{org_slug}/alerts` with your own token. Each poll asks only for alerts created since the previous one (for `socket.patch.available`, patchable alerts updated since then), follows every page, and emits each alert once. Alerts that existed before the watch started don't fire; for the patch event, an existing alert that gains a patch does. Polls read open alerts, so an alert created and cleared between two polls, or a patch that becomes available and is applied between them, is never seen. Each poll is one alerts API request (10 quota units) per page. Over HTTP, `events/stream` requires an `Mcp-Name` header equal to the event name.
 
-The servers also implement the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`) with two skills, served at `skill://socket/<name>/SKILL.md`:
+The servers also implement the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`) with five skills, served at `skill://socket/<name>/SKILL.md`:
 
 - `watch-socket-alerts` teaches an agent to turn these events into an automation. A user can say "watch my Socket alerts for patches" instead of spelling out the automation.
 - `apply-socket-patch` teaches an agent to find, preview, apply, verify, and roll back a Socket Certified Patch with `socket-patch`, with or without an event.
+- `dependency-triage` tells an agent when to check a package with `depscore` and how to read its five scores and alerts.
+- `package-audit` walks a package's published files with `package_files`, `package_file_grep`, and `package_file_contents`.
+- `org-alert-response` goes from `organizations` to `alerts` to `threat_feed` to review and act on an organization's alerts.
 
 | Variable                         | Default | Purpose                                                                                                      |
 | -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
