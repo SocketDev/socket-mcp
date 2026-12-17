@@ -204,7 +204,10 @@ describe('fetchFileList', () => {
       expect(error).toBeInstanceOf(UpstreamHttpError)
       expect(error).toMatchObject({ status })
       expect((error as Error).message).toMatch(
-        new RegExp(`^file-list endpoint ${status}`, 'u'),
+        new RegExp(
+          `^file-list endpoint ${status} for ${API}/v0/purl/file-list/`,
+          'u',
+        ),
       )
       expect(scope.isDone()).toBe(true)
       expect(nock.pendingMocks()).toEqual([])

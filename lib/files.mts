@@ -133,7 +133,7 @@ export async function fetchFileList(
   try {
     result = await sdk.getPurlFileList(purlStr)
   } catch (e) {
-    const error = unwrapSdkServerError(e, `file-list endpoint`)
+    const error = unwrapSdkServerError(e, 'file-list endpoint', ` for ${url}`)
     if (error instanceof UpstreamHttpError) {
       throw error
     }

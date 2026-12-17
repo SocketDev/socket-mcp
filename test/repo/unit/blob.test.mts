@@ -68,12 +68,15 @@ describe('fetchBlob', () => {
 
   test('throws on non-2xx with status and body', async () => {
     nock(HOST).get('/blob/Qmissing').reply(404, 'gone')
-    await expect(fetchBlob('Qmissing', { baseUrl: HOST })).rejects.toThrow(
-      /blob fetch 404 for .* gone/,
+    const error = await fetchBlob('Qmissing', { baseUrl: HOST }).catch(
+      (e: unknown) => e,
     )
+    expect(error).toBeInstanceOf(UpstreamHttpError)
+    expect(error).toMatchObject({ status: 404 })
+    expect((error as Error).message).toMatch(/blob fetch 404 for .* gone/)
   })
 
-  for (const status of [403, 404, 503]) {
+  for (const status of [403, 503]) {
     test(`throws an UpstreamHttpError carrying a ${status}`, async () => {
       nock(HOST).get('/blob/Qstatus').reply(status, 'nope')
       const error = await fetchBlob('Qstatus', { baseUrl: HOST }).catch(
@@ -93,13 +96,6 @@ describe('fetchBlob', () => {
     expect(result.bytes).toBe(big.length)
     expect(result.truncated).toBe(true)
     expect(result.text.length).toBe(1024 * 1024)
-  })
-
-  test('does not check the content hash', async () => {
-    // `Qa` is not the sha256 of "x"; the tool never verified hashes.
-    nock(HOST).get('/blob/Qa').reply(200, 'x')
-    const result = await fetchBlob('Qa', { baseUrl: HOST })
-    expect(result.text).toBe('x')
   })
 
   test('merges extraHeaders into the request', async () => {

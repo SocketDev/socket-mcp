@@ -40,12 +40,17 @@ export function createToolSdk(config: ToolSdkConfig): SocketSdk {
  * that into an `UpstreamHttpError` labelled like the endpoint's other failures;
  * return any other error unchanged.
  */
-export function unwrapSdkServerError(error: unknown, label: string): unknown {
+export function unwrapSdkServerError(
+  error: unknown,
+  label: string,
+  // Appended after the status, e.g. ` for <url>`.
+  detail = '',
+): unknown {
   if (error instanceof Error && error.cause instanceof ResponseError) {
     const { response } = error.cause
     return new UpstreamHttpError(
       response.status,
-      `${label} ${response.status}: ${response.text()}`,
+      `${label} ${response.status}${detail}: ${response.text()}`,
     )
   }
   return error
