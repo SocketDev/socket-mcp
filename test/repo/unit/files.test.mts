@@ -9,6 +9,7 @@ import {
   fetchFileList,
   renderTree,
 } from '../../../lib/files.mts'
+import { UpstreamHttpError } from '../../../lib/tool-outcome.mts'
 
 const API = 'https://api.socket.dev'
 
@@ -154,7 +155,7 @@ describe('renderTree', () => {
 describe('fetchFileList', () => {
   test('builds correct URL and returns tree + totals', async () => {
     nock(API)
-      .matchHeader('user-agent', 'socket-mcp/test')
+      .matchHeader('user-agent', /socket-mcp\/test$/u)
       .matchHeader('authorization', 'Bearer secret-token')
       .get(filePath('pkg:npm/lodash@4.17.21'))
       .reply(
@@ -183,35 +184,48 @@ describe('fetchFileList', () => {
   test('throws with status and body on non-2xx', async () => {
     nock(API).get(filePath('pkg:npm/missing@1.0.0')).reply(404, 'not found')
     await expect(
-      fetchFileList('pkg:npm/missing@1.0.0', { baseUrl: API }),
+      fetchFileList('pkg:npm/missing@1.0.0', {
+        baseUrl: API,
+        authToken: 'tok',
+      }),
     ).rejects.toThrow(/file-list endpoint 404 for .* not found/)
   })
 
-  test('merges extraHeaders into the request', async () => {
-    nock(API)
-      .matchHeader('tuckner-mcp-test', 'abc123')
-      .matchHeader('accept', 'application/json')
-      .get(filePath('pkg:npm/lodash@4.17.21'))
-      .reply(200, { files: [] })
-    await fetchFileList('pkg:npm/lodash@4.17.21', {
-      baseUrl: API,
-      extraHeaders: { 'tuckner-mcp-test': 'abc123' },
+  for (const status of [401, 403, 500, 503]) {
+    test(`throws an UpstreamHttpError carrying a ${status}, after one attempt`, async () => {
+      const scope = nock(API)
+        .get(filePath('pkg:npm/lodash@4.17.21'))
+        .once()
+        .reply(status, 'denied or down')
+      const error = await fetchFileList('pkg:npm/lodash@4.17.21', {
+        baseUrl: API,
+        authToken: 'tok',
+      }).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(UpstreamHttpError)
+      expect(error).toMatchObject({ status })
+      expect((error as Error).message).toMatch(
+        new RegExp(`^file-list endpoint ${status}`, 'u'),
+      )
+      expect(scope.isDone()).toBe(true)
+      expect(nock.pendingMocks()).toEqual([])
     })
-    expect(nock.isDone()).toBe(true)
-  })
+  }
 
   test('strips trailing slash from baseUrl', async () => {
     const scope = nock(API)
       .get(filePath('pkg:npm/lodash@4.17.21'))
       .reply(200, { files: [] })
-    await fetchFileList('pkg:npm/lodash@4.17.21', { baseUrl: `${API}/` })
+    await fetchFileList('pkg:npm/lodash@4.17.21', {
+      baseUrl: `${API}/`,
+      authToken: 'tok',
+    })
     expect(scope.isDone()).toBe(true)
   })
 
   test('url-encodes PURL qualifiers in the path', async () => {
     const purl = 'pkg:pypi/numpy@1.26.0?artifact_id=numpy-1.26.0.tar.gz'
     const scope = nock(API).get(filePath(purl)).reply(200, { files: [] })
-    await fetchFileList(purl, { baseUrl: API })
+    await fetchFileList(purl, { baseUrl: API, authToken: 'tok' })
     // ? and = inside the PURL are percent-encoded so they don't get
     // interpreted as query-string delimiters.
     expect(encodeURIComponent(purl)).toContain('%3F')
@@ -244,6 +258,7 @@ describe('fetchFileList', () => {
 
       const result = await fetchFileList('pkg:npm/lodash@4.17.21', {
         baseUrl: API,
+        authToken: 'tok',
       })
 
       expect(result.fileCount).toBe(1)
@@ -269,9 +284,9 @@ describe('fetchFileList failures', () => {
   test('surfaces a transport failure with the URL that failed', async () => {
     const purl = 'pkg:npm/left-pad@1.0.0'
     nock(API).get(filePath(purl)).replyWithError('socket hang up')
-    await expect(fetchFileList(purl, { baseUrl: API })).rejects.toThrow(
-      /file-list request to .*left-pad.* failed:/,
-    )
+    await expect(
+      fetchFileList(purl, { baseUrl: API, authToken: 'tok' }),
+    ).rejects.toThrow(/file-list request to .*left-pad.* failed:/)
   })
 
   test('counts sizeless file entries as zero bytes', async () => {
@@ -284,7 +299,7 @@ describe('fetchFileList failures', () => {
           { path: 'beta.txt', type: 'file' },
         ],
       })
-    const result = await fetchFileList(purl, { baseUrl: API })
+    const result = await fetchFileList(purl, { baseUrl: API, authToken: 'tok' })
     expect(result.fileCount).toBe(2)
     expect(result.totalBytes).toBe(10)
   })

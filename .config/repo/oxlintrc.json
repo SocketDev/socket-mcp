@@ -12,8 +12,9 @@
   "overrides": [
     {
       // Shipped code calls the Socket API through @socketsecurity/sdk, never
-      // a raw HTTP client. The files allowed below talk to endpoints the SDK
-      // does not cover, or to hosts that are not the Socket API. Globs match
+      // a raw HTTP client. The files allowed below talk to hosts that are not
+      // the Socket API, or (depscore only) to an endpoint the SDK does not
+      // cover. Globs match
       // the path's tail: `index.mts` is the server entry point and the
       // socket-gate hook, `**/lib/**` the server modules.
       "files": ["index.mts", "**/lib/**"],
@@ -84,13 +85,11 @@
     },
     {
       // Allowed raw HTTP, one reason per file:
-      // - tool-depscore.mts: the batch POST /v0/purl call streams NDJSON that
-      //   the tool parses line by line. Moving it to the SDK is separate work
-      //   (SURF-2401). Its alert-types lookup already uses the SDK.
-      // - files.mts: package_files' GET /v0/purl/file-list/{purl} has no SDK
-      //   method yet.
-      // - blob.mts: package_files reads file contents from the blob host,
-      //   which is not the Socket API.
+      // - tool-depscore.mts: the batch POST /v0/purl call (with its
+      //   poll=true&timeoutSec=20 retry). SDK 4.5.0's batchPackageFetch posts
+      //   to purl-api.socket.dev/batch instead, and that proxy drops `poll`
+      //   and `timeoutSec`, so there is no SDK method for this call yet
+      //   (SURF-2462). Its alert-types lookup already uses the SDK.
       // - local-oauth.mts: `socket-mcp login` runs OAuth discovery, client
       //   registration and token exchange. These are OAuth protocol
       //   endpoints, not SDK methods, and run before there is a token.
@@ -102,9 +101,7 @@
       //   MCP server, not the Socket API.
       "files": [
         "**/hooks/socket-gate/index.mts",
-        "**/lib/blob.mts",
         "**/lib/error-reporting-sentry.mts",
-        "**/lib/files.mts",
         "**/lib/local-oauth.mts",
         "**/lib/oauth-discovery.mts",
         "**/lib/oauth.mts",

@@ -1,11 +1,13 @@
 import { Type } from '@sinclair/typebox'
 
 import { PackageURL, PurlError } from '@socketregistry/packageurl-js'
-import { SocketSdk } from '@socketsecurity/sdk'
 import { joinAnd } from '@socketsecurity/lib-stable/arrays/join'
 import { getSocketDebug } from '@socketsecurity/lib/env/socket'
 import { envAsBoolean } from '@socketsecurity/lib-stable/env/boolean'
 import { isObject } from '@socketsecurity/lib-stable/objects/predicates'
+// The batch POST /v0/purl calls below stay on the raw client: SDK 4.5.0's
+// batchPackageFetch posts to purl-api.socket.dev/batch, which drops the
+// `poll` and `timeoutSec` the retry needs (SURF-2462).
 import { httpRequest } from '@socketsecurity/lib/http-request/request'
 
 import { deduplicateArtifacts } from './artifacts.mts'
@@ -20,6 +22,7 @@ import {
 } from './tool-outcome.mts'
 import { errorResult } from './server.mts'
 import type { ToolErrorResult, ToolOkResult } from './server.mts'
+import { createToolSdk } from './socket-sdk.mts'
 import { buildSocketReportUrl } from './socket-url.mts'
 import { defineToolSchema } from './tool-validation.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
@@ -62,8 +65,8 @@ const SOCKET_API_POLL_URL = (() => {
   url.searchParams.set('timeoutSec', '20')
   return url.toString()
 })()
-// The SDK's base URL: the API origin plus the `/v0/` segment.
-const SOCKET_SDK_BASE_URL = new URL('/v0/', SOCKET_API_URL).toString()
+// The API origin the SDK calls go to; the SDK helper adds `/v0/`.
+const SOCKET_API_ORIGIN = new URL(SOCKET_API_URL).origin
 const MAX_ALERTS = 10
 const MAX_ALERT_REASON_CHARS = 240
 const MAX_ALERT_PROP_DETAILS = 2
@@ -883,12 +886,11 @@ export async function fetchDepscoreAlertTypeMetadata(
   }
 
   try {
-    const sdk = new SocketSdk(accessToken, {
-      authScheme: 'bearer',
-      baseUrl: SOCKET_SDK_BASE_URL,
-      // One attempt: alert reasons are optional, so a failure degrades the
-      // output instead of delaying it.
-      retries: 0,
+    // One attempt: alert reasons are optional, so a failure degrades the
+    // output instead of delaying it.
+    const sdk = createToolSdk({
+      baseUrl: SOCKET_API_ORIGIN,
+      authToken: accessToken,
       userAgent: resolveMcpUserAgent(userAgent),
     })
     // The SDK throws on a 5xx; the catch below handles it.
