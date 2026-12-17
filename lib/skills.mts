@@ -223,7 +223,7 @@ missing.
 `
 
 const AUDIT_DESCRIPTION =
-  "Inspect what a package actually ships without installing it: list its files, grep them, and read the suspicious ones with Socket's package_files, package_file_grep, and package_file_contents tools. Use when the user asks what a package does, or to confirm a depscore alert in the code."
+  "Inspect what a package actually ships without installing it. List its files, grep them, and read the suspicious ones with Socket's package_files, package_file_grep, and package_file_contents tools. Use when the user asks what a package does, or to confirm a depscore alert in the code."
 
 const AUDIT_BODY = `# Audit a package's files
 
@@ -255,7 +255,7 @@ Nothing is installed or run: the files come from Socket.
 `
 
 const ORG_ALERTS_DESCRIPTION =
-  "Review and act on security alerts across a Socket organization: find the org, list its alerts, and check the threat feed, with Socket's organizations, alerts, and threat_feed tools. Use when the user asks what's wrong in their org, which repos are affected, or whether a flagged package is malware."
+  "Review and act on security alerts across a Socket organization. Find the org, list its alerts, and check the threat feed with Socket's organizations, alerts, and threat_feed tools. Use when the user asks what's wrong in their org, which repos are affected, or whether a flagged package is malware."
 
 const ORG_ALERTS_BODY = `# Respond to organization alerts
 

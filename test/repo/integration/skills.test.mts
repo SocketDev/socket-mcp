@@ -68,6 +68,8 @@ test('skills/list manifests match the bytes resources/read serves', async () => 
 
   for (const skill of skills) {
     const name = skill['frontmatter']['name'] as string
+    // The frontmatter writes it as a plain YAML scalar.
+    expect(skill['frontmatter']['description']).not.toMatch(/: | #/)
     expect(skill['uri']).toBe(`skill://socket/${name}/SKILL.md`)
     const read = await client.readResource({ uri: skill['uri'] })
     const text = (read.contents[0] as { text: string }).text
