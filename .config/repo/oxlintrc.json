@@ -87,6 +87,9 @@
       // - tool-depscore.mts: the batch POST /v0/purl call streams NDJSON that
       //   the tool parses line by line. Moving it to the SDK is separate work
       //   (SURF-2401). Its alert-types lookup already uses the SDK.
+      // - full-scan-alerts.mts: scan_summary counts alerts from the NDJSON
+      //   GET /v0/orgs/{org}/full-scans/{id}; the SDK's streamFullScan() takes
+      //   no query parameters (cached, include_license_details).
       // - files.mts: package_files' GET /v0/purl/file-list/{purl} has no SDK
       //   method yet.
       // - blob.mts: package_files reads file contents from the blob host,
@@ -105,6 +108,7 @@
         "**/lib/blob.mts",
         "**/lib/error-reporting-sentry.mts",
         "**/lib/files.mts",
+        "**/lib/full-scan-alerts.mts",
         "**/lib/local-oauth.mts",
         "**/lib/oauth-discovery.mts",
         "**/lib/oauth.mts",

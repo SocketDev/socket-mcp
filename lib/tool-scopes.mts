@@ -8,6 +8,8 @@
 
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 
+import { UpstreamHttpError } from './tool-outcome.mts'
+
 // Each entry names the Socket API scope the tool's upstream endpoint enforces
 // on the token the tool forwards:
 // - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
@@ -16,14 +18,21 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 // - organizations calls `/v0/organizations`, which takes any valid token.
 // - package_file_contents and package_file_grep read public blobs: the
 //   dispatcher still requires a caller token, but no scope.
+// - scan_summary calls `/v0/orgs/{org}/repos` (`repo:list`) and the full-scan
+//   list, metadata and result (`full-scans:list`). It counts alerts from the
+//   scan result, so it needs no `alerts:list`.
+// - diff_scan calls `/v0/orgs/{org}/diff-scans`, which needs
+//   `diff-scans:list`.
 export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
   new Map([
     ['alerts', ['alerts:list']],
     ['depscore', ['packages:list']],
+    ['diff_scan', ['diff-scans:list']],
     ['organizations', []],
     ['package_file_contents', []],
     ['package_file_grep', []],
     ['package_files', ['packages:list']],
+    ['scan_summary', ['repo:list', 'full-scans:list']],
     ['threat_feed', ['threat-feed:list']],
   ])
 
@@ -76,4 +85,20 @@ export function getRequiredToolScopes(
   }
   // Listed in the resource's own order, so a batch's challenge is stable.
   return enforcedScopes.filter(scope => required.has(scope))
+}
+
+// A suffix for a tool's error message when Socket refused the call with 403.
+// On a deployment that does not enforce a tool's scopes (or before it
+// advertises new ones), the token reaches Socket without them, and the agent
+// should know which scopes to sign in again for.
+export function scopeHint(error: unknown, toolName: string): string {
+  const scopes = TOOL_REQUIRED_SCOPES.get(toolName) ?? []
+  if (
+    !(error instanceof UpstreamHttpError) ||
+    error.status !== 403 ||
+    scopes.length === 0
+  ) {
+    return ''
+  }
+  return ` This tool needs the ${scopes.map(scope => `\`${scope}\``).join(' and ')} scope${scopes.length > 1 ? 's' : ''} on your Socket token; use a token or sign-in that grants ${scopes.length > 1 ? 'them' : 'it'}.`
 }

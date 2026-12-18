@@ -525,6 +525,83 @@ describe('authorizeToolCalls', () => {
     ).toBe(true)
     expect(captured.getStatus()).toBe(0)
   })
+
+  describe('once the resource advertises the scan scopes', () => {
+    const scanConfig = () =>
+      makeConfig({
+        requiredScopes: [
+          ...allScopes,
+          'repo:list',
+          'full-scans:list',
+          'diff-scans:list',
+        ],
+      })
+    // A token granted before the scan scopes existed. Refreshing it keeps
+    // these scopes, so it stays like this until the user signs in again.
+    const olderToken = () => authInfo(allScopes)
+
+    test('an older token keeps running every tool it could before', () => {
+      for (const name of [
+        'alerts',
+        'depscore',
+        'threat_feed',
+        'package_files',
+      ]) {
+        const captured = makeMockResponse()
+        expect(
+          authorizeToolCalls(
+            captured.res,
+            olderToken(),
+            call(name),
+            resourceBaseUrl,
+            scanConfig(),
+          ),
+        ).toBe(true)
+        expect(captured.getStatus()).toBe(0)
+      }
+    })
+
+    test.each([
+      [
+        'scan_summary',
+        'repo:list, full-scans:list',
+        'repo:list full-scans:list',
+      ],
+      ['diff_scan', 'diff-scans:list', 'diff-scans:list'],
+    ])(
+      'an older token gets 403 insufficient_scope on %s only',
+      (name, missing, scope) => {
+        const captured = makeMockResponse()
+        expect(
+          authorizeToolCalls(
+            captured.res,
+            olderToken(),
+            call(name),
+            resourceBaseUrl,
+            scanConfig(),
+          ),
+        ).toBe(false)
+        expect(captured.getStatus()).toBe(403)
+        expect(captured.getHeaders()['WWW-Authenticate']).toBe(
+          `Bearer error="insufficient_scope", error_description="Missing required scopes: ${missing}", resource_metadata="${resourceMetadataUrl}", scope="${scope}"`,
+        )
+      },
+    )
+
+    test('a token holding the scan scopes runs both scan tools', () => {
+      const captured = makeMockResponse()
+      expect(
+        authorizeToolCalls(
+          captured.res,
+          authInfo(['repo:list', 'full-scans:list', 'diff-scans:list']),
+          [call('scan_summary', 1), call('diff_scan', 2)],
+          resourceBaseUrl,
+          scanConfig(),
+        ),
+      ).toBe(true)
+      expect(captured.getStatus()).toBe(0)
+    })
+  })
 })
 
 test('authenticateRequest accepts an active token even without exp', async () => {
