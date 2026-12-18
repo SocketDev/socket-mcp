@@ -118,17 +118,17 @@
             "type": "string"
           },
           "repo_slug": {
-            "minLength": 1,
+            "pattern": "\\S",
             "description": "Repository to fix, e.g. \"my-repo\" or \"my-github-org/my-repo\". Uses the latest scan on the default branch. The usual target.",
             "type": "string"
           },
           "full_scan_id": {
-            "minLength": 1,
+            "pattern": "\\S",
             "description": "ID of the full scan to fix, instead of repo_slug.",
             "type": "string"
           },
           "tar_hash": {
-            "minLength": 1,
+            "pattern": "\\S",
             "description": "Hash of a manifest tarball uploaded to Socket, instead of repo_slug.",
             "type": "string"
           },
@@ -147,9 +147,8 @@
             "type": "boolean"
           },
           "minimum_release_age": {
-            "minLength": 1,
-            "maxLength": 16,
-            "description": "Only suggest versions released at least this long ago, e.g. \"1h\", \"2d\", \"1w\".",
+            "pattern": "^\\d{1,6}[smhdw]$",
+            "description": "Only suggest versions released at least this long ago: a number and s, m, h, d or w, e.g. \"1h\", \"2d\", \"1w\".",
             "type": "string"
           },
           "include_details": {
@@ -161,8 +160,7 @@
             "type": "boolean"
           },
           "computation_id": {
-            "minLength": 1,
-            "maxLength": 64,
+            "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
             "description": "Resume a computation an earlier call returned. Pass only org_slug, computation_id and optionally wait_seconds. Resuming costs no quota.",
             "type": "string"
           },

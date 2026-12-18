@@ -219,6 +219,55 @@ describe('fix_suggestions starts a computation', () => {
     })
   })
 
+  test('lower-cases a GHSA suffix, as the API requires', async () => {
+    const api = nock(API)
+      .post(COMPUTATIONS)
+      .query({
+        repo_slug: 'web',
+        vulnerability_ids: 'GHSA-aaaa-bbbb-cccc,CVE-2024-12345',
+        allow_major_updates: 'false',
+      })
+      .reply(202, { id: ID, status: 'pending' })
+
+    await tool().handler(
+      {
+        ...START_ARGS,
+        vulnerability_ids: ['GHSA-AAAA-bbbb-CCCC', 'CVE-2024-12345'],
+        wait_seconds: 0,
+      },
+      withToken,
+    )
+    expect(api.isDone()).toBe(true)
+  })
+
+  test('a start that gets no answer says the computation may have started', async () => {
+    nock(API)
+      .post(COMPUTATIONS)
+      .query(true)
+      .replyWithError({ code: 'ECONNRESET', message: 'socket hang up' })
+
+    const result = await tool().handler(START_ARGS, withToken)
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain(
+      'The computation may have started anyway',
+    )
+  })
+
+  test('a result over the SDK size limit says to start a narrower one', async () => {
+    nock(API)
+      .post(COMPUTATIONS)
+      .query(true)
+      .reply(202, { id: ID, status: 'pending' })
+      .get(`${COMPUTATIONS}/${ID}`)
+      .reply(200, `{"id":"${ID}","pad":"${'x'.repeat(11 * 1024 * 1024)}"}`)
+
+    const result = await tool().handler(START_ARGS, withToken)
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toBe(
+      `Fix computation ${ID} finished, but its result is too large to read. Start a new computation with fewer vulnerability_ids instead of "*" (costs 10 quota units).`,
+    )
+  })
+
   test('forwards every start option for a full scan target', async () => {
     const api = nock(API)
       .post(COMPUTATIONS)
@@ -349,9 +398,9 @@ describe('fix_suggestions starts a computation', () => {
     })
   })
 
-  test('lists at most 50 vulnerabilities and counts the rest', async () => {
-    const fixDetails = Object.fromEntries(
-      Array.from({ length: MAX_LISTED_VULNERABILITIES + 3 }, (_, i) => [
+  test('lists fixable vulnerabilities first, at most 50, and names the rest', async () => {
+    const fixDetails = Object.fromEntries([
+      ...Array.from({ length: MAX_LISTED_VULNERABILITIES + 3 }, (_, i) => [
         `CVE-2024-${10000 + i}`,
         {
           type: 'errorComputingFix',
@@ -364,7 +413,11 @@ describe('fix_suggestions starts a computation', () => {
           },
         },
       ]),
-    )
+      [
+        'GHSA-aaaa-bbbb-cccc',
+        succeeded.result.fixDetails['GHSA-aaaa-bbbb-cccc'],
+      ],
+    ])
     nock(API)
       .post(COMPUTATIONS)
       .query(true)
@@ -378,9 +431,15 @@ describe('fix_suggestions starts a computation', () => {
         withToken,
       ),
     )
-    expect(body['summary']).toEqual({ errorComputingFix: 53 })
-    expect(body['vulnerabilities']).toHaveLength(50)
-    expect((body['vulnerabilities'] as unknown[])[0]).toEqual({
+    expect(body['summary']).toEqual({ errorComputingFix: 53, fixFound: 1 })
+    const listed = body['vulnerabilities'] as Array<Record<string, unknown>>
+    expect(listed).toHaveLength(50)
+    // Listed last upstream, the one with a fix comes first.
+    expect(listed[0]).toMatchObject({
+      id: 'GHSA-aaaa-bbbb-cccc',
+      type: 'fixFound',
+    })
+    expect(listed[1]).toEqual({
       id: 'CVE-2024-10000',
       type: 'errorComputingFix',
       ghsa: null,
@@ -389,9 +448,15 @@ describe('fix_suggestions starts a computation', () => {
     })
     expect(body['truncated']).toEqual({
       shown: 50,
-      total: 53,
+      total: 54,
+      omitted_ids: [
+        'CVE-2024-10049',
+        'CVE-2024-10050',
+        'CVE-2024-10051',
+        'CVE-2024-10052',
+      ],
       message:
-        'Pass specific vulnerability_ids to see the vulnerabilities left out.',
+        'Start a new computation with some of omitted_ids as vulnerability_ids (costs 10 quota units) to see them.',
     })
   })
 
@@ -454,6 +519,21 @@ describe('fix_suggestions resumes a computation', () => {
     expect(api.isDone()).toBe(true)
     expect(clock.waits).toEqual([1000])
     expect(parse(result)).toMatchObject({ status: 'succeeded' })
+  })
+
+  test('a resume whose status read fails upstream hands back the id', async () => {
+    nock(API).get(`${COMPUTATIONS}/${ID}`).reply(502, 'bad gateway')
+
+    const result = await tool().handler(
+      { org_slug: 'my-org', computation_id: ID },
+      withToken,
+    )
+    expect(result.isError).toBeUndefined()
+    // The status is unknown, so the result names none.
+    expect(parse(result)).toEqual({
+      computation_id: ID,
+      message: `Still computing. Call fix_suggestions again with org_slug "my-org" and computation_id "${ID}" to get the result; resuming costs no quota.`,
+    })
   })
 
   test('reports a failed computation as an error with its reason', async () => {
@@ -544,6 +624,32 @@ describe('fix_suggestions start errors', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(
       /^Socket API quota for organization "my-org" is too low to start a fix computation, which costs 10 units\./u,
+    )
+  })
+
+  test('any other 429 is a plain rate limit', async () => {
+    nock(API).post(COMPUTATIONS).query(true).reply(429, 'Too many requests')
+
+    const result = await tool().handler(START_ARGS, withToken)
+    expect(result.content[0]!.text).toMatch(
+      /^Socket rate-limited the request to start a fix computation for organization "my-org"\./u,
+    )
+  })
+
+  test('a 403 for the token quota ceiling says to use a bigger token', async () => {
+    nock(API)
+      .post(COMPUTATIONS)
+      .query(true)
+      .reply(403, {
+        error: {
+          message:
+            'Insufficient max quota on API token. Please use a token with more max quota.',
+        },
+      })
+
+    const result = await tool().handler(START_ARGS, withToken)
+    expect(result.content[0]!.text).toMatch(
+      /^The token's maximum Socket API quota is below the 10 units/u,
     )
   })
 
@@ -656,14 +762,49 @@ describe('fix_suggestions argument rules', () => {
     expect(validateInput(args)).toEqual({ valid: false, issues })
   })
 
-  test('rejects ids that are not GHSA or CVE, and waits past the cap', () => {
-    for (const args of [
-      { org_slug: 'o', repo_slug: 'r', vulnerability_ids: ['lodash'] },
-      { org_slug: 'o', repo_slug: 'r', vulnerability_ids: [] },
-      { org_slug: 'o', computation_id: ID, wait_seconds: 26 },
-      { org_slug: 'o', computation_id: ID, wait_seconds: -1 },
-    ]) {
-      expect(validateInput(args)).toMatchObject({ valid: false })
-    }
+  test.each([
+    [
+      'an id that is not GHSA or CVE',
+      { vulnerability_ids: ['lodash'] },
+      '/vulnerability_ids/0',
+    ],
+    ['an empty id list', { vulnerability_ids: [] }, '/vulnerability_ids'],
+    [
+      'a blank target',
+      { repo_slug: '  ', vulnerability_ids: ['*'] },
+      '/repo_slug',
+    ],
+    [
+      'a release age the API rejects',
+      { vulnerability_ids: ['*'], minimum_release_age: 'tomorrow' },
+      '/minimum_release_age',
+    ],
+  ])('rejects %s', (_name, extra, path) => {
+    expect(
+      validateInput({ org_slug: 'o', repo_slug: 'r', ...extra }),
+    ).toMatchObject({ valid: false, issues: [{ path }] })
+  })
+
+  test.each([
+    [
+      'a computation_id that is not a UUID',
+      { computation_id: '..' },
+      '/computation_id',
+    ],
+    [
+      'a wait past the cap',
+      { computation_id: ID, wait_seconds: 26 },
+      '/wait_seconds',
+    ],
+    [
+      'a negative wait',
+      { computation_id: ID, wait_seconds: -1 },
+      '/wait_seconds',
+    ],
+  ])('rejects %s on resume', (_name, extra, path) => {
+    expect(validateInput({ org_slug: 'o', ...extra })).toMatchObject({
+      valid: false,
+      issues: [{ path }],
+    })
   })
 })

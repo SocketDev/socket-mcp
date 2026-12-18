@@ -134,13 +134,13 @@ The tool needs the `fixes:list` scope. It is not read-only, because a start crea
 | `tar_hash`                                | String   | One of    | -       | Hash of an uploaded manifest tarball                                                              |
 | `vulnerability_ids`                       | String[] | To start  | -       | GHSA or CVE IDs (up to 100), or `["*"]` for every vulnerability                                   |
 | `allow_major_updates`                     | Boolean  | No        | `false` | Allow fixes that need a major version upgrade                                                     |
-| `minimum_release_age`                     | String   | No        | -       | Only suggest versions at least this old, e.g. `1h`, `2d`, `1w`                                    |
+| `minimum_release_age`                     | String   | No        | -       | A number and `s`, `m`, `h`, `d` or `w`, e.g. `1h`, `2d`, `1w`                                     |
 | `include_details`                         | Boolean  | No        | -       | Include advisory details (title, severity, KEV, EPSS, CWEs, a shortened description)              |
 | `include_responsible_direct_dependencies` | Boolean  | No        | -       | Include the direct dependencies that pull in each vulnerable package and the versions that fix it |
 | `computation_id`                          | String   | To resume | -       | Resume a computation; pass no target, IDs or options with it                                      |
 | `wait_seconds`                            | Integer  | No        | `20`    | Seconds to wait for the result (0–25)                                                             |
 
-A finished result lists counts per type and, for up to 50 vulnerabilities, the `type` (`fixFound`, `partialFixFound`, `noFixAvailable`, `fixNotApplicable` or `errorComputingFix`), the GHSA and CVE IDs, `fixes` (`purl`, `fixedVersion`, `updateType`, `manifestFiles`, `direct`, `dev`), the `unfixable` or `vulnerable` packages with their reasons and any withheld fix, and the error message of a fix that could not be computed. Pass specific `vulnerability_ids` to see the rest.
+A finished result lists counts per type and, for up to 50 vulnerabilities (fixable ones first), the `type` (`fixFound`, `partialFixFound`, `noFixAvailable`, `fixNotApplicable` or `errorComputingFix`), the GHSA and CVE IDs, `fixes` (`purl`, `fixedVersion`, `updateType`, `manifestFiles`, `direct`, `dev`), the `unfixable` or `vulnerable` packages with their reasons and any withheld fix, and the error message of a fix that could not be computed. A longer result names the IDs it left out; start a new computation with some of them to see them.
 
 ### package_files
 

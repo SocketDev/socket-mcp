@@ -52,9 +52,14 @@ const STATUS_READ_RESERVE_MS = 3000
 const MIN_REQUEST_BUDGET_MS = 10_000
 // Results list at most this many vulnerabilities; the rest are counted.
 export const MAX_LISTED_VULNERABILITIES = 50
+// A truncated result names at most this many of the vulnerabilities it left
+// out.
+const MAX_OMITTED_IDS = 500
 const MAX_ADVISORY_DESCRIPTION_LENGTH = 300
 const MAX_VULNERABILITY_IDS = 100
 
+// Leading or trailing space is the caller's; a blank value is never a target.
+const NON_BLANK = '\\S'
 const TARGET_FIELDS = ['repo_slug', 'full_scan_id', 'tar_hash'] as const
 const START_FIELDS = [
   ...TARGET_FIELDS,
@@ -75,20 +80,20 @@ const fixSuggestionsSchema = defineToolSchema(
       }),
       repo_slug: Type.Optional(
         Type.String({
-          minLength: 1,
+          pattern: NON_BLANK,
           description:
             'Repository to fix, e.g. "my-repo" or "my-github-org/my-repo". Uses the latest scan on the default branch. The usual target.',
         }),
       ),
       full_scan_id: Type.Optional(
         Type.String({
-          minLength: 1,
+          pattern: NON_BLANK,
           description: 'ID of the full scan to fix, instead of repo_slug.',
         }),
       ),
       tar_hash: Type.Optional(
         Type.String({
-          minLength: 1,
+          pattern: NON_BLANK,
           description:
             'Hash of a manifest tarball uploaded to Socket, instead of repo_slug.',
         }),
@@ -96,6 +101,7 @@ const fixSuggestionsSchema = defineToolSchema(
       vulnerability_ids: Type.Optional(
         Type.Array(
           Type.String({
+            // The API takes a GHSA suffix in lower case; the tool lowers it.
             pattern: '^(?:GHSA(?:-[0-9A-Za-z]{4}){3}|CVE-\\d{4}-\\d{4,}|\\*)$',
           }),
           {
@@ -114,10 +120,11 @@ const fixSuggestionsSchema = defineToolSchema(
       ),
       minimum_release_age: Type.Optional(
         Type.String({
-          minLength: 1,
-          maxLength: 16,
+          // The API's own format; anything else is refused after the start
+          // has already been charged.
+          pattern: '^\\d{1,6}[smhdw]$',
           description:
-            'Only suggest versions released at least this long ago, e.g. "1h", "2d", "1w".',
+            'Only suggest versions released at least this long ago: a number and s, m, h, d or w, e.g. "1h", "2d", "1w".',
         }),
       ),
       include_details: Type.Optional(
@@ -133,8 +140,8 @@ const fixSuggestionsSchema = defineToolSchema(
       ),
       computation_id: Type.Optional(
         Type.String({
-          minLength: 1,
-          maxLength: 64,
+          pattern:
+            '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$',
           description:
             'Resume a computation an earlier call returned. Pass only org_slug, computation_id and optionally wait_seconds. Resuming costs no quota.',
         }),
@@ -191,7 +198,8 @@ export function defineFixSuggestionsTool(
     annotations: {
       // Starting a computation creates server-side state and spends quota,
       // but never changes the project, and a repeated start of a running
-      // computation joins it.
+      // computation joins it (though every start, joined or not, costs 10
+      // quota units).
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
@@ -223,11 +231,11 @@ export function defineFixSuggestionsTool(
       const orgSlug = args.org_slug
 
       let computationId = args.computation_id
+      const resuming = computationId !== undefined
       let status: FixComputationStatus | undefined
       let computation: OrgFixComputationData | undefined
-      const resuming = computationId !== undefined
-      try {
-        if (computationId === undefined) {
+      if (computationId === undefined) {
+        try {
           const started = await startFixComputation(
             client,
             orgSlug,
@@ -235,50 +243,55 @@ export function defineFixSuggestionsTool(
           )
           computationId = started.id
           status = started.status
-          if (isTerminal(status)) {
-            // A finished computation's result comes from the status read.
-            computation = await getFixComputation(
-              client,
-              orgSlug,
-              computationId,
-            )
-            status = computation.status
-          }
-        } else {
-          computation = await getFixComputation(client, orgSlug, computationId)
-          status = computation.status
+        } catch (e) {
+          return upstreamError(e, orgSlug, undefined, 'start')
         }
-      } catch (e) {
-        return upstreamError(
-          e,
-          orgSlug,
-          computationId,
-          resuming ? 'resume' : 'start',
-        )
       }
 
-      for (let attempt = 0; !isTerminal(status); attempt += 1) {
-        const delay =
-          POLL_DELAYS_MS[Math.min(attempt, POLL_DELAYS_MS.length - 1)] ?? 0
-        if (
-          signal.aborted ||
-          now() + delay + STATUS_READ_RESERVE_MS > deadline
-        ) {
-          break
+      // Read the status at once when resuming, or when a start answered with
+      // a finished computation, whose result only a status read carries.
+      // Otherwise wait first. Keep reading until the computation finishes
+      // or time runs out.
+      let readNow = status === undefined || isTerminal(status)
+      for (
+        let waits = 0, reads = 0;
+        readNow || !isTerminal(status);
+        reads += 1
+      ) {
+        if (!readNow) {
+          const delay =
+            POLL_DELAYS_MS[Math.min(waits, POLL_DELAYS_MS.length - 1)] ?? 0
+          if (
+            signal.aborted ||
+            now() + delay + STATUS_READ_RESERVE_MS > deadline
+          ) {
+            break
+          }
+          waits += 1
+          try {
+            await wait(delay, signal)
+          } catch {
+            // The client cancelled the call while it waited.
+            break
+          }
         }
+        readNow = false
         try {
-          await wait(delay, signal)
           computation = await getFixComputation(client, orgSlug, computationId)
           status = computation.status
         } catch (e) {
-          // A status read that fails after the start still leaves a
-          // computation running upstream. 4xx answers are about this
-          // computation; anything else ends the wait and hands back the id.
+          if (isOversizedResponse(e)) {
+            return oversizedResult(e, computationId)
+          }
+          // A 4xx is about this computation (unknown id, denied); on the
+          // first read of a resume, so is a 429. Anything else (a 5xx, a
+          // timeout, a cancelled call) leaves the computation running
+          // upstream: end the wait and hand back the id.
           if (
             e instanceof UpstreamHttpError &&
             e.status >= 400 &&
             e.status < 500 &&
-            e.status !== 429
+            (e.status !== 429 || (resuming && reads === 0))
           ) {
             return upstreamError(e, orgSlug, computationId, 'resume')
           }
@@ -386,7 +399,9 @@ function toStartOptions(args: FixSuggestionsArgs): OrgFixesOptions {
         : { tar_hash: args.tar_hash ?? '' }
   return {
     ...target,
-    vulnerability_ids: (args.vulnerability_ids ?? []).join(','),
+    vulnerability_ids: (args.vulnerability_ids ?? [])
+      .map(normalizeVulnerabilityId)
+      .join(','),
     allow_major_updates: args.allow_major_updates ?? false,
     ...(args.minimum_release_age !== undefined
       ? { minimum_release_age: args.minimum_release_age }
@@ -403,6 +418,12 @@ function toStartOptions(args: FixSuggestionsArgs): OrgFixesOptions {
   }
 }
 
+// The API matches GHSA IDs with a lower-case suffix and refuses others after
+// the start has been charged.
+function normalizeVulnerabilityId(id: string): string {
+  return id.startsWith('GHSA-') ? `GHSA-${id.slice(5).toLowerCase()}` : id
+}
+
 function isTerminal(status: FixComputationStatus | undefined): boolean {
   return status === 'succeeded' || status === 'failed'
 }
@@ -416,6 +437,14 @@ function textResult(value: unknown): ToolCallResult {
 
 type FixType = FixDetail['type']
 
+const TYPE_ORDER: readonly FixType[] = [
+  'fixFound',
+  'partialFixFound',
+  'noFixAvailable',
+  'fixNotApplicable',
+  'errorComputingFix',
+]
+
 // A compact view of a finished computation: counts per result type, then one
 // entry per vulnerability with the fields an agent acts on. Byte offsets,
 // ancestor trees and dependency chains stay out.
@@ -428,7 +457,12 @@ export function formatSucceeded(
   for (const [, detail] of entries) {
     summary[detail.type] = (summary[detail.type] ?? 0) + 1
   }
-  const listed = entries.slice(0, MAX_LISTED_VULNERABILITIES)
+  // Fixable vulnerabilities first, so a cut drops the least actionable.
+  const ordered = [...entries].sort(
+    ([, a], [, b]) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type),
+  )
+  const listed = ordered.slice(0, MAX_LISTED_VULNERABILITIES)
+  const omitted = ordered.slice(MAX_LISTED_VULNERABILITIES).map(([id]) => id)
   return {
     computation_id: computationId,
     status: 'succeeded',
@@ -439,8 +473,9 @@ export function formatSucceeded(
           truncated: {
             shown: listed.length,
             total: entries.length,
+            omitted_ids: omitted.slice(0, MAX_OMITTED_IDS),
             message:
-              'Pass specific vulnerability_ids to see the vulnerabilities left out.',
+              'Start a new computation with some of omitted_ids as vulnerability_ids (costs 10 quota units) to see them.',
           },
         }
       : {}),
@@ -536,6 +571,39 @@ function responsibleDirectDependencies(
   return value ? { responsibleDirectDependencies: value } : {}
 }
 
+// The SDK refuses a response body over its 10 MiB limit before the tool can
+// trim it. The message sits on the error or one of its causes.
+function isOversizedResponse(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    if (/exceeds maximum size limit/iu.test(current.message)) {
+      return true
+    }
+    current = current.cause
+  }
+  return false
+}
+
+function oversizedResult(
+  error: unknown,
+  computationId: string,
+): ToolCallResult {
+  logger.error({ tool: 'fix_suggestions' }, 'fix computation result too large')
+  return markUpstreamHttpOutcome(
+    {
+      __proto__: null,
+      content: [
+        {
+          type: 'text',
+          text: `Fix computation ${computationId} finished, but its result is too large to read. Start a new computation with fewer vulnerability_ids instead of "*" (costs 10 quota units).`,
+        },
+      ],
+      isError: true,
+    },
+    error,
+  )
+}
+
 // Turn an upstream failure into an error result that says what to do next.
 function upstreamError(
   error: unknown,
@@ -548,11 +616,19 @@ function upstreamError(
   if (error instanceof UpstreamHttpError && error.status === 429) {
     if (phase === 'resume') {
       text = `Socket rate-limited the status read for fix computation ${computationId}. Wait a moment, then call fix_suggestions again with org_slug "${orgSlug}" and computation_id "${computationId}". (${detail})`
-    } else if (/pending or running|active/iu.test(detail)) {
+    } else if (/pending or running/iu.test(detail)) {
       text = `Organization "${orgSlug}" already has the maximum of 10 fix computations pending or running. Wait for one to finish, or resume one you started with its computation_id (resuming costs no quota), then try again. (${detail})`
-    } else {
+    } else if (/insufficient quota/iu.test(detail)) {
       text = `Socket API quota for organization "${orgSlug}" is too low to start a fix computation, which costs 10 units. Wait for the quota to refill, then try again. (${detail})`
+    } else {
+      text = `Socket rate-limited the request to start a fix computation for organization "${orgSlug}". Wait a moment, then try again. (${detail})`
     }
+  } else if (
+    error instanceof UpstreamHttpError &&
+    error.status === 403 &&
+    /max quota/iu.test(detail)
+  ) {
+    text = `The token's maximum Socket API quota is below the 10 units a fix computation costs. Use a token with a higher quota. (${detail})`
   } else if (error instanceof UpstreamHttpError && error.status === 403) {
     text = `Socket refused the fix computation for organization "${orgSlug}". The token needs the \`fixes:list\` scope and access to the repository; if you signed in with OAuth, sign in again to grant \`fixes:list\`. Organizations that limit OAuth tokens to granted repositories don't accept tar_hash. (${detail})`
   } else if (
@@ -563,9 +639,12 @@ function upstreamError(
     text = `No fix computation "${computationId}" in organization "${orgSlug}". Start a new one with the target and vulnerability_ids. (${detail})`
   } else {
     text =
-      phase === 'start'
-        ? `Error starting a fix computation for ${orgSlug}: ${detail}`
-        : `Error reading fix computation ${computationId} for ${orgSlug}: ${detail}`
+      phase === 'resume'
+        ? `Error reading fix computation ${computationId} for ${orgSlug}: ${detail}`
+        : error instanceof UpstreamHttpError
+          ? `Error starting a fix computation for ${orgSlug}: ${detail}`
+          : // No answer came back, so the computation may have started.
+            `Error starting a fix computation for ${orgSlug}: ${detail}. The computation may have started anyway; calling again with the same inputs joins it while it is pending or running (each start costs 10 quota units).`
   }
   logger.error({ tool: 'fix_suggestions' }, 'upstream request failed')
   return markUpstreamHttpOutcome(

@@ -88,11 +88,21 @@ async function callSdk<T>(label: string, call: () => Promise<T>): Promise<T> {
       const { response } = e.cause
       throw new UpstreamHttpError(
         response.status,
-        `${label} ${response.status}: ${response.text()}`,
+        `${label} ${response.status}: ${truncate(response.text())}`,
       )
     }
     throw e
   }
+}
+
+// A 5xx body can be a whole HTML error page; the tool text needs only its
+// start.
+const MAX_ERROR_BODY_LENGTH = 500
+
+function truncate(text: string): string {
+  return text.length > MAX_ERROR_BODY_LENGTH
+    ? `${text.slice(0, MAX_ERROR_BODY_LENGTH)}…`
+    : text
 }
 
 function unwrap<T>(
