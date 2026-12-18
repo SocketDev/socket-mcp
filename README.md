@@ -218,6 +218,10 @@ The complete tool roster, schemas, parameters, and result examples are in the [s
 
 See [depscore](docs/service.md#depscore).
 
+#### package_alerts
+
+See [package_alerts](docs/service.md#package_alerts).
+
 #### organizations
 
 See [organizations](docs/service.md#organizations).

@@ -61,6 +61,56 @@ The API response determines which package records appear. Compare the result wit
 
 </details>
 
+### package_alerts
+
+Explain why Socket flags one package version. Returns every alert on the package in full, sorted most severe first: `type`, `severity`, `category`, `file`, `props` (including `cveId` and `ghsaId` on vulnerability alerts), `action`, `actionSource`, `fix`, `patch`, and `reachability`. Each returned alert type is described once with its `title`, `description`, `suggestion`, and `nextStepTitle`. Unlike `depscore`, which summarizes at most 10 alerts with reasons cut at 240 characters, this tool never shortens an alert; it only caps how many it returns.
+
+It reads the same `POST /v0/purl?alerts=true` record as `depscore` (100 quota units, scope `packages:list`) plus `POST /v0/alert-types` (1 unit, no scope).
+
+| Parameter    | Type    | Required | Default | Description                                                                        |
+| ------------ | ------- | -------- | ------- | ---------------------------------------------------------------------------------- |
+| `ecosystem`  | String  | No       | `npm`   | Package ecosystem, as for `depscore`                                               |
+| `depname`    | String  | ✅ Yes   | -       | Package name                                                                       |
+| `version`    | String  | ✅ Yes   | -       | Exact version; `^` and `~` are stripped. `unknown` lets Socket resolve one.        |
+| `platform`   | String  | No       | -       | OS-architecture hint (`linux-x64`, `darwin-arm64`) for platform-specific artifacts |
+| `max_alerts` | Integer | No       | `50`    | Most alerts to return, most severe first (1–1000). Less severe ones are left out.  |
+
+The result is one JSON text block per artifact:
+
+```json
+{
+  "package": "pkg:npm/<package>@<version>",
+  "report": "<Socket package report URL>",
+  "totalAlerts": 62,
+  "returnedAlerts": 50,
+  "omittedAlerts": 12,
+  "note": "12 less severe alert(s) left out; call again with a higher max_alerts (up to 1000) to see them.",
+  "alerts": [
+    {
+      "key": "<alert key>",
+      "type": "criticalCVE",
+      "severity": "critical",
+      "category": "vulnerability",
+      "file": "<path>",
+      "props": { "cveId": "CVE-…", "ghsaId": "GHSA-…" },
+      "action": "error",
+      "actionSource": { "type": "…", "candidates": [] },
+      "fix": { "type": "upgrade", "description": "…" }
+    }
+  ],
+  "alertTypes": {
+    "criticalCVE": {
+      "title": "…",
+      "description": "…",
+      "suggestion": "…",
+      "nextStepTitle": "…"
+    }
+  }
+}
+```
+
+`omittedAlerts` and `note` appear only when alerts were left out. If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
+
 ### organizations
 
 List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`) require.
@@ -233,7 +283,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_alerts` returns JSON built from the package record. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 

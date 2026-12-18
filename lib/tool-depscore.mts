@@ -33,7 +33,9 @@ export interface DepscorePackageInput {
 
 export interface DepscoreAlertTypeMetadata {
   description: string
+  nextStepTitle: string
   propLabels: ReadonlyMap<string, string>
+  suggestion: string
   title: string
 }
 
@@ -69,7 +71,10 @@ const MAX_ALERT_REASON_CHARS = 240
 const MAX_ALERT_PROP_DETAILS = 2
 const MAX_ALERT_PROP_VALUE_CHARS = 120
 const ALERT_TYPE_METADATA_CACHE_TTL_MS = 60 * 60 * 1000
-const ALERT_SEVERITY_RANK = new Map<string, number>([
+export const ALERT_SEVERITY_RANK: ReadonlyMap<string, number> = new Map<
+  string,
+  number
+>([
   ['critical', 0],
   ['high', 1],
   ['middle', 2],
@@ -369,76 +374,16 @@ export async function handleDepscoreRequest(
     return components
   }
 
-  let response
-  try {
-    response = await httpRequest(SOCKET_API_URL, {
-      method: 'POST',
-      headers: buildSocketHeaders(accessToken, userAgent),
-      body: JSON.stringify({ components }),
-    })
-  } catch (e) {
-    logger.error({ tool: 'depscore' }, 'upstream request failed')
-    return markUpstreamHttpOutcome(
-      errorResult('Error connecting to Socket API'),
-      e,
-    )
+  const fetched = await fetchDepscoreBody(components, {
+    accessToken,
+    userAgent,
+  })
+  if ('isError' in fetched) {
+    return fetched
   }
-
-  const responseText = response.text()
-
-  if (response.status === 401) {
-    const errorMsg = `Socket authentication failed [401]. Re-authenticate and retry. ${responseText}`
-    logger.error({ tool: 'depscore', status: 401 }, 'upstream request denied')
-    return markUpstreamHttpOutcome(
-      errorResult(errorMsg),
-      new UpstreamHttpError(401, 'depscore endpoint 401'),
-    )
-  }
-
-  if (response.status === 403) {
-    const errorMsg = `Socket denied access [403]. Re-authenticate with the correct organization or repository permissions and retry. ${responseText}`
-    logger.error({ tool: 'depscore', status: 403 }, 'upstream request denied')
-    return markUpstreamHttpOutcome(
-      errorResult(errorMsg),
-      new UpstreamHttpError(403, 'depscore endpoint 403'),
-    )
-  }
-
-  if (response.status !== 200) {
-    const errorMsg = `Error processing packages: [${response.status}] ${responseText}`
-    logger.error(
-      { tool: 'depscore', status: response.status },
-      'upstream request failed',
-    )
-    return markUpstreamHttpOutcome(
-      errorResult(errorMsg),
-      new UpstreamHttpError(
-        response.status,
-        `depscore endpoint ${response.status}`,
-      ),
-    )
-  }
+  const parsed = fetched
 
   try {
-    const contentTypeValue = response.headers['content-type'] || ''
-    const responseIsNdjson = contentTypeValue.includes('x-ndjson')
-    const bodyText = await pollUnscored(
-      responseText,
-      responseIsNdjson,
-      accessToken,
-      userAgent,
-    )
-    // A body the poll changed holds one artifact per line, whatever the
-    // first response's format.
-    const isNdjson = responseIsNdjson || bodyText !== responseText
-    const parsed = parseDepscoreBody(bodyText, isNdjson)
-    if (!parsed.documents.length && parsed.malformed) {
-      return markUpstreamHttpOutcome(
-        errorResult('No valid JSON objects found in NDJSON response'),
-        new Error('depscore response had no parseable documents'),
-      )
-    }
-
     const alertTypes = collectDepscoreAlertTypes(parsed.documents)
     const alertMetadata = await fetchDepscoreAlertTypeMetadata(
       alertTypes,
@@ -482,6 +427,101 @@ export async function handleDepscoreRequest(
     }
   } catch (e) {
     logger.error({ tool: 'depscore' }, 'response parse failed')
+    return markUpstreamHttpOutcome(
+      errorResult('Error parsing response from Socket API'),
+      e,
+    )
+  }
+}
+
+export interface DepscoreFetchOptions {
+  accessToken: string
+  userAgent?: string | undefined
+  // The tool name for logs and upstream error labels.
+  tool?: string | undefined
+}
+
+/**
+ * POST the components to `/v0/purl` with full alerts, wait once for packages
+ * Socket has not scored yet, and split the body into package documents and
+ * control frames. Shared by `depscore` and `package_alerts`. Returns a tool
+ * error result for a failed request or an unparseable body.
+ */
+export async function fetchDepscoreBody(
+  components: ReadonlyArray<{ purl: string }>,
+  options: DepscoreFetchOptions,
+): Promise<DepscoreParsedBody | ToolErrorResult> {
+  const { accessToken, userAgent } = options
+  const tool = options.tool ?? 'depscore'
+  let response
+  try {
+    response = await httpRequest(SOCKET_API_URL, {
+      method: 'POST',
+      headers: buildSocketHeaders(accessToken, userAgent),
+      body: JSON.stringify({ components }),
+    })
+  } catch (e) {
+    logger.error({ tool }, 'upstream request failed')
+    return markUpstreamHttpOutcome(
+      errorResult('Error connecting to Socket API'),
+      e,
+    )
+  }
+
+  const responseText = response.text()
+
+  if (response.status === 401) {
+    const errorMsg = `Socket authentication failed [401]. Re-authenticate and retry. ${responseText}`
+    logger.error({ tool, status: 401 }, 'upstream request denied')
+    return markUpstreamHttpOutcome(
+      errorResult(errorMsg),
+      new UpstreamHttpError(401, `${tool} endpoint 401`),
+    )
+  }
+
+  if (response.status === 403) {
+    const errorMsg = `Socket denied access [403]. Re-authenticate with the correct organization or repository permissions and retry. ${responseText}`
+    logger.error({ tool, status: 403 }, 'upstream request denied')
+    return markUpstreamHttpOutcome(
+      errorResult(errorMsg),
+      new UpstreamHttpError(403, `${tool} endpoint 403`),
+    )
+  }
+
+  if (response.status !== 200) {
+    const errorMsg = `Error processing packages: [${response.status}] ${responseText}`
+    logger.error({ tool, status: response.status }, 'upstream request failed')
+    return markUpstreamHttpOutcome(
+      errorResult(errorMsg),
+      new UpstreamHttpError(
+        response.status,
+        `${tool} endpoint ${response.status}`,
+      ),
+    )
+  }
+
+  try {
+    const contentTypeValue = response.headers['content-type'] || ''
+    const responseIsNdjson = contentTypeValue.includes('x-ndjson')
+    const bodyText = await pollUnscored(
+      responseText,
+      responseIsNdjson,
+      accessToken,
+      userAgent,
+    )
+    // A body the poll changed holds one artifact per line, whatever the
+    // first response's format.
+    const isNdjson = responseIsNdjson || bodyText !== responseText
+    const parsed = parseDepscoreBody(bodyText, isNdjson)
+    if (!parsed.documents.length && parsed.malformed) {
+      return markUpstreamHttpOutcome(
+        errorResult('No valid JSON objects found in NDJSON response'),
+        new Error(`${tool} response had no parseable documents`),
+      )
+    }
+    return parsed
+  } catch (e) {
+    logger.error({ tool }, 'response parse failed')
     return markUpstreamHttpOutcome(
       errorResult('Error parsing response from Socket API'),
       e,
@@ -665,7 +705,7 @@ export function parseDepscoreBody(
   return parsed
 }
 
-interface PurlParts {
+export interface PurlParts {
   type: string
   namespace: string
   name: string
@@ -679,7 +719,7 @@ function packagePart(type: string, value: unknown): string {
   return type === 'maven' || type === 'golang' ? value : value.toLowerCase()
 }
 
-function requestPurlParts(purl: string): PurlParts | undefined {
+export function requestPurlParts(purl: string): PurlParts | undefined {
   try {
     const parsed = PackageURL.fromString(purl)
     const type = String(parsed.type ?? '').toLowerCase()
@@ -755,7 +795,7 @@ export function isNotFoundDocument(document: Record<string, unknown>): boolean {
   )
 }
 
-function controlFrameReason(frame: Record<string, unknown>): string {
+export function controlFrameReason(frame: Record<string, unknown>): string {
   for (const key of ['error', 'message', 'reason']) {
     const value = frame[key]
     if (typeof value === 'string' && value.trim()) {
@@ -915,6 +955,8 @@ export async function fetchDepscoreAlertTypeMetadata(
         continue
       }
       const description: unknown = Reflect.get(item, 'description')
+      const nextStepTitle: unknown = Reflect.get(item, 'nextStepTitle')
+      const suggestion: unknown = Reflect.get(item, 'suggestion')
       const title: unknown = Reflect.get(item, 'title')
       const rawPropLabels: unknown = Reflect.get(item, 'props')
       const propLabels = new Map<string, string>()
@@ -934,7 +976,9 @@ export async function fetchDepscoreAlertTypeMetadata(
       }
       const alertTypeMetadata = {
         description: typeof description === 'string' ? description : '',
+        nextStepTitle: typeof nextStepTitle === 'string' ? nextStepTitle : '',
         propLabels,
+        suggestion: typeof suggestion === 'string' ? suggestion : '',
         title: typeof title === 'string' ? title : '',
       }
       metadata.set(type, alertTypeMetadata)

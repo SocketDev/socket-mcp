@@ -17,6 +17,13 @@ const validArguments: Record<string, Record<string, unknown>> = {
     ],
     platform: 'linux-x64',
   },
+  package_alerts: {
+    ecosystem: 'npm',
+    depname: 'fictional-package',
+    version: '1.0.0',
+    platform: 'linux-x64',
+    max_alerts: 25,
+  },
   organizations: {},
   alerts: {
     org_slug: 'fictional-org',
@@ -86,7 +93,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all seven tools', () => {
+  test('accepts a valid argument object for all eight tools', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -122,6 +129,7 @@ describe('tool argument validation', () => {
   test('rejects omitted required fields', () => {
     for (const toolName of [
       'depscore',
+      'package_alerts',
       'alerts',
       'threat_feed',
       'package_files',

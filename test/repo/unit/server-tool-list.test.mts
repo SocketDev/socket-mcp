@@ -55,6 +55,7 @@ describe('the shipped tool set', () => {
     )
     expect(openWorldByName).toEqual({
       depscore: true,
+      package_alerts: true,
       organizations: false,
       alerts: false,
       threat_feed: true,
@@ -64,6 +65,7 @@ describe('the shipped tool set', () => {
     })
     expect(entries.map(entry => entry.name)).toEqual([
       'depscore',
+      'package_alerts',
       'organizations',
       'alerts',
       'threat_feed',

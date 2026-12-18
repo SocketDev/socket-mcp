@@ -30,6 +30,7 @@ import type {
 import { tokenIdentity } from './tool-audit.mts'
 import { defineAlertsTool } from './tool-alerts.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
+import { definePackageAlertsTool } from './tool-package-alerts.mts'
 import {
   definePackageFileContentsTool,
   definePackageFileGrepTool,
@@ -121,6 +122,7 @@ export function authRequiredResult(): ToolErrorResult {
 export function buildToolSpecs(): ValidatedToolSpec[] {
   return [
     defineDepscoreTool(),
+    definePackageAlertsTool(),
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),

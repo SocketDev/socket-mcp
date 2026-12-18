@@ -50,6 +50,7 @@ Using server script: /path/to/socket-mcp/index.ts
 ℹ Negotiated protocol version: 2026-07-28
 ℹ Available tools: [
   'depscore',
+  'package_alerts',
   'organizations',
   'alerts',
   'threat_feed',
