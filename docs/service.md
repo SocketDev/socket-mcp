@@ -109,7 +109,7 @@ The result is one JSON text block per package version:
 }
 ```
 
-`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), the result merges the alerts of all of them, each distinct alert once, and `artifacts` says how many; with `platform`, only the alerts of the artifact picked for that platform are returned (the same pick `depscore` makes, which falls back to a source or universal build when nothing matches). If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
+`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), the result merges the alerts of all of them, each distinct alert once, and `artifacts` says how many; with `platform`, only the alerts of the artifact picked for that platform are returned (the same pick `depscore` makes, which falls back to a source or universal build when nothing matches). `scanPending` says Socket had not finished scanning the version, so alerts may be incomplete, and `malformedLines` says some response lines could not be parsed. If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
 
 ### organizations
 

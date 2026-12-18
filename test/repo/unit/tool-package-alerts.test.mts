@@ -354,6 +354,80 @@ describe('handlePackageAlerts', () => {
     })
   })
 
+  test('looks up an exact npm 1.0.0, not the latest version', async () => {
+    const upstream = nock(API)
+      .post('/v0/purl', { components: [{ purl: 'pkg:npm/fixture-pkg@1.0.0' }] })
+      .query(true)
+      .reply(
+        200,
+        JSON.stringify({
+          type: 'npm',
+          name: 'fixture-pkg',
+          version: '1.0.0',
+          inputPurl: 'pkg:npm/fixture-pkg@1.0.0',
+          score: { overall: 0.9 },
+          alerts: [],
+        }),
+        { 'content-type': 'application/json' },
+      )
+
+    const output = parseOutput(
+      await handlePackageAlerts(
+        { depname: 'fixture-pkg', version: '1.0.0' },
+        OPTIONS,
+      ),
+    )
+
+    expect(upstream.isDone()).toBe(true)
+    expect(output.package).toBe('pkg:npm/fixture-pkg@1.0.0')
+  })
+
+  test('says when Socket has not finished scanning the version', async () => {
+    const unscored = JSON.stringify({
+      type: 'npm',
+      name: 'fixture-pkg',
+      version: '1.2.3',
+      inputPurl: 'pkg:npm/fixture-pkg@1.2.3',
+      score: {},
+      alerts: [],
+    })
+    nock(API)
+      .post('/v0/purl')
+      .query(query => query['poll'] !== 'true')
+      .reply(200, unscored, { 'content-type': 'application/json' })
+    const poll = nock(API)
+      .post('/v0/purl')
+      .query(query => query['poll'] === 'true')
+      .reply(200, unscored, { 'content-type': 'application/x-ndjson' })
+
+    const result = await handlePackageAlerts(
+      { depname: 'fixture-pkg', version: '1.2.3' },
+      OPTIONS,
+    )
+
+    expect(poll.isDone()).toBe(true)
+    expect(result.isError).toBeUndefined()
+    expect(parseOutput(result)).toMatchObject({ scanPending: true })
+  })
+
+  test('says when response lines could not be parsed', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, JSON.stringify(packageDocument([])) + '\n{not json\n', {
+        'content-type': 'application/x-ndjson',
+      })
+
+    const output = parseOutput(
+      await handlePackageAlerts(
+        { depname: 'fixture-pkg', version: '1.2.3' },
+        OPTIONS,
+      ),
+    )
+
+    expect(output).toMatchObject({ malformedLines: 1 })
+  })
+
   test('reports a package Socket does not know', async () => {
     mockPurl({
       type: 'npm',

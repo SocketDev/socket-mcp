@@ -125,6 +125,16 @@ export function selectAlerts(
   return { alerts, shown: alerts.slice(0, maxAlerts) }
 }
 
+export interface PackageAlertsContext {
+  // How many artifacts of the version (PyPI wheels, say) the alerts were
+  // merged from.
+  artifactCount?: number | undefined
+  // Response lines that could not be parsed, so alerts may be missing.
+  malformedLines?: number | undefined
+  // Socket had not finished scanning the version, even after one poll.
+  scanPending?: boolean | undefined
+}
+
 /**
  * Render one artifact's alerts as JSON: every alert untouched, sorted most
  * severe first and capped at `maxAlerts`, with the alert-type metadata listed
@@ -134,10 +144,16 @@ export function formatPackageAlerts(
   document: Record<string, unknown>,
   maxAlerts: number,
   alertMetadata: ReadonlyMap<string, DepscoreAlertTypeMetadata>,
-  // How many artifacts of the version (PyPI wheels, say) the alerts were
-  // merged from.
-  artifactCount = 1,
+  context?: PackageAlertsContext | undefined,
 ): Record<string, unknown> {
+  const {
+    artifactCount = 1,
+    malformedLines = 0,
+    scanPending = false,
+  } = {
+    __proto__: null,
+    ...context,
+  } as PackageAlertsContext
   const { alerts, shown } = selectAlerts(document, maxAlerts)
 
   const alertTypes: Record<string, unknown> = {}
@@ -183,12 +199,30 @@ export function formatPackageAlerts(
         }
       : {}),
     ...(artifactCount > 1 ? { artifacts: artifactCount } : {}),
+    ...(scanPending
+      ? {
+          scanPending: true,
+          scanPendingNote:
+            'Socket has not finished scanning this version, so these alerts may be incomplete. Try again later.',
+        }
+      : {}),
+    ...(malformedLines > 0
+      ? {
+          malformedLines,
+          malformedNote: `${malformedLines} response line(s) could not be parsed, so alerts may be missing.`,
+        }
+      : {}),
     alerts: shown,
     alertTypes,
     ...(missingAlertTypes.length
       ? { alertTypeMetadataUnavailable: missingAlertTypes }
       : {}),
   }
+}
+
+function hasOverallScore(document: Record<string, unknown>): boolean {
+  const score = document['score']
+  return isObject(score) && Reflect.get(score, 'overall') !== undefined
 }
 
 export async function handlePackageAlerts(
@@ -203,7 +237,17 @@ export async function handlePackageAlerts(
   const version = args.version.replace(/[\^~]/g, '')
   let purl: string
   try {
-    purl = buildPurl(args.ecosystem ?? 'npm', args.depname, version)
+    // `version` is documented as exact here, so 1.0.0 is a real version,
+    // not the model placeholder depscore drops.
+    purl = buildPurl(
+      args.ecosystem ?? 'npm',
+      args.depname,
+      version,
+      undefined,
+      {
+        exactVersion: true,
+      },
+    )
   } catch (error) {
     if (!(error instanceof PurlError || error instanceof URIError)) {
       throw error
@@ -240,7 +284,12 @@ export async function handlePackageAlerts(
   const scored = documents.filter(document => !isNotFoundDocument(document))
   if (!scored.length) {
     logger.info({ tool: 'package_alerts' }, 'package not found')
-    return errorResult(`${purl}: Not found.`)
+    return errorResult(
+      `${purl}: Not found.` +
+        (fetched.malformed
+          ? ` ${fetched.malformed} response line(s) could not be parsed, so the package may have been dropped.`
+          : ''),
+    )
   }
   // One result per package version. With a platform hint, the alerts of the
   // artifact that matches it; otherwise those of every artifact (PyPI wheels,
@@ -252,7 +301,11 @@ export async function handlePackageAlerts(
     group.push(scored[i]!)
     groups.set(key, group)
   }
-  const found: Array<{ document: Record<string, unknown>; count: number }> = []
+  const found: Array<{
+    document: Record<string, unknown>
+    count: number
+    pending: boolean
+  }> = []
   // oxlint-disable-next-line socket/prefer-cached-for-loop -- Map iterator
   for (const group of groups.values()) {
     const picked = args.platform
@@ -273,6 +326,7 @@ export async function handlePackageAlerts(
     found.push({
       document: { ...picked[0]!, alerts },
       count: picked.length,
+      pending: !picked.some(hasOverallScore),
     })
   }
 
@@ -287,10 +341,14 @@ export async function handlePackageAlerts(
     userAgent,
   )
   return {
-    content: found.map(({ document, count }) => ({
+    content: found.map(({ document, count, pending }) => ({
       type: 'text' as const,
       text: JSON.stringify(
-        formatPackageAlerts(document, maxAlerts, alertMetadata, count),
+        formatPackageAlerts(document, maxAlerts, alertMetadata, {
+          artifactCount: count,
+          malformedLines: fetched.malformed,
+          scanPending: pending,
+        }),
         null,
         2,
       ),
