@@ -396,7 +396,9 @@ export function formatAlertTable(columns: readonly PackageColumn[]): string {
     }
   }
   if (!worst.size) {
-    return 'Alerts: none of the found packages has alerts.'
+    return columns.some(column => column.pending)
+      ? 'Alerts: the completed scans have no alerts; pending scans are unavailable.'
+      : 'Alerts: none of the found packages has alerts.'
   }
   const types = [...worst.keys()].sort(
     (left, right) =>
