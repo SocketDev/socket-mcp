@@ -27,7 +27,7 @@ export interface DepscoreTargetOptions {
 }
 
 export type DepscoreTarget =
-  | { kind: 'org'; orgSlug: string; url: string }
+  | { kind: 'org'; url: string }
   // `orgSlugs` lists the token's organizations when there were several, so the
   // response can tell the agent to pick one.
   | { kind: 'legacy'; url: string; orgSlugs: string[] }
@@ -51,13 +51,23 @@ function setFilters(url: URL, options: DepscoreTargetOptions): void {
   }
 }
 
-// The configured /v0/purl URL, plus the `actions` filter. Everything else is
-// left as configured.
+// The configured /v0/purl URL, plus the `actions` filter. A bare API origin
+// gets `/v0/purl` and depscore's default flags: hosted MCP's proxy rewrites a
+// POST to `/` into its own /v0/purl query, which would drop `actions`, `poll`
+// and `timeoutSec`.
 export function buildLegacyPurlUrl(
   apiUrl: string,
   options: DepscoreTargetOptions,
 ): string {
   const url = new URL(apiUrl)
+  if (url.pathname === '/') {
+    url.pathname = '/v0/purl'
+    for (const [key, value] of DEFAULT_PURL_QUERY) {
+      if (!url.searchParams.has(key)) {
+        url.searchParams.set(key, value)
+      }
+    }
+  }
   setFilters(url, options)
   return url.toString()
 }
@@ -149,17 +159,14 @@ export async function resolveDepscoreTarget(
   if (options.orgSlug) {
     return {
       kind: 'org',
-      orgSlug: options.orgSlug,
       url: buildOrgPurlUrl(apiUrl, options.orgSlug, options),
     }
   }
   const slugs = await config.listOrgSlugs()
   if (slugs?.length === 1) {
-    const orgSlug = slugs[0]!
     return {
       kind: 'org',
-      orgSlug,
-      url: buildOrgPurlUrl(apiUrl, orgSlug, options),
+      url: buildOrgPurlUrl(apiUrl, slugs[0]!, options),
     }
   }
   const orgSlugs = slugs ?? []

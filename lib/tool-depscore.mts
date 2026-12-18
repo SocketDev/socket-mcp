@@ -351,14 +351,16 @@ export function formatAlerts(
       action ? 'action: ' + action : '',
       actionSourceType ? 'actionSource: ' + actionSourceType : '',
     ].filter(Boolean)
-    const previous = summariesByType.get(cleanType)
+    // Alerts of one type that the policy decided differently stay separate.
+    const summaryKey = cleanType + '\0' + action + '\0' + actionSourceType
+    const previous = summariesByType.get(summaryKey)
     if (
       !previous ||
       actionRank < previous.actionRank ||
       (actionRank === previous.actionRank &&
         severityRank < previous.severityRank)
     ) {
-      summariesByType.set(cleanType, {
+      summariesByType.set(summaryKey, {
         label: annotations.length
           ? reasonWithDetails + ' (' + annotations.join(', ') + ')'
           : reasonWithDetails,
@@ -563,7 +565,8 @@ export async function handleDepscoreRequest(
       logger.info({ tool: 'depscore' }, 'no packages found')
       return errorResult(
         ['No packages were found.', ...outcome.lines].join('\n') +
-          malformedNote,
+          malformedNote +
+          orgNote,
       )
     }
 

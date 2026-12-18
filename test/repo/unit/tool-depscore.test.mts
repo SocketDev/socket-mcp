@@ -19,6 +19,7 @@ import {
   buildOrgPurlUrl,
   formatOrgSlugs,
   resolveDepscoreTarget,
+  withPoll,
 } from '../../../lib/depscore-target.mts'
 import {
   classifyToolFailure,
@@ -223,6 +224,18 @@ describe('formatAlerts', () => {
     ]
     expect(formatAlerts(alerts)).toMatch(
       /^Reason unavailable for blocked \(low, action: error\), Reason unavailable for ignored0 /,
+    )
+  })
+
+  test('keeps alerts of one type apart when the policy decided them differently', () => {
+    expect(
+      formatAlerts([
+        { type: 'usesEval', action: 'warn', actionSource: { type: 'a' } },
+        { type: 'usesEval', action: 'error', actionSource: { type: 'b' } },
+        { type: 'usesEval', action: 'error', actionSource: { type: 'b' } },
+      ]),
+    ).toBe(
+      'Reason unavailable for usesEval (action: error, actionSource: b) and Reason unavailable for usesEval (action: warn, actionSource: a)',
     )
   })
 
@@ -1394,6 +1407,24 @@ describe('org-scoped endpoint', () => {
     )
   })
 
+  test('names the organizations even when no package was found', async () => {
+    orgLookup(['org-a', 'org-b'])
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, '', { 'content-type': 'application/x-ndjson' })
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok' },
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain('No packages were found.')
+    expect(result.content[0]!.text).toContain(
+      'This token belongs to 2 organizations (org-a, org-b)',
+    )
+  })
+
   test('rejects a label it cannot place in an organization, before any lookup of packages', async () => {
     orgLookup(['org-a', 'org-b'])
     const purl = nock(API).post(/purl/).query(true).reply(200, SCORED_EXPRESS)
@@ -1439,13 +1470,13 @@ describe('org-scoped endpoint', () => {
           alerts: [
             {
               type: 'policyCheckWarnAlert',
-              severity: 'middle',
+              severity: 'critical',
               action: 'warn',
               actionSource: { type: 'org-default', candidates: [] },
             },
             {
               type: 'policyCheckErrorAlert',
-              severity: 'critical',
+              severity: 'low',
               action: 'error',
               actionSource: { type: 'alert-policy', candidates: [] },
             },
@@ -1460,7 +1491,7 @@ describe('org-scoped endpoint', () => {
       { accessToken: 'tok', orgSlug: 'my-org' },
     )
     expect(result.content[0]!.text).toContain(
-      'Reasons: Reason unavailable for policyCheckErrorAlert (critical, action: error, actionSource: alert-policy) and Reason unavailable for policyCheckWarnAlert (middle, action: warn, actionSource: org-default)',
+      'Reasons: Reason unavailable for policyCheckErrorAlert (low, action: error, actionSource: alert-policy) and Reason unavailable for policyCheckWarnAlert (critical, action: warn, actionSource: org-default)',
     )
   })
 })
@@ -1491,6 +1522,17 @@ describe('depscore target URLs', () => {
         actions: ['error'],
       }),
     ).toBe('https://api.socket.dev/v0/purl?alerts=true&actions=error')
+  })
+
+  test('posts a bare-origin legacy lookup to /v0/purl with its own query', () => {
+    // Hosted MCP's proxy rewrites a POST to `/` and drops its query.
+    expect(
+      withPoll(
+        buildLegacyPurlUrl('http://127.0.0.1:9', { actions: ['error'] }),
+      ),
+    ).toBe(
+      'http://127.0.0.1:9/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false&actions=error&poll=true&timeoutSec=20',
+    )
   })
 
   test('asks for org_slug when the org lookup failed and a label is set', async () => {
