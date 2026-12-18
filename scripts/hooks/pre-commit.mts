@@ -17,7 +17,14 @@ function readStagedFile(file: string): string {
 
 const staged = spawnSync(
   'git',
-  ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'],
+  [
+    'diff',
+    '--cached',
+    '--name-only',
+    '--diff-filter=ACMR',
+    '--ignore-submodules',
+    '-z',
+  ],
   { encoding: 'utf8' },
 )
 if (staged.status !== 0) {
