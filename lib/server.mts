@@ -33,6 +33,7 @@ import type {
 } from './tool-audit-event.mts'
 import { tokenIdentity } from './tool-audit.mts'
 import { defineAlertsTool } from './tool-alerts.mts'
+import { defineDependencySearchTool } from './tool-dependency-search.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
 import {
   definePackageFileContentsTool,
@@ -129,6 +130,7 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),
+    defineDependencySearchTool(),
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),
