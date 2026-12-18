@@ -19,6 +19,10 @@ import { registerEventHandlers } from './events.mts'
 import { readClientSource } from './client-source.mts'
 import type { ClientSource } from './client-source.mts'
 import { isOauthEnabled } from './oauth-config.mts'
+import {
+  PROMPTS_LIST_CACHE_TTL_MS,
+  registerPromptHandlers,
+} from './prompts.mts'
 import { registerSkillHandlers } from './skills.mts'
 import { buildToolAuditEvent, normalizeClient } from './tool-audit-event.mts'
 import type { ToolAuditClientInput } from './tool-audit-event.mts'
@@ -195,12 +199,17 @@ export function createConfiguredServer(
           ttlMs: TOOLS_LIST_CACHE_TTL_MS,
           cacheScope: 'public',
         },
+        'prompts/list': {
+          ttlMs: PROMPTS_LIST_CACHE_TTL_MS,
+          cacheScope: 'public',
+        },
       },
     },
   )
 
   registerEventHandlers(server, { userAgent })
   registerSkillHandlers(server)
+  registerPromptHandlers(server)
 
   server.setRequestHandler('tools/list', () => ({
     __proto__: null,
