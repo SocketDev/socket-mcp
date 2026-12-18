@@ -3,7 +3,7 @@
 #
 # The CLI exits 1 on a failure that is not listed here (a regression) and on a
 # listed scenario that now passes (a stale entry: delete it). Every entry has a
-# one-line reason. socket-mcp advertises the `tools` capability, and
+# one-line reason. socket-mcp advertises the `tools` and `prompts` capabilities, and
 # `resources` only to serve its MCP Skills files; the tools-call-* scenarios call fixture tools (test_image_content, ...) that only
 # the suite's reference server defines.
 server:
@@ -41,15 +41,13 @@ server:
   - resources-subscribe
   # No resource subscriptions: resources/unsubscribe answers -32601.
   - resources-unsubscribe
-  # No `prompts` capability: prompts/list answers -32601.
-  - prompts-list
-  # No `prompts` capability: prompts/get answers -32601.
+  # Fixture prompt does not exist; prompts/get answers -32602 for unknown prompts.
   - prompts-get-simple
-  # No `prompts` capability: prompts/get answers -32601.
+  # Fixture prompt does not exist; prompts/get answers -32602 for unknown prompts.
   - prompts-get-with-args
-  # No `prompts` capability: prompts/get answers -32601.
+  # Fixture prompt does not exist; prompts/get answers -32602 for unknown prompts.
   - prompts-get-embedded-resource
-  # No `prompts` capability: prompts/get answers -32601.
+  # Fixture prompt does not exist; prompts/get answers -32602 for unknown prompts.
   - prompts-get-with-image
   # Stateless serving issues no Mcp-Session-Id by design; the scenario only warns, and baseline mode counts a warning as a failure.
   - server-sse-multiple-streams

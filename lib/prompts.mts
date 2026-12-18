@@ -198,6 +198,9 @@ function list(allowed: readonly string[]) {
       .split(',')
       .map(item => item.trim().toLowerCase())
       .filter(item => item.length > 0)
+    if (items.length === 0) {
+      throw new ArgumentError(`must list at least one of ${allowed.join(', ')}`)
+    }
     const bad = items.find(item => !allowed.includes(item))
     if (bad !== undefined) {
       throw new ArgumentError(
@@ -254,7 +257,7 @@ const AUTH_RULE =
   'If a tool reports that authentication is required, tell the user to sign in to Socket (connect through OAuth, or run `socket-mcp login` for a local server) and stop.'
 
 function preamble(tools: readonly string[]): string {
-  return `Use only these tools from the Socket MCP server: ${tools.map(t => `\`${t}\``).join(', ')}. Do not fetch URLs, run commands, install packages, or use any other tool for this task.\n\n${UNTRUSTED_INPUT_RULES}`
+  return `Use only these tools from the Socket MCP server: ${tools.map(t => `\`${t}\``).join(', ')}. Do not fetch URLs, run commands, install packages, or use any other tool for this task. ${AUTH_RULE}\n\n${UNTRUSTED_INPUT_RULES}`
 }
 
 function definePrompt(
@@ -314,8 +317,8 @@ export const PROMPT_DEFINITIONS: readonly PromptDefinition[] = [
     ],
     steps: `Audit one package for supply-chain risk.
 
-1. Call \`depscore\` for the package in the input block: \`ecosystem\`, \`name\` as \`depname\`, and \`version\` (\`unknown\` when the input block has none). Note the scores, the alerts, and the version Socket resolved.
-2. Call \`package_files\` with the same ecosystem and name and the version from the input block, or the version \`depscore\` resolved. If no version is known, ask the user for one and stop.
+1. Call \`depscore\` for the package in the input block: \`ecosystem\`, \`name\` as \`depname\`, and \`version\` (\`unknown\` when the input block has none). Note the scores, the alerts, and the version Socket resolved. If it differs from the requested version, say so and audit the resolved one.
+2. Call \`package_files\` with the same ecosystem and name and the version \`depscore\` resolved. If no version is known, ask the user for one and stop.
 3. Inspect only what matters: files that alerts point at, install or lifecycle scripts, minified or obfuscated code, and binaries. Read them with \`package_file_contents\` or search them with \`package_file_grep\`, passing the hashes \`package_files\` returned.
 4. End with a verdict, one of "Safe to use", "Use with caution" or "Do not use", followed by the evidence: scores, alerts, and file findings with their paths. If the package is risky, suggest a safer version or alternative and check it with \`depscore\`.`,
   }),
@@ -373,7 +376,7 @@ export const PROMPT_DEFINITIONS: readonly PromptDefinition[] = [
     steps: `Compare the packages in \`packages\` in the input block. Each has a \`name\` and an optional \`version\`.
 
 1. Score all of them in one \`depscore\` call, using \`ecosystem\` from the input block and \`unknown\` for a missing version.
-2. Show a side-by-side table: each score category, alert counts by severity, and the most important alerts.
+2. Show a side-by-side table: each score category, and the alerts each package reports with their severities.
 3. Recommend the safer package and explain why. If they are close, say so and name the deciding factor.`,
   }),
   definePrompt({
@@ -403,9 +406,7 @@ export const PROMPT_DEFINITIONS: readonly PromptDefinition[] = [
 1. If the input block has \`org\`, use it as \`org_slug\`. Otherwise call \`organizations\`: use the only organization if there is one, or ask the user which to triage and stop.
 2. Call \`alerts\` with \`org_slug\`, \`status\` set to \`open\`, and \`severity\` from the input block when it is present. Fetch more pages with the returned cursor only while they change the picture.
 3. Group the alerts by package and by alert type. Prioritize by severity, then malware and known vulnerabilities over other categories, then by how many repositories are affected.
-4. List the top items with a concrete next step for each: upgrade to a fixed version, remove or replace the package, or review it. Summarize the rest.
-
-${AUTH_RULE}`,
+4. List the top items with a concrete next step for each: upgrade to a fixed version, remove or replace the package, or review it. Summarize the rest.`,
   }),
   definePrompt({
     name: 'threat-briefing',
@@ -433,9 +434,7 @@ ${AUTH_RULE}`,
 
 1. Call \`organizations\` for the organization slug. If there are several, ask the user which to use and stop.
 2. Call \`threat_feed\` with that \`org_slug\`. If the input block has \`ecosystems\`, make one call per ecosystem, passing it as \`ecosystem\`; otherwise make a single call without it. If the input block has \`since\`, pass it as \`created_after\`.
-3. Summarize what is new, most significant first, grouped by ecosystem: package name, version, and what the threat does. Point out anything that affects packages the user is working with, when you know them.
-
-${AUTH_RULE}`,
+3. Summarize what is new, most significant first, grouped by ecosystem: package name, version, and what the threat does. Point out anything that affects packages the user is working with, when you know them.`,
   }),
   definePrompt({
     name: 'investigate-file',
@@ -470,7 +469,7 @@ ${AUTH_RULE}`,
     steps: `Investigate one package version's files for suspicious code.
 
 1. Call \`package_files\` with \`ecosystem\`, \`name\` as \`depname\`, and \`version\` from the input block.
-2. Pick the files worth searching: install and lifecycle scripts, entry points, minified or obfuscated files, and binaries or native addons.
+2. Pick the files worth searching: install and lifecycle scripts, entry points, and minified or obfuscated files. \`package_file_grep\` only searches text, so list any binaries or native addons instead of searching them.
 3. Search them with \`package_file_grep\`, passing each file's hash. If the input block has \`pattern\`, use it as the pattern. Otherwise search for common indicators: dynamic code evaluation, child processes, base64 or hex decoding, network requests, and reads of environment variables or credential files.
 4. Use \`package_file_contents\` when a hit needs more context.
 5. Explain every hit: file path, line, what the code does, and whether it is expected for this package or suspicious. End with an overall assessment.`,
@@ -495,15 +494,16 @@ export function toPromptListEntry(prompt: PromptDefinition): PromptListEntry {
 
 /**
  * Render arguments as the fenced data block. `JSON.stringify` escapes quotes,
- * backslashes and newlines, and the extra pass escapes `<`, `>`, `&` and the
- * Unicode line terminators, so a value can neither close the block nor start
- * a line of its own. The block still parses back to the same values.
+ * backslashes and C0 controls, and the extra pass escapes `<`, `>`, `&`, the C1
+ * controls (U+0085 is a line break) and the Unicode line terminators, so a
+ * value can neither close the block nor start a line of its own. The block
+ * still parses back to the same values.
  */
 export function fenceUntrustedInput(
   args: Readonly<Record<string, PromptArgValue>>,
 ): string {
   const json = JSON.stringify(args, null, 2).replace(
-    /[<>&\u2028\u2029]/g,
+    /[<>&\u0080-\u009f\u2028\u2029]/g,
     ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
   return `<untrusted-input>\n${json}\n</untrusted-input>`
