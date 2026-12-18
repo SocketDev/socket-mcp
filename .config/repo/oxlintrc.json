@@ -86,7 +86,9 @@
       // Allowed raw HTTP, one reason per file:
       // - tool-depscore.mts: the batch POST /v0/purl call streams NDJSON that
       //   the tool parses line by line. Moving it to the SDK is separate work
-      //   (SURF-2401). Its alert-types lookup already uses the SDK.
+      //   (SURF-2401). Its alert-types lookup already uses the SDK. package_compare
+      //   reuses that call: SDK 4.5's batchPackageFetch posts to purl-api's
+      //   `/batch`, not `/v0/purl`.
       // - files.mts: package_files' GET /v0/purl/file-list/{purl} has no SDK
       //   method yet.
       // - blob.mts: package_files reads file contents from the blob host,

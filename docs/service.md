@@ -139,6 +139,19 @@ pkg:npm/<package>@<version> - <file-count> files, <size> KB
     │   ├── <file-name>  <size>  <blob-hash>
 ```
 
+### package_compare
+
+Compare 2-10 packages side by side: versions of one package ("what changed between 4.x and 5.x?") or alternative packages ("pick between A and B"). The first PURL is the baseline. Socket has no compare endpoint, so the server computes the comparison over one batched `POST /v0/purl` call (100 quota units). The caller supplies every candidate; the tool does not suggest alternatives.
+
+| Parameter  | Type     | Required | Default | Description                                                                                                       |
+| ---------- | -------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `purls`    | String[] | ✅ Yes   | -       | 2-10 package URLs, e.g. `pkg:npm/express@4.21.2`. The first is the baseline                                       |
+| `fileDiff` | Boolean  | No       | `false` | Also diff the two packages' file trees. Needs exactly two PURLs with versions. Uses 100 quota units per PURL more |
+
+The output lists each package with its report link, a table of 0-100 score components with the change from the baseline, a table of the worst severity per alert type, and for each candidate the alerts that are new, removed, or worse (higher severity) than in the baseline. With `fileDiff`, it adds the files added (`+`), changed (`~`, different hash) and removed (`-`). The file diff reads `/v0/purl/file-list/{purl}`, which is not in the public OpenAPI; if it fails, the comparison still returns and says the diff is unavailable.
+
+Output is capped for token cost: 25 alert rows (most severe first), 15 entries per new/removed/worse list, and 100 file-diff lines. Each cap says how many entries it left out.
+
 ### package_file_contents
 
 Read a single file from a package. Pass the `hash` printed next to an entry in `package_files` output. Returns up to 1 MB of UTF-8 text; binary files return metadata only.
@@ -233,7 +246,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. `package_compare` returns Markdown tables and change lists. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 

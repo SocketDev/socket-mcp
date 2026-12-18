@@ -104,6 +104,7 @@ describe('buildToolSpecs', () => {
       'package_files',
       'package_file_contents',
       'package_file_grep',
+      'package_compare',
     ])
   })
 
