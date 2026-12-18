@@ -19,7 +19,7 @@ import { deduplicateArtifacts } from './artifacts.mts'
 import { extractFileList, formatSize } from './files.mts'
 import type { FileListEntry, RawFileListResponse } from './files.mts'
 import { logger } from './logger.mts'
-import { errorResult, SOCKET_API_BASE_URL } from './server.mts'
+import { errorResult } from './server.mts'
 import type { ToolErrorResult, ToolOkResult } from './server.mts'
 import { buildSocketReportUrl } from './socket-url.mts'
 import {
@@ -183,10 +183,20 @@ export async function handlePackageCompare(
     )
   }
 
+  if (!parsed.documents.length && parsed.malformed) {
+    return markUpstreamHttpOutcome(
+      errorResult('No valid JSON objects found in NDJSON response'),
+      new Error('package_compare response had no parseable documents'),
+    )
+  }
+  const malformedNote = parsed.malformed
+    ? `Note: ${parsed.malformed} response line(s) could not be parsed, so a package listed as not found may have been dropped.`
+    : ''
+
   const columns = matchColumns(purls, parsed.documents)
   if (columns.every(column => !column.document)) {
     return errorResult(
-      `No packages were found: ${purls.join(', ')}. Check the names and versions.`,
+      `No packages were found: ${purls.join(', ')}. Check the names and versions.${malformedNote ? `\n${malformedNote}` : ''}`,
     )
   }
 
@@ -199,6 +209,7 @@ export async function handlePackageCompare(
   if (fileDiff !== undefined) {
     sections.push(fileDiff)
   }
+  sections.push(malformedNote)
   return {
     content: [{ type: 'text', text: sections.filter(Boolean).join('\n\n') }],
   }
@@ -218,7 +229,20 @@ function matchColumns(
   const byRequest = purls.map((): Array<Record<string, unknown>> => [])
   for (let i = 0, { length } = documents; i < length; i += 1) {
     const document = documents[i]!
-    const matches = matchDocumentToRequests(document, requests, requestParts)
+    let matches = matchDocumentToRequests(document, requests, requestParts)
+    // Without an `inputPurl`, a document can match a versionless request and
+    // a request for its exact version. The exact request owns it, so the
+    // versionless column keeps the version Socket resolved for it.
+    if (matches.length > 1) {
+      const exact = matches.filter(
+        index =>
+          requestParts[index]?.version !== undefined &&
+          requestParts[index]?.version === document['version'],
+      )
+      if (exact.length) {
+        matches = exact
+      }
+    }
     for (let j = 0, { length: count } = matches; j < count; j += 1) {
       byRequest[matches[j]!]!.push(document)
     }
@@ -262,7 +286,15 @@ export function formatPackageLegend(columns: readonly PackageColumn[]): string {
       continue
     }
     const resolved = resolvedPurl(document)
-    const shown = resolved === purl ? purl : `${purl} (resolved ${resolved})`
+    // Name the artifact when a version ships several (PyPI sdist and wheels),
+    // since columns can be represented by different artifact kinds.
+    const release = document['release']
+    const artifact =
+      typeof release === 'string' && release
+        ? ` [artifact ${cleanText(release, 120)}]`
+        : ''
+    const shown =
+      (resolved === purl ? purl : `${purl} (resolved ${resolved})`) + artifact
     lines.push(`${label} ${shown}  Report: ${buildSocketReportUrl(document)}`)
   }
   return lines.join('\n')
@@ -448,7 +480,10 @@ export function diffAlerts(
     const before = baseline.get(type)
     if (before === undefined) {
       changes.added.push({ type, severity })
-    } else if (rankOf(severity) < rankOf(before)) {
+    } else if (
+      rankOf(before) !== UNKNOWN_SEVERITY_RANK &&
+      rankOf(severity) < rankOf(before)
+    ) {
       changes.worse.push({ type, from: before, to: severity })
     }
   }
@@ -602,7 +637,9 @@ async function diffFileLists(
   try {
     const sdk = new SocketSdk(accessToken, {
       authScheme: 'bearer',
-      baseUrl: `${SOCKET_API_BASE_URL.replace(/\/$/u, '')}/v0/`,
+      // The batch request's host, so a debug or proxy setup sends both calls
+      // to the same API.
+      baseUrl: new URL('/v0/', SOCKET_PURL_ALERTS_URL).toString(),
       // One attempt: the agent decides whether to retry.
       retries: 0,
       userAgent: resolveMcpUserAgent(userAgent),

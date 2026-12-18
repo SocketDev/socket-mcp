@@ -356,6 +356,50 @@ describe('advisories, pending scans and artifacts', () => {
   })
 })
 
+describe('review fixes', () => {
+  test('answers an upstream error when no NDJSON line parses', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, 'not json\nalso not json\n', {
+        'content-type': 'application/x-ndjson',
+      })
+    const result = await handlePackageCompare(
+      { purls: ['pkg:npm/a@1.0.0', 'pkg:npm/b@1.0.0'] },
+      options,
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('No valid JSON objects')
+    expect(classifyToolFailure(result)).toBeDefined()
+  })
+
+  test('keeps the resolved version in a versionless column without inputPurl', async () => {
+    const strip = (doc: Record<string, unknown>) => {
+      const { inputPurl: _drop, ...rest } = doc
+      return rest
+    }
+    replyPurl(
+      strip(artifact('a', '1.0.0', { quality: 0.1 })),
+      strip(artifact('a', '2.0.0', { quality: 0.9 })),
+    )
+    const text = textOf(
+      await handlePackageCompare(
+        { purls: ['pkg:npm/a@1.0.0', 'pkg:npm/a'] },
+        options,
+      ),
+    )
+    expect(text).toContain('[2] pkg:npm/a (resolved pkg:npm/a@2.0.0)')
+    expect(text).toContain('| quality | 10 | 90 (+80) |')
+  })
+
+  test('a known severity after an unknown one is not worse', () => {
+    expect(
+      diffAlerts(new Map([['usesEval', '']]), new Map([['usesEval', 'low']]))
+        .worse,
+    ).toEqual([])
+  })
+})
+
 describe('output caps', () => {
   test('caps the alert table rows and keeps the most severe', async () => {
     const many = Array.from({ length: MAX_ALERT_ROWS + 5 }, (_, i) => ({
