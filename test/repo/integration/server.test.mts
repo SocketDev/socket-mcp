@@ -98,6 +98,7 @@ describe('buildToolSpecs', () => {
     const names = buildToolSpecs().map(s => s.name)
     expect(names).toEqual([
       'depscore',
+      'package_alerts',
       'organizations',
       'alerts',
       'threat_feed',

@@ -232,7 +232,7 @@ export function extractToolAuditResources(
       extractOrganization(argumentsValue, accumulator)
     } else if (tool === 'depscore') {
       extractDepscore(argumentsValue, accumulator)
-    } else if (tool === 'package_files') {
+    } else if (tool === 'package_files' || tool === 'package_alerts') {
       extractPackageFiles(argumentsValue, accumulator)
     } else if (
       tool === 'package_file_contents' ||
