@@ -954,8 +954,8 @@ export function mcpNameRejection(
  *   or below it, so replaying from any cursor of a created-time event sends no
  *   duplicates. An item indexed late, after the disconnect, with a time at or
  *   below that mark is the one thing a resume can miss. The patch event's time
- *   is `updatedAt`, which moves, so an alert updated again after delivery can
- *   fire again after a resume; clients dedupe it on `eventId`.
+ *   is `updatedAt`, which moves, so its resume skips no mark: it replays the
+ *   overlap, as in v0.9.0, and clients dedupe repeats on `eventId`.
  * - A poll that finds more than STORM_THRESHOLD new items sends one event for all
  *   of them, with a `batch` summary, so a storm wakes the agent once. Patch
  *   events are never batched.
@@ -1217,8 +1217,14 @@ export async function streamAlerts(
       if (timeMs(alert, timeField) < replayFloor) {
         continue
       }
-      // Delivered before the resume.
-      if (resumeMark && compareMark(markOf(alert), resumeMark) <= 0) {
+      // Delivered before the resume. Not for the patch event: its time is
+      // `updatedAt`, so an alert that gained a patch late can sort below the
+      // mark without having been delivered. It replays the overlap instead.
+      if (
+        !patchEvent &&
+        resumeMark &&
+        compareMark(markOf(alert), resumeMark) <= 0
+      ) {
         continue
       }
       // Only the watched repo's patches count, so an alert patchable only

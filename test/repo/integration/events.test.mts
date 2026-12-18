@@ -1358,3 +1358,26 @@ test('an inherited property name is an unknown event, not bad arguments', async 
   expect(error).toMatchObject({ code: -32_023 })
   await client.close()
 })
+
+test('a patch resume replays the overlap, so a patch that landed late still fires', async () => {
+  const at = (s: number) => new Date(Date.now() - s * 1000).toISOString()
+  const watchStart = at(120)
+  // The stream had delivered "delivered" (updated 20 s ago) before it closed.
+  const cursor = `v2.${Buffer.from(
+    JSON.stringify({
+      hw: at(10),
+      ws: watchStart,
+      t: Date.parse(at(20)),
+      id: 'delivered',
+    }),
+  ).toString('base64url')}`
+  const { notes } = await runStream(
+    { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor },
+    [
+      { ...patchable('delivered', 'p0'), updatedAt: at(20) },
+      // Gained its patch 30 s ago, but the API only returned it now.
+      { ...patchable('late', 'p1'), updatedAt: at(30) },
+    ],
+  )
+  expect(eventIds(notes)).toEqual(['o:late', 'o:delivered'])
+})
