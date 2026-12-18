@@ -168,7 +168,7 @@ describe('tool argument validation', () => {
         direction: 'sideways',
       }),
     ).toMatchObject({ valid: false })
-    for (const perPage of [0, 1.5, 5001]) {
+    for (const perPage of [0, 1.5, 101, 5000]) {
       expect(
         validate('alerts', {
           org_slug: 'fictional-org',
@@ -177,7 +177,7 @@ describe('tool argument validation', () => {
       ).toMatchObject({ valid: false })
     }
     expect(
-      validate('alerts', { org_slug: 'fictional-org', per_page: 5000 }),
+      validate('alerts', { org_slug: 'fictional-org', per_page: 100 }),
     ).toMatchObject({ valid: true })
     for (const perPage of [0, 1.5, 101]) {
       expect(
@@ -193,7 +193,7 @@ describe('tool argument validation', () => {
         per_page: 100,
       }),
     ).toMatchObject({ valid: true })
-    for (const perPage of [0, 1.5, 5001]) {
+    for (const perPage of [0, 1.5, 101, 5000]) {
       expect(
         validate('alerts', {
           org_slug: 'fictional-org',
