@@ -34,7 +34,7 @@ describe('threat_feed tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       results: [{ id: 'a' }],
       endCursor: 'c2',
     })
@@ -78,7 +78,7 @@ describe('threat_feed tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ results: [] })
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({ results: [] })
   })
 
   test('sends is_human_reviewed=false and no cursor when none is given', async () => {

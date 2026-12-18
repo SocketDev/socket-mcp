@@ -69,14 +69,30 @@ export interface ToolHandlerExtra {
 }
 
 /**
+ * One block of a tool result: text, or a `resource_link` to one of this
+ * server's resources.
+ */
+export type ToolContentBlock =
+  | { type: 'text'; text: string }
+  | {
+      type: 'resource_link'
+      uri: string
+      name: string
+      title?: string | undefined
+      mimeType?: string | undefined
+      // Never set: callers can read `content[i].text` without narrowing.
+      text?: never
+    }
+
+/**
  * What a tool handler returns. Mirrors the MCP `CallToolResult` shape —
- * `content` is an array of structured content blocks (only `type: 'text'` is
- * used today), `isError` marks a structured error response so the client knows
- * to surface it (vs a happy result that just happens to describe an error
- * condition). Optional extra keys pass through.
+ * `content` is an array of structured content blocks, `isError` marks a
+ * structured error response so the client knows to surface it (vs a happy
+ * result that just happens to describe an error condition). Optional extra
+ * keys pass through.
  */
 export interface ToolCallResult {
-  content: Array<{ type: 'text'; text: string }>
+  content: ToolContentBlock[]
   isError?: boolean | undefined
   [key: string]: unknown
 }

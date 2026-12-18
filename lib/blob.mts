@@ -9,6 +9,9 @@ export interface BlobResult {
   binary: boolean
   truncated: boolean
   text: string
+  // The bytes (at most `maxBytes`) when `binary` is set, so a resource read
+  // can return them as a base64 `blob`. Text blobs carry `text` instead.
+  data?: Uint8Array | undefined
 }
 
 export interface FetchBlobConfig {
@@ -95,6 +98,7 @@ export async function fetchBlob(
     binary: decoded === undefined,
     truncated,
     text: decoded ?? '',
+    ...(decoded === undefined ? { data: bodyBytes } : {}),
   }
 }
 
