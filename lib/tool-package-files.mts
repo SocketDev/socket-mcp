@@ -352,11 +352,12 @@ export function definePackageFilesTool(): ValidatedToolSpec {
           artifactId,
           platform,
         })
+        const link = pkg ? packageResourceLink(pkg, 'files') : undefined
         return {
           __proto__: null,
           content: [
             { type: 'text', text: `${header}\n${result.tree}` },
-            ...(pkg ? [packageResourceLink(pkg, 'files')] : []),
+            ...(link ? [link] : []),
           ],
         }
       } catch (e) {

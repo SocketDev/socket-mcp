@@ -45,6 +45,9 @@ const REPORT_CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'private' as const }
 // A version Socket hasn't scored yet: ask again on the next read.
 const UNSCORED_REPORT_CACHE = { ttlMs: 0, cacheScope: 'private' as const }
 
+// Exact SemVer 2.0: core, then optional prerelease and build parts.
+const NPM_EXACT_VERSION =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u
 const MAX_NAME_CHARS = 512
 const MAX_VERSION_CHARS = 256
 const MAX_PATH_CHARS = 4096
@@ -249,8 +252,9 @@ export function parsePackageResourceUri(
     version.toLowerCase() === 'unknown' ||
     version.toLowerCase() === 'latest' ||
     !/^[^\s^~*<>|=,]+$/u.test(version) ||
-    // npm resolves a dist-tag (`next`, `beta`) to a moving release.
-    (ecosystem.toLowerCase() === 'npm' && !/^v?\d+\.\d+\.\d+/u.test(version)) ||
+    // npm treats anything but exact SemVer as a dist-tag, which resolves to a
+    // moving release.
+    (ecosystem.toLowerCase() === 'npm' && !NPM_EXACT_VERSION.test(version)) ||
     CONTROL_CHARS.test(version)
   ) {
     throw invalid(uri, 'the version must be one exact version')
@@ -371,13 +375,23 @@ export function packageFromPurl(
   }
 }
 
+/**
+ * A `resource_link` to a package resource, or undefined when this server
+ * would reject the URI (a dist-tag, say), so a tool never links a dead end.
+ */
 export function packageResourceLink(
   pkg: PackageCoordinates,
   kind: 'report' | 'files',
-): ResourceLinkBlock {
+): ResourceLinkBlock | undefined {
+  const uri = packageResourceUri(pkg, kind)
+  try {
+    parsePackageResourceUri(uri)
+  } catch {
+    return undefined
+  }
   return {
     type: 'resource_link',
-    uri: packageResourceUri(pkg, kind),
+    uri,
     name: `${pkg.name}@${pkg.version}${kind === 'files' ? ' files' : ''}`,
     mimeType: kind === 'files' ? 'application/json' : 'text/plain',
   }
@@ -431,7 +445,8 @@ export function fileMimeType(path: string, blob: BlobResult): string {
 // resource miss (-32602), anything else a server error.
 function upstreamError(uri: string, error: unknown): ProtocolError {
   if (error instanceof UpstreamHttpError) {
-    if (error.status === 404) {
+    // 400 is Socket refusing the purl itself (an ecosystem it doesn't know).
+    if (error.status === 404 || error.status === 400) {
       return new ResourceNotFoundError(uri, `Resource not found: ${uri}`)
     }
     if (error.status === 401 || error.status === 403) {
@@ -543,6 +558,7 @@ async function readReport(
       accessToken: ctx.accessToken,
       platform: pkg.platform,
       userAgent: ctx.userAgent,
+      matchedOnly: true,
     },
   )
   const first = result.content[0]

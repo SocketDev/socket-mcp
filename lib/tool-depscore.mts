@@ -51,6 +51,9 @@ export interface DepscoreRequestOptions {
   accessToken: string
   platform?: string | undefined
   userAgent?: string | undefined
+  // Drop documents that answer no request. A resource read names one exact
+  // version, so a document for any other version must not stand in for it.
+  matchedOnly?: boolean | undefined
 }
 
 // Default Socket API URL. SOCKET_DEBUG=true points at localhost for local
@@ -373,7 +376,7 @@ export async function handleDepscoreRequest(
   config: DepscoreRequestOptions,
 ): Promise<ToolOkResult | ToolErrorResult> {
   config = { __proto__: null, ...config } as DepscoreRequestOptions
-  const { accessToken, platform, userAgent } = config
+  const { accessToken, matchedOnly, platform, userAgent } = config
   logger.info(
     { tool: 'depscore', packageCount: Math.min(packages.length, 10_000) },
     'request received',
@@ -468,6 +471,7 @@ export async function handleDepscoreRequest(
       parsed,
       platform,
       alertMetadata,
+      !matchedOnly,
     )
     const malformedNote = parsed.malformed
       ? `\nNote: ${parsed.malformed} response line(s) could not be parsed, so a request listed as not found may have been dropped.`
@@ -798,6 +802,7 @@ export function formatDepscoreOutcomes(
   parsed: DepscoreParsedBody,
   platform: string | undefined,
   alertMetadata?: ReadonlyMap<string, DepscoreAlertTypeMetadata>,
+  includeUnmatched = true,
 ): DepscoreOutcomes {
   const requestParts = requests.map(request => requestPurlParts(request.purl))
   const documentsByRequest = requests.map(
@@ -851,7 +856,9 @@ export function formatDepscoreOutcomes(
     lines.push(formatMissingLine(request, reason))
   }
 
-  const extras = deduplicateArtifacts(unmatched, platform)
+  const extras = includeUnmatched
+    ? deduplicateArtifacts(unmatched, platform)
+    : []
   for (let i = 0, { length } = extras; i < length; i += 1) {
     lines.push(formatScoreLine(extras[i]!, alertMetadata))
     addLink(extras[i]!)

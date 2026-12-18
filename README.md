@@ -254,7 +254,7 @@ Pinned package versions are also MCP resources, listed by `resources/templates/l
 | `socket://package/{ecosystem}/{name}@{version}/files`        | The file listing as JSON, with each file's resource URI               |
 | `socket://package/{ecosystem}/{name}@{version}/files/{path}` | One file: `text`, or a base64 `blob` for binaries, with its MIME type |
 
-Reads need the same credential and OAuth scope (`packages:list`) as `depscore` and `package_files`, and carry cache hints (`ttlMs`, `cacheScope: public`). `depscore` and `package_files` return `resource_link` blocks to them. An unknown or malformed URI answers `-32602`.
+Reads need the same credential and OAuth scope (`packages:list`) as `depscore` and `package_files`, and carry cache hints: file listings and files are `public` for 24 hours; a report is `private` for an hour (its alerts follow the caller's organization policy), and not cached while Socket hasn't scored the version yet. `depscore` and `package_files` return `resource_link` blocks to them. An unknown or malformed URI answers `-32602`.
 
 ### Authentication
 

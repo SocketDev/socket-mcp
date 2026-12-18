@@ -256,6 +256,9 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
         `/v0/purl/file-list/${encodeURIComponent('pkg:npm/no-such-pkg@9.9.9')}`,
       )
       .reply(404, { error: 'not found' })
+    nock(API)
+      .get(`/v0/purl/file-list/${encodeURIComponent('pkg:nosuch/thing@1.0.0')}`)
+      .reply(400, { error: 'unsupported purl' })
 
     for (const uri of [
       `${BASE_URI}/files/package/missing.js`,
@@ -264,6 +267,8 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
       'socket://package/npm/left-pad@unknown',
       'socket://package/npm/left-pad@latest/files',
       'socket://package/npm/left-pad@next/files',
+      'socket://package/npm/left-pad@1.2.3.4/files',
+      'socket://package/nosuch/thing@1.0.0/files',
       `${BASE_URI}/files/package/../etc/passwd`,
       `${BASE_URI}/other`,
       `${BASE_URI}/files?evil=1`,
@@ -332,7 +337,6 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
       .query(true)
       .times(2)
       .reply(200, document, { 'content-type': 'application/x-ndjson' })
-    nock(API).post('/v0/alert-types').query(true).times(2).reply(200, [])
 
     const tool = await callTool(era, 'depscore', {
       packages: [{ depname: 'left-pad', version: '1.3.0' }],
@@ -353,6 +357,42 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
     expect(report.result?.['ttlMs']).toBe(60 * 60 * 1000)
     // Alerts follow the caller's organization policy: never a shared cache.
     expect(report.result?.['cacheScope']).toBe('private')
+  })
+
+  test('a report read never answers with another version', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        `${JSON.stringify({
+          type: 'npm',
+          name: 'left-pad',
+          version: '2.0.0',
+          score: { overall: 0.8, supplyChain: 0.9 },
+        })}\n`,
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const report = await read(era, BASE_URI)
+    expect(report.result).toBeUndefined()
+    expect(report.error?.code).toBe(-32_602)
+  })
+
+  test('package_files links no dist-tag, which the reader would reject', async () => {
+    nock(API)
+      .get(
+        `/v0/purl/file-list/${encodeURIComponent('pkg:npm/left-pad@latest')}`,
+      )
+      .reply(200, {
+        files: [{ path: 'index.js', size: 1, hash: nextHash(), type: 'file' }],
+      })
+
+    const tool = await callTool(era, 'package_files', {
+      depname: 'left-pad',
+      version: 'latest',
+    })
+    expect(tool.result!['content']).toHaveLength(1)
   })
 
   test('a report read the token is denied answers -32600, as a file read does', async () => {
