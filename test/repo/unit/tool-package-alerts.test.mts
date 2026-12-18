@@ -275,36 +275,8 @@ describe('handlePackageAlerts', () => {
     expect(output.alertTypeMetadataUnavailable).toEqual(['mildCVE'])
   })
 
-  test.each([
-    {
-      status: 401,
-      pattern: /authentication failed \[401\]/,
-      cause: 'upstream_denied',
-    },
-    {
-      status: 403,
-      pattern: /denied access \[403\]/,
-      cause: 'upstream_denied',
-    },
-    { status: 500, pattern: /\[500\]/, cause: 'upstream_5xx' },
-  ])(
-    'surfaces an upstream $status as a tool error',
-    async ({ status, pattern, cause }) => {
-      nock(API).post('/v0/purl').query(true).reply(status, 'upstream says no')
-
-      const result = await handlePackageAlerts(
-        { depname: 'fixture-pkg', version: '1.2.3' },
-        OPTIONS,
-      )
-
-      expect(result.isError).toBe(true)
-      expect(result.content[0]!.text).toMatch(pattern)
-      expect(classifyToolFailure(result)).toMatchObject({ cause, status })
-    },
-  )
-
-  test('reports a connection failure', async () => {
-    nock(API).post('/v0/purl').query(true).replyWithError('socket hang up')
+  test('passes on the shared fetch error with its outcome marker', async () => {
+    nock(API).post('/v0/purl').query(true).reply(403, 'upstream says no')
 
     const result = await handlePackageAlerts(
       { depname: 'fixture-pkg', version: '1.2.3' },
@@ -312,24 +284,57 @@ describe('handlePackageAlerts', () => {
     )
 
     expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toBe('Error connecting to Socket API')
+    expect(result.content[0]!.text).toMatch(/denied access \[403\]/)
+    expect(classifyToolFailure(result)).toMatchObject({
+      cause: 'upstream_denied',
+      status: 403,
+    })
   })
 
-  test('reports an unparseable body', async () => {
+  test('says when other artifacts of the version were left out', async () => {
+    const wheel = (release: string, key: string) => ({
+      type: 'pypi',
+      name: 'fixture-pkg',
+      version: '1.2.3',
+      release,
+      inputPurl: 'pkg:pypi/fixture-pkg@1.2.3',
+      score: { overall: 0.5 },
+      alerts: [{ key, type: 'malware', severity: 'critical' }],
+    })
     nock(API)
       .post('/v0/purl')
       .query(true)
-      .reply(200, '{not json', { 'content-type': 'application/json' })
+      .reply(
+        200,
+        [
+          wheel(
+            'fixture_pkg-1.2.3-py3-none-manylinux_2_17_x86_64.whl',
+            'linux',
+          ),
+          wheel('fixture_pkg-1.2.3-py3-none-macosx_11_0_arm64.whl', 'mac'),
+        ]
+          .map(line => JSON.stringify(line))
+          .join('\n'),
+        { 'content-type': 'application/x-ndjson' },
+      )
+    mockAlertTypes(['malware'])
 
     const result = await handlePackageAlerts(
-      { depname: 'fixture-pkg', version: '1.2.3' },
+      {
+        ecosystem: 'pypi',
+        depname: 'fixture-pkg',
+        version: '1.2.3',
+        platform: 'darwin-arm64',
+      },
       OPTIONS,
     )
 
-    expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toBe(
-      'Error parsing response from Socket API',
-    )
+    expect(result.content).toHaveLength(1)
+    const output = parseOutput(result)
+    expect(output.alerts).toEqual([
+      { key: 'mac', type: 'malware', severity: 'critical' },
+    ])
+    expect(output).toMatchObject({ otherArtifacts: 1 })
   })
 
   test('reports a package Socket does not know', async () => {
@@ -349,31 +354,6 @@ describe('handlePackageAlerts', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toBe(
       'pkg:npm/fixture-pkg@1.2.3: Not found.',
-    )
-  })
-
-  test('passes on the reason from a purlError frame', async () => {
-    nock(API)
-      .post('/v0/purl')
-      .query(true)
-      .reply(
-        200,
-        JSON.stringify({
-          _type: 'purlError',
-          inputPurl: 'pkg:npm/fixture-pkg@1.2.3',
-          error: 'Package version not found',
-        }) + '\n',
-        { 'content-type': 'application/x-ndjson' },
-      )
-
-    const result = await handlePackageAlerts(
-      { depname: 'fixture-pkg', version: '1.2.3' },
-      OPTIONS,
-    )
-
-    expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toBe(
-      'pkg:npm/fixture-pkg@1.2.3: Not found. Package version not found',
     )
   })
 

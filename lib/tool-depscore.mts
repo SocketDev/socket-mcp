@@ -795,7 +795,7 @@ export function isNotFoundDocument(document: Record<string, unknown>): boolean {
   )
 }
 
-export function controlFrameReason(frame: Record<string, unknown>): string {
+function controlFrameReason(frame: Record<string, unknown>): string {
   for (const key of ['error', 'message', 'reason']) {
     const value = frame[key]
     if (typeof value === 'string' && value.trim()) {

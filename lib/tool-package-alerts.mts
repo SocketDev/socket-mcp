@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox'
 import { PurlError } from '@socketregistry/packageurl-js'
 import { isObject } from '@socketsecurity/lib-stable/objects/predicates'
 
-import { deduplicateArtifacts } from './artifacts.mts'
+import { artifactGroupKey, deduplicateArtifacts } from './artifacts.mts'
 import { logger } from './logger.mts'
 import { buildPurl } from './purl.mts'
 import { errorResult } from './server.mts'
@@ -12,7 +12,6 @@ import { buildSocketReportUrl } from './socket-url.mts'
 import {
   ALERT_SEVERITY_RANK,
   collectDepscoreAlertTypes,
-  controlFrameReason,
   fetchDepscoreAlertTypeMetadata,
   fetchDepscoreBody,
   isNotFoundDocument,
@@ -135,6 +134,9 @@ export function formatPackageAlerts(
   document: Record<string, unknown>,
   maxAlerts: number,
   alertMetadata: ReadonlyMap<string, DepscoreAlertTypeMetadata>,
+  // Artifacts of the same version (other PyPI wheels, say) that
+  // deduplication left out; their alerts are not in this result.
+  otherArtifacts = 0,
 ): Record<string, unknown> {
   const { alerts, shown } = selectAlerts(document, maxAlerts)
 
@@ -178,6 +180,12 @@ export function formatPackageAlerts(
       ? {
           omittedAlerts: omitted,
           note: `${omitted} less severe alert(s) left out; call again with a higher max_alerts (up to ${MAX_MAX_ALERTS}) to see them.`,
+        }
+      : {}),
+    ...(otherArtifacts > 0
+      ? {
+          otherArtifacts,
+          otherArtifactsNote: `This version has ${otherArtifacts} other artifact(s), such as platform-specific builds, whose alerts are not shown; pass platform to pick the matching one.`,
         }
       : {}),
     alerts: shown,
@@ -238,12 +246,13 @@ export async function handlePackageAlerts(
     document => !isNotFoundDocument(document),
   )
   if (!found.length) {
-    const frame = fetched.controlFrames.find(
-      candidate => candidate['inputPurl'] === purl,
-    )
-    const reason = frame ? controlFrameReason(frame) : ''
     logger.info({ tool: 'package_alerts' }, 'package not found')
-    return errorResult(`${purl}: Not found.${reason ? ` ${reason}` : ''}`)
+    return errorResult(`${purl}: Not found.`)
+  }
+  const artifactCounts = new Map<string, number>()
+  for (let i = 0, { length } = documents; i < length; i += 1) {
+    const key = artifactGroupKey(documents[i]!)
+    artifactCounts.set(key, (artifactCounts.get(key) ?? 0) + 1)
   }
 
   // Describe only the alert types the response will show.
@@ -260,7 +269,12 @@ export async function handlePackageAlerts(
     content: found.map(document => ({
       type: 'text' as const,
       text: JSON.stringify(
-        formatPackageAlerts(document, maxAlerts, alertMetadata),
+        formatPackageAlerts(
+          document,
+          maxAlerts,
+          alertMetadata,
+          (artifactCounts.get(artifactGroupKey(document)) ?? 1) - 1,
+        ),
         null,
         2,
       ),
