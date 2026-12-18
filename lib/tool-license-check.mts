@@ -132,7 +132,7 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const args = rawArgs as unknown as LicenseCheckArgs
       logger.info({ tool: 'license_check' }, 'tool invoked')
-      if (!args.allow?.length && !args.warn?.length && !args.org_slug) {
+      if (!args.allow && !args.warn && !args.org_slug) {
         return markToolOutcome(
           {
             __proto__: null,
@@ -160,6 +160,14 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
           policy,
         )
         const output: Record<string, unknown> = { policy, results }
+        // The API sends no row for a package it could not resolve, so a short
+        // result must not read as "everything allowed".
+        const unchecked = args.purls.length - results.length
+        if (unchecked > 0) {
+          output['uncheckedPackages'] = unchecked
+          output['warning'] =
+            `${unchecked} of ${args.purls.length} packages returned no license data and were not checked. Rows are unordered; compare each finding's purl with your input to find them.`
+        }
         if (args.resolve_licenses) {
           const licenses = unique(
             results.flat().map(finding => finding.spdxAtomOrExtraData),

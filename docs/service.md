@@ -134,9 +134,9 @@ Each call costs 100 quota units however many packages it checks. Put every packa
 | `apply_to_unidentified` | Boolean  | No       | -       | Also report license data that could not be identified as a known license                                    |
 | `resolve_licenses`      | Boolean  | No       | `false` | Look up each finding's license name and classes through `POST /v0/license-metadata` (1 extra quota unit)    |
 
-\* Pass at least one `allow` or `warn` entry, or an `org_slug`. With `org_slug`, `toplevel_only` and `apply_to_unidentified` override the org's options only when set.
+\* Pass `allow`, `warn`, or `org_slug`. An empty `allow` and `warn` makes every license found a violation. With `org_slug`, `toplevel_only` and `apply_to_unidentified` override the org's options only when set.
 
-The result is JSON with the `policy` that was sent and `results`: one row per package, in no set order. Each row lists that package's findings, each with a `level` (`violation`, `warning`, or `monitor`), the license (`spdxAtomOrExtraData`), a `violationExplanation`, and the package file it was found in (`purl`, `filepathOrProvenance`). An empty row means the package is fully allowed. With `resolve_licenses`, `licenses` holds the metadata. The lookup fails as a whole when any finding is not a recognized license; `licensesError` then says why and the findings still stand.
+The result is JSON with the `policy` that was sent and `results`: one row per package, in no set order. Each row lists that package's findings, each with a `level` (`violation`, `warning`, or `monitor`), the license (`spdxAtomOrExtraData`), a `violationExplanation`, and the package file it was found in (`purl`, `filepathOrProvenance`). An empty row means the package is fully allowed. The API sends no row for a package it could not resolve; when rows are fewer than `purls`, the result adds `uncheckedPackages` and a `warning`. With `resolve_licenses`, `licenses` holds the metadata. The lookup fails as a whole when any finding is not a recognized license; `licensesError` then says why and the findings still stand.
 
 `license_check` needs the `packages:list` and `license-policy:read` scopes.
 

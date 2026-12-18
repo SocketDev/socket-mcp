@@ -28,7 +28,7 @@ Connect your MCP client to the hosted server at `https://mcp.socket.dev/` and au
 Connect to `https://mcp.socket.dev/` and sign in with Socket OAuth. You do not need an API key. See [Compatibility](#compatibility).
 
 > [!NOTE]
-> **Since 0.7.0**, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, `threat-feed:list`, and `license-policy:read`. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
+> **Since 0.7.0**, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. `license_check` also needs `license-policy:read`, which the hosted server requests once it runs a release with that tool. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
 
 - [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=socket-mcp&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.socket.dev%2F%22%2C%22type%22%3A%22http%22%7D)
 - [Install in Cursor](https://cursor.com/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
@@ -410,7 +410,7 @@ Only `organizations` and `depscore` were tested. Token refresh, server-side revo
 
 Every tool needs sign-in. If a saved token lacks a scope a tool needs, the server answers `403 insufficient_scope` and names the scopes to request. Clients that step up sign in again for the missing scope. With the others, clear the saved token and sign in again.
 
-`license_check` needs `license-policy:read`, a scope sign-ins from before that tool did not request. Those tokens keep working for every other tool and get `403 insufficient_scope` on `license_check` only. Refreshing a token keeps its original scopes, so clients that don't step up, such as Codex, need a fresh sign-in.
+`license_check` needs `license-policy:read`, a scope sign-ins from before that tool did not request. Those tokens keep working for every other tool and get `403 insufficient_scope` on `license_check` only. Refreshing a token keeps its original scopes, so clients that don't step up, such as Codex, need a fresh sign-in. Once the hosted server requires `license-policy:read`, Socket's authorization server may also refuse to refresh an older dynamic-client sign-in that lacks it; the client then has to sign in again.
 
 This table covers clients whose current official documentation describes this behavior.
 

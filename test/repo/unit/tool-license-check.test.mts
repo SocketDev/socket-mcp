@@ -136,9 +136,31 @@ describe('license_check tool handler', () => {
     expect(nock.isDone()).toBe(true)
   })
 
+  test('flags packages the API returned no row for', async () => {
+    nock(API)
+      .post('/v0/license-policy')
+      .reply(...ndjson('[]\n'))
+    const result = await defineLicenseCheckTool().handler(
+      {
+        purls: ['pkg:npm/lodash@4.17.21', 'pkg:npm/not-resolvable@0.0.0'],
+        allow: [],
+      },
+      withToken,
+    )
+    expect(result.isError).toBeUndefined()
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      policy: { allow: [], warn: [] },
+      results: [[]],
+      uncheckedPackages: 1,
+      warning: expect.stringMatching(
+        /^1 of 2 packages returned no license data/u,
+      ),
+    })
+  })
+
   test('rejects a call with no policy before any request', async () => {
     const result = await defineLicenseCheckTool().handler(
-      { purls: ['pkg:npm/lodash@4.17.21'], allow: [] },
+      { purls: ['pkg:npm/lodash@4.17.21'] },
       withToken,
     )
     expect(result.isError).toBe(true)
