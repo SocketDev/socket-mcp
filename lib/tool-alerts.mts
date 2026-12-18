@@ -93,7 +93,7 @@ export type AlertsArgs = {
 // `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`, read as UTC by the API.
 const DATE_PATTERN = '^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$'
 
-function dateFilter(field: string): TSchema {
+function dateFilter(field: string, note = ''): TSchema {
   const bound = (description: string) =>
     Type.Optional(Type.String({ pattern: DATE_PATTERN, description }))
   return Type.Optional(
@@ -107,7 +107,7 @@ function dateFilter(field: string): TSchema {
       },
       {
         additionalProperties: false,
-        description: `Range on when the alert was ${field.toLowerCase()}. Each bound is a UTC time as "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DD", e.g. {"gte": "2026-01-01 00:00:00"}`,
+        description: `Range on when the alert was ${field.toLowerCase()}. Each bound is a UTC time as "YYYY-MM-DD HH:MM:SS" or "YYYY-MM-DD", e.g. {"gte": "2026-01-01 00:00:00"}${note}`,
       },
     ),
   )
@@ -169,7 +169,7 @@ const alertsSchema = defineToolSchema(
       kev: Type.Optional(
         Type.Boolean({
           description:
-            'true: only CVEs in the Known Exploited Vulnerabilities catalog; false: only CVEs not in it',
+            'true: only alerts whose CVE is in the Known Exploited Vulnerabilities catalog; false: only alerts without that flag, including alerts with no CVE',
         }),
       ),
       epss: Type.Optional(
@@ -248,7 +248,10 @@ const alertsSchema = defineToolSchema(
       ),
       created_at: dateFilter('Created'),
       updated_at: dateFilter('Updated'),
-      cleared_at: dateFilter('Cleared'),
+      cleared_at: dateFilter(
+        'Cleared',
+        '. Pair it with status "cleared": without a status the API returns open alerts only',
+      ),
       per_page: Type.Optional(
         Type.Integer({
           minimum: 1,
@@ -267,11 +270,8 @@ const alertsSchema = defineToolSchema(
   ),
 )
 
-/**
- * Map the tool's arguments to the alerts API query. Unset arguments stay
- * out: the SDK would send undefined as the string "undefined".
- */
-export function alertsQuery(args: AlertsArgs): AlertsListOptions {
+// Map the tool's arguments to the alerts API query.
+function alertsQuery(args: AlertsArgs): AlertsListOptions {
   const query: AlertsListOptions = {}
   for (const [arg, param] of STRING_FILTERS) {
     const value = args[arg]

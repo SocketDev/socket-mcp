@@ -58,7 +58,7 @@
             "type": "string"
           },
           "kev": {
-            "description": "true: only CVEs in the Known Exploited Vulnerabilities catalog; false: only CVEs not in it",
+            "description": "true: only alerts whose CVE is in the Known Exploited Vulnerabilities catalog; false: only alerts without that flag, including alerts with no CVE",
             "type": "boolean"
           },
           "epss": {
@@ -179,7 +179,7 @@
           },
           "cleared_at": {
             "additionalProperties": false,
-            "description": "Range on when the alert was cleared. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}",
+            "description": "Range on when the alert was cleared. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}. Pair it with status \"cleared\": without a status the API returns open alerts only",
             "type": "object",
             "properties": {
               "eq": {
