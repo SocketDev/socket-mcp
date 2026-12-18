@@ -11,7 +11,7 @@ import { scopeHint } from './tool-scopes.mts'
 import type { ToolCallResult, ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
-import { markUpstreamHttpOutcome } from './tool-outcome.mts'
+import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
 
 export interface DiffScanArgs {
   org_slug: string
@@ -122,6 +122,30 @@ export function defineDiffScanTool(): ValidatedToolSpec {
         authToken: extra.accessToken,
         userAgent: resolveMcpUserAgent(extra.userAgent),
         signal: AbortSignal.timeout(DIFF_SCAN_DEADLINE_MS),
+      }
+      const listOnly = (
+        [
+          'repository_id',
+          'before_full_scan_id',
+          'after_full_scan_id',
+          'per_page',
+          'cursor',
+        ] as const
+      ).filter(name => args[name] !== undefined)
+      if (args.diff_scan_id && listOnly.length) {
+        return markToolOutcome(
+          {
+            __proto__: null,
+            content: [
+              {
+                type: 'text',
+                text: `Invalid tool arguments: diff_scan_id reads one diff scan; drop ${listOnly.join(', ')}.`,
+              },
+            ],
+            isError: true,
+          } satisfies ToolCallResult,
+          'invalid',
+        )
       }
       try {
         const data = args.diff_scan_id

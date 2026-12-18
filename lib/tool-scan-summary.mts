@@ -79,6 +79,7 @@ const scanSummarySchema = defineToolSchema(
       ),
       workspace: Type.Optional(
         Type.String({
+          minLength: 1,
           description:
             'Workspace of the repository, when the org has the same slug in several workspaces',
         }),
@@ -137,7 +138,7 @@ export function defineScanSummaryTool(): ValidatedToolSpec {
     name: 'scan_summary',
     title: 'Scan Summary Tool',
     description:
-      "Summarize the latest Socket full scan of a repository with the `scan_summary` tool. Requires `org_slug` — call the `organizations` tool first if you don't have it. Without `repo_slug` it lists the org's repositories (slug, default branch, head scan). With `repo_slug` it finds the latest scan on the repository's default branch, or the latest scan matching `branch`, `pull_request`, `commit_hash` or `scan_type` (those filters need `repo_slug`); pass `full_scan_id` alone to summarize one scan. Returns the scan's branch, commit, pull request, state, `incomplete` flag and report URL, plus alert counts by severity and action from the stored scan result (alerts ignored by policy are not counted). Counts describe that scan, not the dashboard's live alert list; use the `alerts` tool for individual alerts.",
+      "Summarize the latest Socket full scan of a repository with the `scan_summary` tool. Requires `org_slug` — call the `organizations` tool first if you don't have it. Without `repo_slug` it lists the org's repositories (slug, default branch, head scan). With `repo_slug` it finds the repository's head scan (the latest default-branch scan when there is no head), or the latest scan matching `branch`, `pull_request`, `commit_hash` or `scan_type` (those filters need `repo_slug`); pass `full_scan_id` alone to summarize one scan. Returns the scan's branch, commit, pull request, state, `incomplete` flag and report URL, plus alert counts by severity and action from the stored scan result (alerts ignored by policy are not counted). Counts describe that scan, not the dashboard's live alert list; use the `alerts` tool for individual alerts.",
     ...scanSummarySchema,
     annotations: {
       readOnlyHint: true,
@@ -199,11 +200,18 @@ function invalidCombination(args: ScanSummaryArgs): string | undefined {
     'scan_type',
   ] as const
   const given = filters.filter(name => args[name] !== undefined)
-  if (given.length && args.full_scan_id) {
-    return `full_scan_id names one scan; drop ${given.join(', ')}.`
+  if (args.full_scan_id) {
+    const extra = [
+      ...(args.repo_slug ? ['repo_slug'] : []),
+      ...(args.workspace ? ['workspace'] : []),
+      ...given,
+    ]
+    return extra.length
+      ? `full_scan_id names one scan; drop ${extra.join(', ')}.`
+      : undefined
   }
   if (given.length && !args.repo_slug) {
-    return `${given.join(', ')} need repo_slug.`
+    return `${given.join(', ')} ${given.length > 1 ? 'need' : 'needs'} repo_slug.`
   }
   return undefined
 }
@@ -229,7 +237,7 @@ async function summarize(
   if (!scanId) {
     return {
       scan: null,
-      message: 'No full scan matches these filters.',
+      message: 'No full scan found for this repository and filters.',
     }
   }
   const metadata = await fetchFullScanMetadata(config, org, scanId)
@@ -254,8 +262,10 @@ async function summarize(
   return summary
 }
 
-// The latest scan of the repository matching the filters; with no filter,
-// the latest on its default branch, else its head scan. The repository is
+// The latest scan of the repository matching the filters. With no filter,
+// the repository's head scan (the one Socket's dashboard shows, of the
+// repository's own scan type), else the latest on its default branch. The
+// repository is
 // resolved first so every lookup uses the same workspace: without one, the
 // API picks the org's default workspace for the repository but not for the
 // scan list. (SDK 4.5.0 drops an empty workspace from both queries, so a
@@ -278,7 +288,10 @@ async function findScanId(
     args.pull_request !== undefined ||
     args.commit_hash !== undefined ||
     args.scan_type !== undefined
-  const latest = await fetchLatestFullScanId(config, args.org_slug, {
+  if (!filtered && repository.head_full_scan_id) {
+    return repository.head_full_scan_id
+  }
+  return await fetchLatestFullScanId(config, args.org_slug, {
     repo,
     workspace: repository.workspace ?? args.workspace,
     branch: filtered ? args.branch : (repository.default_branch ?? undefined),
@@ -286,8 +299,4 @@ async function findScanId(
     commit_hash: args.commit_hash,
     scan_type: args.scan_type,
   })
-  return (
-    latest ??
-    (filtered ? undefined : (repository.head_full_scan_id ?? undefined))
-  )
 }

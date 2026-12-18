@@ -129,7 +129,7 @@ test('scan tools need nothing until the resource advertises their scopes', () =>
 
 test("scopeHint names a tool's scopes only for a Socket 403", () => {
   expect(scopeHint(new UpstreamHttpError(403, 'denied'), 'diff_scan')).toBe(
-    ' This tool needs the `diff-scans:list` scope on your Socket token; if it lacks it, sign in again.',
+    ' This tool needs the `diff-scans:list` scope on your Socket token; use a token or sign-in that grants it.',
   )
   expect(scopeHint(new UpstreamHttpError(401, 'expired'), 'diff_scan')).toBe('')
   expect(scopeHint(new Error('boom'), 'diff_scan')).toBe('')

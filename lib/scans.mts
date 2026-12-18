@@ -250,7 +250,10 @@ async function getJson(
           `${label}: the response is larger than the 10 MiB the Socket SDK reads. Open the diff in the Socket dashboard instead.`,
         )
       }
-      throw new Error(`${label}: ${reason}`)
+      // A body the SDK could not parse is quoted in `cause`; keep it out.
+      throw new Error(
+        `${label}: ${/json/iu.test(envelope.error ?? '') ? 'the response was not valid JSON' : reason}`,
+      )
     }
     throw new UpstreamHttpError(
       envelope.status,

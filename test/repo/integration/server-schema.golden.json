@@ -281,6 +281,7 @@
             "type": "string"
           },
           "workspace": {
+            "minLength": 1,
             "description": "Workspace of the repository, when the org has the same slug in several workspaces",
             "type": "string"
           },

@@ -233,6 +233,18 @@ describe('diff_scan tool handler', () => {
     })
   })
 
+  test('rejects list arguments alongside diff_scan_id', async () => {
+    const result = await run({
+      org_slug: 'my-org',
+      diff_scan_id: 'diff-1',
+      cursor: 'next',
+    })
+    expect(result.content[0]!.text).toBe(
+      'Invalid tool arguments: diff_scan_id reads one diff scan; drop cursor.',
+    )
+    expect(classifyToolOutcome(result)).toBe('invalid')
+  })
+
   test('names the missing scope when Socket refuses the token', async () => {
     nock(API)
       .get('/v0/orgs/my-org/diff-scans/diff-1')
@@ -242,7 +254,7 @@ describe('diff_scan tool handler', () => {
     const result = await run({ org_slug: 'my-org', diff_scan_id: 'diff-1' })
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(
-      /^Error fetching diff scans for my-org: diff-scan endpoint 403: .*This tool needs the `diff-scans:list` scope on your Socket token; if it lacks it, sign in again\.$/su,
+      /^Error fetching diff scans for my-org: diff-scan endpoint 403: .*This tool needs the `diff-scans:list` scope on your Socket token; use a token or sign-in that grants it\.$/su,
     )
     expect(classifyToolOutcome(result)).toBe('denied')
   })

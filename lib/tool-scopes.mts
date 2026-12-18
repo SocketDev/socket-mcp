@@ -100,5 +100,5 @@ export function scopeHint(error: unknown, toolName: string): string {
   ) {
     return ''
   }
-  return ` This tool needs the ${scopes.map(scope => `\`${scope}\``).join(' and ')} scope${scopes.length > 1 ? 's' : ''} on your Socket token; if it lacks ${scopes.length > 1 ? 'them' : 'it'}, sign in again.`
+  return ` This tool needs the ${scopes.map(scope => `\`${scope}\``).join(' and ')} scope${scopes.length > 1 ? 's' : ''} on your Socket token; use a token or sign-in that grants ${scopes.length > 1 ? 'them' : 'it'}.`
 }

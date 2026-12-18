@@ -133,24 +133,15 @@ describe('scan_summary tool handler', () => {
     })
   })
 
-  test("summarizes the latest scan on the repository's default branch with alert counts", async () => {
+  test("summarizes the repository's head scan with alert counts", async () => {
     nock(API)
       .get('/v0/orgs/my-org/repos/web')
       .reply(200, {
         slug: 'web',
         workspace: '',
         default_branch: 'main',
-        head_full_scan_id: 'scan-0',
+        head_full_scan_id: 'scan-1',
       })
-      .get('/v0/orgs/my-org/full-scans')
-      .query({
-        repo: 'web',
-        branch: 'main',
-        sort: 'created_at',
-        direction: 'desc',
-        per_page: '1',
-      })
-      .reply(200, { results: [{ id: 'scan-1' }] })
       .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
       .reply(200, METADATA)
       .get('/v0/orgs/my-org/full-scans/scan-1')
@@ -222,17 +213,23 @@ describe('scan_summary tool handler', () => {
     expect(parse(result)).toEqual({ scan: SCAN_SUMMARY })
   })
 
-  test('falls back to the head scan when the default branch has no scan', async () => {
+  test('falls back to the latest default-branch scan when the repository has no head', async () => {
     nock(API)
       .get('/v0/orgs/my-org/repos/web')
       .reply(200, {
         slug: 'web',
         default_branch: 'main',
-        head_full_scan_id: 'scan-1',
+        head_full_scan_id: null,
       })
       .get('/v0/orgs/my-org/full-scans')
-      .query(true)
-      .reply(200, { results: [] })
+      .query({
+        repo: 'web',
+        branch: 'main',
+        sort: 'created_at',
+        direction: 'desc',
+        per_page: '1',
+      })
+      .reply(200, { results: [{ id: 'scan-1' }] })
       .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
       .reply(200, METADATA)
 
@@ -260,15 +257,15 @@ describe('scan_summary tool handler', () => {
     expect(result.isError).toBeUndefined()
     expect(parse(result)).toEqual({
       scan: null,
-      message: 'No full scan matches these filters.',
+      message: 'No full scan found for this repository and filters.',
     })
   })
 
   test.each([
-    [{ branch: 'main' }, 'branch need repo_slug.'],
+    [{ branch: 'main' }, 'branch needs repo_slug.'],
     [
       { full_scan_id: 'scan-1', repo_slug: 'web', pull_request: 7 },
-      'full_scan_id names one scan; drop pull_request.',
+      'full_scan_id names one scan; drop repo_slug, pull_request.',
     ],
   ])(
     'rejects filters it would otherwise ignore: %j',
@@ -339,7 +336,7 @@ describe('scan_summary tool handler', () => {
     const result = await run({ org_slug: 'my-org' })
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(
-      /^Error summarizing scans for my-org: repositories endpoint 403: .*This tool needs the `repo:list` and `full-scans:list` scopes on your Socket token; if it lacks them, sign in again\.$/su,
+      /^Error summarizing scans for my-org: repositories endpoint 403: .*This tool needs the `repo:list` and `full-scans:list` scopes on your Socket token; use a token or sign-in that grants them\.$/su,
     )
     expect(classifyToolOutcome(result)).toBe('denied')
     expect(classifyToolFailure(result)).toMatchObject({
