@@ -954,7 +954,8 @@ export function mcpNameRejection(
  *   is `updatedAt`, which moves, so an alert updated again after delivery can
  *   fire again after a resume; clients dedupe it on `eventId`.
  * - A poll that finds more than STORM_THRESHOLD new items sends one event for all
- *   of them, with a `batch` summary, so a storm wakes the agent once.
+ *   of them, with a `batch` summary, so a storm wakes the agent once. Patch
+ *   events are never batched.
  * - `active` is sent once the first poll succeeds; until then nothing is sent. A
  *   first poll that fails fails the request itself: 401/403 with -32024,
  *   another permanent 4xx with -32602, anything else with -32603. Later, a
@@ -1026,7 +1027,7 @@ export async function streamAlerts(
   // overlap.
   const seen = new Map<string, number>()
   // New items of a poll whose pages are not all in yet.
-  let held: Array<{ item: Alert; payload: Record<string, unknown> }> = []
+  let held = new Map<string, Alert>()
   // A poll that has more pages: its window, start time and page cursor.
   let pending: {
     query: AlertQuery
@@ -1168,22 +1169,31 @@ export async function streamAlerts(
       clearInterval(beat)
     }
     await activate()
-    // One poll can return the same id twice, for example when results shift
-    // between pages: keep the newest copy, ranked by its last update.
+    // A poll's pages can return the same id twice, for example when results
+    // shift between pages: keep the newest copy, ranked by its last update.
     const rank = (alert: Alert) => {
       const ms = timeMs(alert, 'updatedAt')
       return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms
     }
-    const newest = new Map<string, Alert>()
     for (const alert of batch.alerts) {
-      const kept = newest.get(alert.id)
+      const kept = held.get(alert.id)
       if (!kept || rank(alert) > rank(kept)) {
-        newest.set(alert.id, alert)
+        held.set(alert.id, alert)
       }
     }
-    const ordered = [...newest.values()].toSorted((a, b) =>
+    if (batch.next) {
+      pending = { query, pollStart, page: batch.next }
+      await notify('heartbeat', { cursor: cursorOf() })
+      return 'more'
+    }
+    // Select and deliver only once the poll's last page is in: pages are not
+    // in time order, so a mark taken earlier could skip an older item on a
+    // later page after a resume.
+    const ordered = [...held.values()].toSorted((a, b) =>
       compareMark(markOf(a), markOf(b)),
     )
+    held = new Map()
+    const ready: Array<{ item: Alert; payload: Record<string, unknown> }> = []
     for (const alert of ordered) {
       if (seen.has(alert.id) || predatesWatch(alert)) {
         continue
@@ -1204,27 +1214,20 @@ export async function streamAlerts(
         continue
       }
       seen.set(alert.id, timeMs(alert, timeField))
-      held.push({
+      ready.push({
         item: alert,
         payload: threatEvent
           ? { item: alert }
           : { alert, ...(patchEvent ? { patches } : {}) },
       })
     }
-    if (batch.next) {
-      pending = { query, pollStart, page: batch.next }
-      await notify('heartbeat', { cursor: cursorOf() })
-      return 'more'
-    }
-    // Deliver only once the poll's last page is in: pages are not in time
-    // order, so a mark taken earlier could skip an older item on a later page
-    // after a resume.
-    const ready = held.toSorted((a, b) =>
-      compareMark(markOf(a.item), markOf(b.item)),
-    )
-    held = []
+    // A patch event can repeat after a resume (see above), and a client that
+    // drops the repeat must not drop new alerts folded into it, so patch
+    // events are never batched.
     const groups =
-      ready.length > STORM_THRESHOLD ? [ready] : ready.map(entry => [entry])
+      !patchEvent && ready.length > STORM_THRESHOLD
+        ? [ready]
+        : ready.map(entry => [entry])
     for (const group of groups) {
       // A cancel can arrive while an earlier event was being sent; skip the
       // rest of the batch.
