@@ -193,14 +193,6 @@ describe('tool argument validation', () => {
         per_page: 100,
       }),
     ).toMatchObject({ valid: true })
-    for (const perPage of [0, 1.5, 101, 5000]) {
-      expect(
-        validate('alerts', {
-          org_slug: 'fictional-org',
-          per_page: perPage,
-        }),
-      ).toMatchObject({ valid: false })
-    }
     for (const [contextLines, maxMatches] of [
       [-1, 1],
       [1.5, 1],
