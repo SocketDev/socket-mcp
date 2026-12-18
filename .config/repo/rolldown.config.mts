@@ -24,6 +24,7 @@ import {
   SOCKET_GATE_DIST_DIR,
   SOCKET_GATE_SRC_DIR,
 } from '../../scripts/paths.mts'
+import { SOCKET_FIREWALL_SKILL } from '../../lib/skill-socket-firewall.mts'
 import { createLibStubPlugin } from './rolldown/lib-stub.mts'
 
 // Externalize Node builtins (with + without `node:` prefix). Everything
@@ -100,6 +101,11 @@ const sharedPlugins: Plugin[] = [
   createCodeStubPlugin([
     { pattern: MIME_DB_PATTERN, code: MIME_DB_STUB },
     { pattern: OPERATIONS_PATTERN, code: OPERATIONS_STUB },
+    // Inline the submodule's SKILL.md so the bundle reads no file at runtime.
+    {
+      pattern: /lib[\\/]skill-socket-firewall\.mts$/,
+      code: `export const SOCKET_FIREWALL_SKILL = ${JSON.stringify(SOCKET_FIREWALL_SKILL)}`,
+    },
   ]),
 ]
 
