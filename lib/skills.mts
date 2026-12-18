@@ -43,7 +43,8 @@ nobody is looking at the session.
 | \`socket.threat_feed.item_created\` | A new item appears in the Socket threat feed | \`org_slug\`, \`item\` |
 
 When one poll finds more than 10 new items, they arrive as one event: its
-\`data\` is the first item's, plus \`batch\` listing the others.
+\`data\` is the first item's, plus \`batch\` listing the others. Patch events
+are never batched.
 
 Arguments for the two alert events (the threat event takes \`org_slug\`, and
 optional \`filter\`, a threat class such as \`mal\`, and \`ecosystem\`):

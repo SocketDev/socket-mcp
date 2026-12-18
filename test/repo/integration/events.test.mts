@@ -1267,8 +1267,17 @@ test('a paged poll sends its events after the last page, so a cursor never skips
           return { alerts: [alert('late', soon(120))], next: 'p2' }
         }
         eventsAfterFirstPage = eventIds(notes).length
-        // The later page holds an older alert.
-        return { alerts: [alert('early', soon(60))] }
+        // The later page holds an older alert, and a newer copy of the first.
+        return {
+          alerts: [
+            alert('early', soon(60)),
+            {
+              ...alert('late', soon(120)),
+              severity: 'high',
+              updatedAt: soon(180),
+            },
+          ],
+        }
       },
     },
   )
@@ -1277,4 +1286,18 @@ test('a paged poll sends its events after the last page, so a cursor never skips
   const between = notes.find(n => n.method === 'notifications/events/heartbeat')
   expect(decode(between?.params['cursor'])).not.toHaveProperty('t')
   expect(eventIds(notes)).toEqual(['o:early', 'o:late'])
+  const late = notes.filter(n => n.method === 'notifications/events/event')[1]
+  expect(late?.params['data']).toMatchObject({ alert: { severity: 'high' } })
+})
+
+test('patch events are never batched, since one can repeat after a resume', async () => {
+  const storm = Array.from({ length: STORM_THRESHOLD + 2 }, (_, index) => ({
+    ...patchable(`p${String(index).padStart(2, '0')}`, `u${index}`),
+    updatedAt: soonIso(),
+  }))
+  const { notes } = await runStream(
+    { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    storm,
+  )
+  expect(eventIds(notes)).toHaveLength(storm.length)
 })
