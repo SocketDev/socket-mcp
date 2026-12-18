@@ -240,6 +240,15 @@ describe('tool argument validation', () => {
     }
   })
 
+  test('dependency_search takes only pkg: PURLs', () => {
+    // The API would drop a bare name and search without a filter.
+    expectInvalid('dependency_search', { purls: ['lodash'] })
+    expectInvalid('dependency_search', { purls: [] })
+    expect(
+      validate('dependency_search', { purls: [' pkg:npm/lodash'] }),
+    ).toEqual({ valid: true })
+  })
+
   test('rejects unknown top-level and nested package fields', () => {
     for (const toolName of toolNames) {
       expect(

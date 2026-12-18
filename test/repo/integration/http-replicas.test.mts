@@ -473,7 +473,11 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     const upstream = nock('https://api.socket.dev')
       .matchHeader('authorization', `Bearer ${FULL_TOKEN}`)
       .post('/v0/dependencies/search', { purls: ['pkg:npm/lodash'] })
-      .reply(200, { end: true, rows: [{ repository: 'acme/web' }] })
+      .reply(200, {
+        end: true,
+        purlFilters: { valid: ['pkg:npm/lodash'], invalid: [] },
+        rows: [{ repository: 'acme/web' }],
+      })
 
     const call = await post(
       replica,

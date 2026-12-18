@@ -122,13 +122,13 @@ Look up items in a Socket organization's threat feed: packages recently flagged 
 
 Find where your organization uses specific packages: the "am I affected?" check after a `threat_feed` hit, a malware report, or a vulnerability disclosure. Backed by `POST /v0/dependencies/search` (1 quota unit per call). Searches the organization the caller's token belongs to, so it takes no `org_slug`. Needs the `dependencies:list` scope.
 
-Each row names a package (`type`, `namespace`, `name`, `version`, `release`) and where it is used (`repository`, `branch`, `workspace`). `direct` is `true` when the repository depends on the package directly and `false` when it comes in through another package. `purlFilters.valid` and `purlFilters.invalid` list the PURLs the API could and could not parse. While `end` is `false`, call again with `offset` raised by `limit`.
+Each row names a package (`type`, `namespace`, `name`, `version`, `release`) and where it is used (`repository`, `branch`, `workspace`). `direct` is `true` when the repository depends on the package directly and `false` when it comes in through another package. `purlFilters.valid` and `purlFilters.invalid` list the PURLs the API could and could not parse. If none parse, the tool returns an error instead of rows, because the API would otherwise list every dependency. Paging counts packages, and a package used in several repositories returns one row per repository: while `end` is `false`, call again with `offset` raised by the response's `limit`.
 
-| Parameter | Type     | Required | Default | Description                                                                                     |
-| --------- | -------- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `purls`   | String[] | ✅ Yes   | -       | 1–100 package URLs, e.g. `pkg:npm/lodash@4.17.21`. Leave the version off to match every version |
-| `limit`   | Integer  | No       | `50`    | Rows per page (1–100)                                                                           |
-| `offset`  | Integer  | No       | `0`     | Rows to skip                                                                                    |
+| Parameter | Type     | Required | Default | Description                                                                                                          |
+| --------- | -------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `purls`   | String[] | ✅ Yes   | -       | 1–100 package URLs starting with `pkg:`, e.g. `pkg:npm/lodash@4.17.21`. Leave the version off to match every version |
+| `limit`   | Integer  | No       | `50`    | Packages per page (1–100)                                                                                            |
+| `offset`  | Integer  | No       | `0`     | Packages to skip                                                                                                     |
 
 ### package_files
 
