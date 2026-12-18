@@ -44,6 +44,15 @@ const validArguments: Record<string, Record<string, unknown>> = {
     per_page: 30,
     cursor: 'next-page',
   },
+  license_check: {
+    purls: ['pkg:npm/fictional-package@1.0.0'],
+    allow: ['permissive'],
+    warn: ['copyleft'],
+    org_slug: 'fictional-org',
+    toplevel_only: true,
+    apply_to_unidentified: false,
+    resolve_licenses: true,
+  },
   package_files: {
     ecosystem: 'npm',
     depname: 'fictional-package',
@@ -86,7 +95,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all seven tools', () => {
+  test('accepts a valid argument object for every tool', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -124,6 +133,7 @@ describe('tool argument validation', () => {
       'depscore',
       'alerts',
       'threat_feed',
+      'license_check',
       'package_files',
       'package_file_contents',
       'package_file_grep',

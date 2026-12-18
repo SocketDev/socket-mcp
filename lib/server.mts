@@ -29,6 +29,7 @@ import type {
 } from './tool-audit-event.mts'
 import { tokenIdentity } from './tool-audit.mts'
 import { defineAlertsTool } from './tool-alerts.mts'
+import { defineLicenseCheckTool } from './tool-license-check.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
 import {
   definePackageFileContentsTool,
@@ -124,6 +125,7 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),
+    defineLicenseCheckTool(),
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),

@@ -108,6 +108,62 @@
         "openWorldHint": true
       }
     },
+    "license_check": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purls": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "description": "Package URLs to check, e.g. [\"pkg:npm/lodash@4.17.21\", \"pkg:pypi/requests@2.32.3\"]. Pass every package in one call.",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "allow": {
+            "description": "Licenses to allow: SPDX IDs (e.g. \"MIT\"), license classes (e.g. \"permissive\", \"copyleft\", \"weak copyleft\", \"public domain\"), or PURLs with globs (e.g. \"pkg:npm/lodash?version_glob=4.*\")",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "warn": {
+            "description": "Licenses to warn on: SPDX IDs (e.g. \"MIT\"), license classes (e.g. \"permissive\", \"copyleft\", \"weak copyleft\", \"public domain\"), or PURLs with globs (e.g. \"pkg:npm/lodash?version_glob=4.*\"). License data found in neither `allow` nor `warn` is a violation.",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "org_slug": {
+            "description": "Start from this organization's license policy (use the `organizations` tool to discover it). `allow` and `warn` add to the org's lists.",
+            "type": "string"
+          },
+          "toplevel_only": {
+            "description": "Only check top-level license data: registry metadata, LICENSE files, and the manifest files nearest the package root",
+            "type": "boolean"
+          },
+          "apply_to_unidentified": {
+            "description": "Also report license data Socket found but could not identify as a known license",
+            "type": "boolean"
+          },
+          "resolve_licenses": {
+            "description": "Look up the name and license classes of each license in the findings (1 extra quota unit)",
+            "type": "boolean"
+          }
+        },
+        "required": ["purls"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
     "organizations": {
       "inputSchema": {
         "type": "object",

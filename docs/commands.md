@@ -180,12 +180,13 @@ WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing 
   resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="alerts:list"
 ```
 
-| Tool                                                          | Scope              |
-| ------------------------------------------------------------- | ------------------ |
-| `depscore`, `package_files`                                   | `packages:list`    |
-| `alerts`                                                      | `alerts:list`      |
-| `threat_feed`                                                 | `threat-feed:list` |
-| `organizations`, `package_file_contents`, `package_file_grep` | None               |
+| Tool                                                          | Scope                                     |
+| ------------------------------------------------------------- | ----------------------------------------- |
+| `depscore`, `package_files`                                   | `packages:list`                           |
+| `alerts`                                                      | `alerts:list`                             |
+| `threat_feed`                                                 | `threat-feed:list`                        |
+| `license_check`                                               | `packages:list` and `license-policy:read` |
+| `organizations`, `package_file_contents`, `package_file_grep` | None                                      |
 
 Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. A batch whose calls need a missing scope gets one `403` for the whole batch.
 

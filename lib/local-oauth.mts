@@ -23,6 +23,11 @@ const PROTECTED_RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource'
 const AUTHORIZATION_SERVER_METADATA_PATH =
   '/.well-known/oauth-authorization-server'
 const REQUIRED_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
+// Scopes requested only when the resource advertises them, and accepted when
+// a saved sign-in lacks them: a tool that needs one fails on its own instead
+// of sign-in failing for every tool.
+const OPTIONAL_SCOPES = ['license-policy:read']
+const KNOWN_SCOPES = [...REQUIRED_SCOPES, ...OPTIONAL_SCOPES]
 const REQUEST_TIMEOUT_MS = 20_000
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000
 const RESPONSE_LIMIT_BYTES = 256 * 1024
@@ -37,6 +42,9 @@ interface LocalOAuthMetadata {
   registrationEndpoint: string
   tokenEndpoint: string
   revocationEndpoint: string | undefined
+  // The scopes to request: the required ones plus each optional scope the
+  // resource advertises.
+  scopes: string[]
 }
 
 interface LocalOAuthCredentials {
@@ -258,6 +266,10 @@ async function discoverOAuthMetadata(
       metadata['revocation_endpoint'] === undefined
         ? undefined
         : trustedEndpoint(metadata['revocation_endpoint'], target.issuer),
+    scopes: [
+      ...REQUIRED_SCOPES,
+      ...OPTIONAL_SCOPES.filter(scope => supportedScopes.includes(scope)),
+    ],
   }
 }
 
@@ -314,7 +326,7 @@ function validCredentials(value: unknown): value is LocalOAuthCredentials {
     credentials['expiresAt'] <= 0 ||
     !Array.isArray(scopes) ||
     scopes.some(
-      scope => typeof scope !== 'string' || !REQUIRED_SCOPES.includes(scope),
+      scope => typeof scope !== 'string' || !KNOWN_SCOPES.includes(scope),
     ) ||
     REQUIRED_SCOPES.some(scope => !scopes.includes(scope)) ||
     (credentials['refreshToken'] !== undefined &&
@@ -488,7 +500,7 @@ function parseTokenResponse(
       : fallbackScopes
   if (
     REQUIRED_SCOPES.some(scope => !scopes.includes(scope)) ||
-    scopes.some(scope => !REQUIRED_SCOPES.includes(scope))
+    scopes.some(scope => !KNOWN_SCOPES.includes(scope))
   ) {
     throw oauthError(
       'The authorization server did not grant the required read-only permissions.',
@@ -652,7 +664,7 @@ export async function loginWithBrowserOAuth(): Promise<void> {
       response_type: 'code',
       client_id: clientId,
       redirect_uri: redirectUri,
-      scope: REQUIRED_SCOPES.join(' '),
+      scope: metadata.scopes.join(' '),
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
@@ -676,7 +688,7 @@ export async function loginWithBrowserOAuth(): Promise<void> {
         resource: metadata.resource,
       }),
     })
-    const credentials = parseTokenResponse(tokenResponse, REQUIRED_SCOPES, {
+    const credentials = parseTokenResponse(tokenResponse, metadata.scopes, {
       ...metadata,
       clientId,
     })
