@@ -2,8 +2,8 @@
  * @file The OAuth scopes each tool needs on the caller's token, and the reader
  *   that finds the `tools/call` requests in a JSON-RPC body. The HTTP transport
  *   checks these before the MCP handler runs, so a token missing a tool's scope
- *   gets an HTTP 403 `insufficient_scope` challenge naming that scope, while
- *   `initialize`, `tools/list` and tools that need no scope still work.
+ *   gets an HTTP 403 `insufficient_scope` challenge asking for that scope,
+ *   while `initialize`, `tools/list` and tools that need no scope still work.
  */
 
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'

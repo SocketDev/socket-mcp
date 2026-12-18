@@ -183,9 +183,11 @@ export async function authenticateRequest(
 // challenge, which is what starts step-up authorization in MCP clients; a
 // JSON-RPC error inside a 200 would not. `scope` names every scope the calls
 // need plus the advertised scopes the token already holds, so a client that
-// asks for exactly that set (VS Code does) keeps what it had and passes an
-// issuer that requires a base set on every sign-in. A batch is answered as
-// one: if any call in it lacks a scope, the whole batch gets the 403.
+// asks for exactly that set (VS Code does) keeps what it had. A token that
+// already holds an issuer's base set therefore passes that issuer's sign-in
+// check on step-up; an older, narrower grant still needs a fresh sign-in. A
+// batch is answered as one: if any call in it lacks a scope, the whole batch
+// gets the 403.
 //
 // `baseUrl` must be the one `authenticateRequest` checked the token's audience
 // against. A host spoofed through X-Forwarded-Host never gets this far with a

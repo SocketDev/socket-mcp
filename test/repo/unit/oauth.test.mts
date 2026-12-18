@@ -505,8 +505,8 @@ describe('authorizeToolCalls', () => {
       ),
     ).toBe(false)
     expect(captured.getStatus()).toBe(403)
-    // RFC 6750: scope is everything the request needs, the description only
-    // what is missing.
+    // RFC 6750: scope is what the request needs plus what the token holds, the
+    // description only what is missing.
     expect(captured.getHeaders()['WWW-Authenticate']).toBe(
       `Bearer error="insufficient_scope", error_description="Missing required scopes: packages:list, alerts:list", resource_metadata="${resourceMetadataUrl}", scope="packages:list alerts:list threat-feed:list"`,
     )
