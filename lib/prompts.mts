@@ -318,8 +318,8 @@ export const PROMPT_DEFINITIONS: readonly PromptDefinition[] = [
     steps: `Audit one package for supply-chain risk.
 
 1. Call \`depscore\` for the package in the input block: \`ecosystem\`, \`name\` as \`depname\`, and \`version\` (\`unknown\` when the input block has none). Note the scores, the alerts, and the version Socket resolved. If it differs from the requested version, say so and audit the resolved one.
-2. Call \`package_files\` with the same ecosystem and name and the version \`depscore\` resolved. If no version is known, ask the user for one and stop.
-3. Inspect only what matters: files that alerts point at, install or lifecycle scripts, minified or obfuscated code, and binaries. Read them with \`package_file_contents\` or search them with \`package_file_grep\`, passing the hashes \`package_files\` returned.
+2. Call \`package_files\` with the same ecosystem and name and the version \`depscore\` resolved. If no version is known, ask the user for one and stop. If \`package_files\` lists a different version than \`depscore\` scored, or none, say the file review could not be tied to the scored version and mark the verdict as incomplete.
+3. Inspect only what matters: files that alerts point at, install or lifecycle scripts, and minified or obfuscated code. Read them with \`package_file_contents\` or search them with \`package_file_grep\`, passing the hashes \`package_files\` returned. Both tools only describe binaries, so list any binaries or native addons instead of reading them.
 4. End with a verdict, one of "Safe to use", "Use with caution" or "Do not use", followed by the evidence: scores, alerts, and file findings with their paths. If the package is risky, suggest a safer version or alternative and check it with \`depscore\`.`,
   }),
   definePrompt({
