@@ -354,12 +354,7 @@ export function formatAlerts(
     // Alerts of one type that the policy decided differently stay separate.
     const summaryKey = cleanType + '\0' + action + '\0' + actionSourceType
     const previous = summariesByType.get(summaryKey)
-    if (
-      !previous ||
-      actionRank < previous.actionRank ||
-      (actionRank === previous.actionRank &&
-        severityRank < previous.severityRank)
-    ) {
+    if (!previous || severityRank < previous.severityRank) {
       summariesByType.set(summaryKey, {
         label: annotations.length
           ? reasonWithDetails + ' (' + annotations.join(', ') + ')'
