@@ -131,7 +131,7 @@ describe('package_file_contents tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(normalizePath(result.content[0]!.text)).toMatch(
+    expect(normalizePath(result.content[0]!.text!)).toMatch(
       /src\/alpha\.js \(\d+ bytes\)/,
     )
     expect(result.content[0]!.text).toMatch(/line one\nline two/)

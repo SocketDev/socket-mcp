@@ -2,18 +2,17 @@ import { Type } from '@sinclair/typebox'
 
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 
-import { getOrFetchBlob } from './blob-cache.mts'
-import { getSocketInternalUserAgent } from './env.mts'
-import { fetchFileList } from './files.mts'
-import { debug, logger } from './logger.mts'
+import { logger } from './logger.mts'
+import {
+  packageFromPurl,
+  packageResourceLink,
+  readPackageBlob,
+  readPackageFileList,
+} from './package-resources.mts'
 import { buildPurl } from './purl.mts'
-import { SOCKET_API_BASE_URL } from './server.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
-import { prependMcpUserAgent } from './user-agent.mts'
 import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
 import { defineToolSchema } from './tool-validation.mts'
-
-const INTERNAL_USER_AGENT = getSocketInternalUserAgent()
 
 export interface PackageFilesArgs {
   ecosystem?: string | undefined
@@ -157,7 +156,7 @@ export function definePackageFileContentsTool(): ValidatedToolSpec {
     name: 'package_file_contents',
     title: 'Package File Contents Tool',
     description:
-      'Read a single file from a package using the `package_file_contents` tool from Socket. Pass the `hash` printed next to each entry in `package_files` output. Returns up to 1 MB of UTF-8 text; binary files return metadata only.',
+      'Deprecated: read the `socket://package/{ecosystem}/{name}@{version}/files/{path}` resource instead. Read a single file from a package using the `package_file_contents` tool from Socket. Pass the `hash` printed next to each entry in `package_files` output. Returns up to 1 MB of UTF-8 text; binary files return metadata only.',
     ...packageFileContentsSchema,
     annotations: {
       readOnlyHint: true,
@@ -171,7 +170,7 @@ export function definePackageFileContentsTool(): ValidatedToolSpec {
       const label = path ?? hash
       logger.info({ tool: 'package_file_contents' }, 'tool invoked')
       try {
-        const blob = await getOrFetchBlob(hash)
+        const blob = await readPackageBlob(hash)
         if (blob.binary) {
           return {
             __proto__: null,
@@ -248,7 +247,7 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
         )
       }
       try {
-        const blob = await getOrFetchBlob(hash)
+        const blob = await readPackageBlob(hash)
         if (blob.binary) {
           return {
             __proto__: null,
@@ -313,7 +312,7 @@ export function definePackageFilesTool(): ValidatedToolSpec {
     name: 'package_files',
     title: 'Package File List Tool',
     description:
-      "List the files published in a package using the `package_files` tool from Socket. Returns a tree of file paths, each with its size and blob hash, for any package on a supported ecosystem (npm, pypi, gem, cargo, maven, golang, nuget, chrome, openvsx). Useful for inspecting what a dependency ships before installing it. After calling this, pass a file's `hash` to `package_file_contents` to read that file, or to `package_file_grep` to search it for a pattern.",
+      "Deprecated: read the `socket://package/{ecosystem}/{name}@{version}/files` resource instead. List the files published in a package using the `package_files` tool from Socket. Returns a tree of file paths, each with its size and blob hash, for any package on a supported ecosystem (npm, pypi, gem, cargo, maven, golang, nuget, chrome, openvsx). Useful for inspecting what a dependency ships before installing it. After calling this, pass a file's `hash` to `package_file_contents` to read that file, or to `package_file_grep` to search it for a pattern.",
     ...packageFilesSchema,
     annotations: {
       readOnlyHint: true,
@@ -333,12 +332,9 @@ export function definePackageFilesTool(): ValidatedToolSpec {
       )
       logger.info({ tool: 'package_files' }, 'tool invoked')
       try {
-        const result = await fetchFileList(purlWithQualifiers, {
-          baseUrl: SOCKET_API_BASE_URL,
-          includeHashes: true,
-          userAgent: prependMcpUserAgent(INTERNAL_USER_AGENT, extra.userAgent),
-          authToken: extra.accessToken,
-          onRequest: () => debug({ tool: 'package_files' }, 'request'),
+        const result = await readPackageFileList(purlWithQualifiers, {
+          accessToken: extra.accessToken,
+          userAgent: extra.userAgent,
         })
         if (result.fileCount === 0) {
           return {
@@ -350,9 +346,18 @@ export function definePackageFilesTool(): ValidatedToolSpec {
         }
         const sizeKb = (result.totalBytes / 1024).toFixed(1)
         const header = `${result.purl} — ${result.fileCount} files, ${sizeKb} KB`
+        // A versionless lookup (Socket picked the version) has no pinned
+        // resource to link to.
+        const pkg = packageFromPurl(purlWithQualifiers, {
+          artifactId,
+          platform,
+        })
         return {
           __proto__: null,
-          content: [{ type: 'text', text: `${header}\n${result.tree}` }],
+          content: [
+            { type: 'text', text: `${header}\n${result.tree}` },
+            ...(pkg ? [packageResourceLink(pkg, 'files')] : []),
+          ],
         }
       } catch (e) {
         const errorMsg = `Error fetching file list for ${purlWithQualifiers}: ${errorMessage(e)}`

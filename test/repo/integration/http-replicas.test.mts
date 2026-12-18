@@ -167,7 +167,13 @@ describe('serving across replicas without session affinity', () => {
     expect(parseSseData(call.text())).toMatchObject({
       id: 2,
       result: {
-        content: [{ type: 'text', text: expect.stringContaining('express') }],
+        content: [
+          { type: 'text', text: expect.stringContaining('express') },
+          {
+            type: 'resource_link',
+            uri: 'socket://package/npm/express@4.18.2',
+          },
+        ],
       },
     })
     expect(upstream.isDone()).toBe(true)
@@ -279,7 +285,13 @@ describe('the OAuth resource-server flow across replicas', () => {
     expect(parseSseData(call.text())).toMatchObject({
       id: 2,
       result: {
-        content: [{ type: 'text', text: expect.stringContaining('express') }],
+        content: [
+          { type: 'text', text: expect.stringContaining('express') },
+          {
+            type: 'resource_link',
+            uri: 'socket://package/npm/express@4.18.2',
+          },
+        ],
       },
     })
     expect(introspection.isDone()).toBe(true)

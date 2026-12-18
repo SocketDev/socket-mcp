@@ -14,6 +14,8 @@ import { deduplicateArtifacts } from './artifacts.mts'
 import { getSocketApiUrl } from './env.mts'
 import { buildSocketHeaders } from './http.mts'
 import { logger } from './logger.mts'
+import { packageFromPurl, packageResourceLink } from './package-resources.mts'
+import type { ResourceLinkBlock } from './package-resources.mts'
 import { buildPurl } from './purl.mts'
 import {
   markToolOutcome,
@@ -32,6 +34,9 @@ export interface DepscorePackageInput {
   ecosystem?: string | undefined
   depname: string
   version?: string | undefined
+  // Internal: keep `version` as written (a resource URI names it on purpose).
+  // The tool schema forbids extra keys, so a tool call never sets it.
+  exactVersion?: boolean | undefined
 }
 
 export interface DepscoreAlertTypeMetadata {
@@ -135,7 +140,13 @@ export function buildPackageComponents(
     const ecosystem = pkg.ecosystem ?? 'npm'
     let purl: string
     try {
-      purl = buildPurl(ecosystem, pkg.depname, cleanedVersion)
+      purl = buildPurl(
+        ecosystem,
+        pkg.depname,
+        cleanedVersion,
+        undefined,
+        pkg.exactVersion ? { exactVersion: true } : undefined,
+      )
     } catch (error) {
       if (!(error instanceof PurlError || error instanceof URIError)) {
         throw error
@@ -481,6 +492,7 @@ export async function handleDepscoreRequest(
           type: 'text',
           text: `Dependency scores:\n${outcome.lines.join('\n')}${missingNote}${malformedNote}`,
         },
+        ...outcome.links,
       ],
     }
   } catch (e) {
@@ -614,6 +626,8 @@ export interface DepscoreOutcomes {
   missing: number
   // Documents that matched no request; rendered after the requests.
   unmatched: number
+  // A `resource_link` to the report resource of each scored package version.
+  links: ResourceLinkBlock[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -811,6 +825,13 @@ export function formatDepscoreOutcomes(
   }
 
   const lines: string[] = []
+  const links = new Map<string, ResourceLinkBlock>()
+  const addLink = (document: Record<string, unknown>): void => {
+    const link = documentReportLink(document)
+    if (link && !links.has(link.uri)) {
+      links.set(link.uri, link)
+    }
+  }
   let missing = 0
   for (let i = 0, { length } = requests; i < length; i += 1) {
     const request = requests[i]!
@@ -819,6 +840,7 @@ export function formatDepscoreOutcomes(
     if (scored.length) {
       for (let j = 0, { length: count } = scored; j < count; j += 1) {
         lines.push(formatScoreLine(scored[j]!, alertMetadata))
+        addLink(scored[j]!)
       }
       continue
     }
@@ -832,8 +854,46 @@ export function formatDepscoreOutcomes(
   const extras = deduplicateArtifacts(unmatched, platform)
   for (let i = 0, { length } = extras; i < length; i += 1) {
     lines.push(formatScoreLine(extras[i]!, alertMetadata))
+    addLink(extras[i]!)
   }
-  return { lines, missing, unmatched: extras.length }
+  return {
+    lines,
+    missing,
+    unmatched: extras.length,
+    links: [...links.values()],
+  }
+}
+
+// The report resource for the package version a response document names.
+function documentReportLink(
+  document: Record<string, unknown>,
+): ResourceLinkBlock | undefined {
+  const { type, namespace, name, version } = document
+  if (
+    typeof type !== 'string' ||
+    !type ||
+    typeof name !== 'string' ||
+    !name ||
+    typeof version !== 'string' ||
+    !version
+  ) {
+    return undefined
+  }
+  let purl: string
+  try {
+    purl = new PackageURL(
+      type,
+      typeof namespace === 'string' && namespace ? namespace : undefined,
+      name,
+      version,
+      undefined,
+      undefined,
+    ).toString()
+  } catch {
+    return undefined
+  }
+  const pkg = packageFromPurl(purl)
+  return pkg ? packageResourceLink(pkg, 'report') : undefined
 }
 
 export function collectDepscoreAlertTypes(

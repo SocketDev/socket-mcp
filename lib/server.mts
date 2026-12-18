@@ -19,6 +19,7 @@ import { registerEventHandlers } from './events.mts'
 import { readClientSource } from './client-source.mts'
 import type { ClientSource } from './client-source.mts'
 import { isOauthEnabled } from './oauth-config.mts'
+import { registerResourceHandlers } from './resources.mts'
 import { registerSkillHandlers } from './skills.mts'
 import {
   buildToolAuditEvent,
@@ -56,6 +57,7 @@ import { formatToolValidationFailure } from './tool-validation.mts'
 import type {
   JsonValue,
   ToolAnnotations,
+  ToolContentBlock,
   ToolHandlerExtra,
   ToolInputSchema,
   ToolSpec,
@@ -81,7 +83,7 @@ export interface ToolErrorResult {
 
 export interface ToolOkResult {
   [key: string]: unknown
-  content: Array<{ type: 'text'; text: string }>
+  content: ToolContentBlock[]
 }
 
 // Base URL for the org-scoped Socket REST API (alerts, organizations,
@@ -206,6 +208,7 @@ export function createConfiguredServer(
 
   registerEventHandlers(server, { userAgent })
   registerSkillHandlers(server)
+  registerResourceHandlers(server, { userAgent })
 
   server.setRequestHandler('tools/list', () => ({
     __proto__: null,

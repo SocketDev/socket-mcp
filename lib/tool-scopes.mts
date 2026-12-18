@@ -16,6 +16,8 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 // - organizations calls `/v0/organizations`, which takes any valid token.
 // - package_file_contents and package_file_grep read public blobs: the
 //   dispatcher still requires a caller token, but no scope.
+// A `resources/read` of a `socket://package/` URI needs `packages:list` too
+// (see `getRequiredToolScopes`).
 export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
   new Map([
     ['alerts', ['alerts:list']],
@@ -72,6 +74,17 @@ export function getRequiredToolScopes(
       ? (METHOD_REQUIRED_SCOPES.get(method) ?? [])
       : []) {
       required.add(scope)
+    }
+    // A package resource reads `/v0/purl` or `/v0/purl/file-list`, the same
+    // endpoints as depscore and package_files. Skill files need no scope.
+    const params = isPlainObject(message) ? message['params'] : undefined
+    const uri = isPlainObject(params) ? params['uri'] : undefined
+    if (
+      method === 'resources/read' &&
+      typeof uri === 'string' &&
+      uri.startsWith('socket://package/')
+    ) {
+      required.add('packages:list')
     }
   }
   // Listed in the resource's own order, so a batch's challenge is stable.

@@ -38,7 +38,7 @@ describe('alerts tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       results: [{ id: 1 }],
     })
   })
@@ -77,7 +77,7 @@ describe('alerts tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ results: [] })
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({ results: [] })
   })
 
   test('returns an isError result on a 5xx, classified upstream_5xx', async () => {
