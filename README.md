@@ -230,6 +230,10 @@ See [alerts](docs/service.md#alerts).
 
 See [threat_feed](docs/service.md#threat_feed).
 
+#### fix_suggestions
+
+See [fix_suggestions](docs/service.md#fix_suggestions).
+
 #### package_files
 
 See [package_files](docs/service.md#package_files).

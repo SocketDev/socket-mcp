@@ -181,10 +181,12 @@ export async function authenticateRequest(
 // the MCP handler runs and before any response header or SSE stream starts.
 // A token missing a scope gets an RFC 6750 §3.1 HTTP 403 `insufficient_scope`
 // challenge, which is what starts step-up authorization in MCP clients; a
-// JSON-RPC error inside a 200 would not. `scope` names every scope the calls
-// need, not only the missing ones, so a client asking for exactly that set
-// gets a token that works. A batch is answered as one: if any call in it lacks
-// a scope, the whole batch gets the 403.
+// JSON-RPC error inside a 200 would not. `scope` names the advertised scopes
+// the token already holds plus the ones the calls need: a client that asks for
+// exactly that set gets a token that keeps every tool it could use before, and
+// the authorization server, which may require the baseline scopes on every
+// sign-in, accepts the request. A batch is answered as one: if any call in it
+// lacks a scope, the whole batch gets the 403.
 //
 // `baseUrl` must be the one `authenticateRequest` checked the token's audience
 // against. A host spoofed through X-Forwarded-Host never gets this far with a
@@ -197,23 +199,25 @@ export function authorizeToolCalls(
   baseUrl: URL,
   options: OAuthConfig = defaultOAuthConfig,
 ): boolean {
-  const requiredScopes = getRequiredToolScopes(
-    body,
-    buildResourceScopes(options),
-  )
+  const resourceScopes = buildResourceScopes(options)
+  const requiredScopes = getRequiredToolScopes(body, resourceScopes)
   const missingScopes = requiredScopes.filter(
     required => !authInfo.scopes.includes(required),
   )
   if (missingScopes.length === 0) {
     return true
   }
+  // In the resource's own order, so the challenge is stable.
+  const challengeScopes = resourceScopes.filter(
+    scope => authInfo.scopes.includes(scope) || requiredScopes.includes(scope),
+  )
   writeOAuthError(
     res,
     403,
     'insufficient_scope',
     `Missing required scopes: ${missingScopes.join(', ')}`,
     getProtectedResourceMetadataUrl(baseUrl),
-    requiredScopes.join(' '),
+    challengeScopes.join(' '),
   )
   return false
 }

@@ -63,7 +63,7 @@ The API response determines which package records appear. Compare the result wit
 
 ### organizations
 
-List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`) require.
+List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`, `fix_suggestions`) require.
 
 This tool needs a Socket API token. See [Authentication for organization-scoped tools](#authentication-for-organization-scoped-tools) below.
 
@@ -117,6 +117,30 @@ Look up items in a Socket organization's threat feed: packages recently flagged 
 | `created_after`     | String  | No       | -            | ISO timestamp; only items created after this                                                                       |
 | `per_page`          | Integer | No       | `30`         | Results per page (1–100)                                                                                           |
 | `cursor`            | String  | No       | -            | Pagination cursor - the `endCursor` from a previous response                                                       |
+
+### fix_suggestions
+
+Find the package upgrades that fix known vulnerabilities in a project Socket has scanned. The tool starts a fix computation (`POST /v0/orgs/{org_slug}/fixes/computations`), reads its status (`GET /v0/orgs/{org_slug}/fixes/computations/{computation_id}`) until it finishes or `wait_seconds` runs out, and returns one entry per vulnerability.
+
+Starting a computation costs 10 Socket API quota units. An organization can have at most 10 computations pending or running; past that the start answers `429` and the tool says to wait or resume one. A start whose inputs match a pending or running computation joins it. If the result is not ready in time, the tool returns the `computation_id`; call the tool again with only `org_slug` and `computation_id` to resume. Resuming reads the status only and costs no quota.
+
+The tool needs the `fixes:list` scope. It is not read-only, because a start creates a computation on Socket's side and spends quota, but it never changes the project.
+
+| Parameter                                 | Type     | Required  | Default | Description                                                                                       |
+| ----------------------------------------- | -------- | --------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `org_slug`                                | String   | ✅ Yes    | -       | Organization slug (get it from the `organizations` tool)                                          |
+| `repo_slug`                               | String   | One of    | -       | Repository; uses the latest scan on its default branch. Exactly one of the three targets          |
+| `full_scan_id`                            | String   | One of    | -       | Full scan ID                                                                                      |
+| `tar_hash`                                | String   | One of    | -       | Hash of an uploaded manifest tarball                                                              |
+| `vulnerability_ids`                       | String[] | To start  | -       | GHSA or CVE IDs (up to 100), or `["*"]` for every vulnerability                                   |
+| `allow_major_updates`                     | Boolean  | No        | `false` | Allow fixes that need a major version upgrade                                                     |
+| `minimum_release_age`                     | String   | No        | -       | Only suggest versions at least this old, e.g. `1h`, `2d`, `1w`                                    |
+| `include_details`                         | Boolean  | No        | -       | Include advisory details (title, severity, KEV, EPSS, CWEs, a shortened description)              |
+| `include_responsible_direct_dependencies` | Boolean  | No        | -       | Include the direct dependencies that pull in each vulnerable package and the versions that fix it |
+| `computation_id`                          | String   | To resume | -       | Resume a computation; pass no target, IDs or options with it                                      |
+| `wait_seconds`                            | Integer  | No        | `20`    | Seconds to wait for the result (0–25)                                                             |
+
+A finished result lists counts per type and, for up to 50 vulnerabilities, the `type` (`fixFound`, `partialFixFound`, `noFixAvailable`, `fixNotApplicable` or `errorComputingFix`), the GHSA and CVE IDs, `fixes` (`purl`, `fixedVersion`, `updateType`, `manifestFiles`, `direct`, `dev`), the `unfixable` or `vulnerable` packages with their reasons and any withheld fix, and the error message of a fix that could not be computed. Pass specific `vulnerability_ids` to see the rest.
 
 ### package_files
 
@@ -207,7 +231,7 @@ In local stdio mode with `SOCKET_API_TOKEN` set, ask your assistant something li
 
    The server calls `GET /v0/orgs/example-org/alerts` with the same token and returns the matching alerts plus pagination metadata. To page forward, pass the response's `endCursor` back as `cursor`.
 
-The same token scopes every org-scoped tool, so `threat_feed` and `package_files` work the moment `organizations` confirms which slug the token belongs to.
+The same token scopes every org-scoped tool, so `threat_feed`, `fix_suggestions` and `package_files` work the moment `organizations` confirms which slug the token belongs to.
 
 ### Adjusting tool usage via client rules
 
@@ -233,7 +257,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `fix_suggestions` returns a compact JSON summary of the fix computation. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 
@@ -321,5 +345,5 @@ The OpenAI plugin portal verifies a domain by reading a token it issues. Set `SO
 
 - A local stdio process exits at startup when no browser session or token environment variable is available. Run `socket-mcp login`; use `SOCKET_API_TOKEN` only as a fallback.
 - HTTP OAuth requires all three values: `SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`, and `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET`. Partial configuration makes startup fail.
-- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
+- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, `fix_suggestions`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
 - If a client does not show a newly added tool, restart the client. The `tools/list` response is cached for up to one hour.

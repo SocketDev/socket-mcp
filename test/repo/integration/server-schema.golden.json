@@ -108,6 +108,81 @@
         "openWorldHint": true
       }
     },
+    "fix_suggestions": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "minLength": 1,
+            "description": "Organization slug, e.g. \"my-org\" (use the `organizations` tool to discover this)",
+            "type": "string"
+          },
+          "repo_slug": {
+            "minLength": 1,
+            "description": "Repository to fix, e.g. \"my-repo\" or \"my-github-org/my-repo\". Uses the latest scan on the default branch. The usual target.",
+            "type": "string"
+          },
+          "full_scan_id": {
+            "minLength": 1,
+            "description": "ID of the full scan to fix, instead of repo_slug.",
+            "type": "string"
+          },
+          "tar_hash": {
+            "minLength": 1,
+            "description": "Hash of a manifest tarball uploaded to Socket, instead of repo_slug.",
+            "type": "string"
+          },
+          "vulnerability_ids": {
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "GHSA or CVE IDs to fix, e.g. [\"GHSA-xxxx-xxxx-xxxx\", \"CVE-2024-12345\"], or [\"*\"] for every vulnerability. Required when starting a computation.",
+            "type": "array",
+            "items": {
+              "pattern": "^(?:GHSA(?:-[0-9A-Za-z]{4}){3}|CVE-\\d{4}-\\d{4,}|\\*)$",
+              "type": "string"
+            }
+          },
+          "allow_major_updates": {
+            "description": "Allow fixes that need a major version upgrade (default false).",
+            "type": "boolean"
+          },
+          "minimum_release_age": {
+            "minLength": 1,
+            "maxLength": 16,
+            "description": "Only suggest versions released at least this long ago, e.g. \"1h\", \"2d\", \"1w\".",
+            "type": "string"
+          },
+          "include_details": {
+            "description": "Include advisory details for each vulnerability.",
+            "type": "boolean"
+          },
+          "include_responsible_direct_dependencies": {
+            "description": "Include the direct dependencies that pull in each vulnerable package and the versions that fix them.",
+            "type": "boolean"
+          },
+          "computation_id": {
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Resume a computation an earlier call returned. Pass only org_slug, computation_id and optionally wait_seconds. Resuming costs no quota.",
+            "type": "string"
+          },
+          "wait_seconds": {
+            "minimum": 0,
+            "maximum": 25,
+            "description": "Seconds to wait for the result before returning the computation id (default 20, max 25).",
+            "type": "integer"
+          }
+        },
+        "required": ["org_slug"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
     "organizations": {
       "inputSchema": {
         "type": "object",

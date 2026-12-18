@@ -44,6 +44,16 @@ const validArguments: Record<string, Record<string, unknown>> = {
     per_page: 30,
     cursor: 'next-page',
   },
+  fix_suggestions: {
+    org_slug: 'fictional-org',
+    repo_slug: 'fictional-repo',
+    vulnerability_ids: ['GHSA-aaaa-bbbb-cccc', 'CVE-2024-12345'],
+    allow_major_updates: false,
+    minimum_release_age: '2d',
+    include_details: true,
+    include_responsible_direct_dependencies: true,
+    wait_seconds: 10,
+  },
   package_files: {
     ecosystem: 'npm',
     depname: 'fictional-package',
@@ -86,7 +96,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all seven tools', () => {
+  test('accepts a valid argument object for all eight tools', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -124,6 +134,7 @@ describe('tool argument validation', () => {
       'depscore',
       'alerts',
       'threat_feed',
+      'fix_suggestions',
       'package_files',
       'package_file_contents',
       'package_file_grep',

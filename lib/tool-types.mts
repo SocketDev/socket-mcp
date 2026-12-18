@@ -65,6 +65,9 @@ export interface ToolAnnotations {
 export interface ToolHandlerExtra {
   accessToken: string
   userAgent?: string | undefined
+  // Aborts when the client cancels the call, so a long-running tool can stop
+  // its upstream work.
+  signal?: AbortSignal | undefined
   [key: string]: unknown
 }
 
