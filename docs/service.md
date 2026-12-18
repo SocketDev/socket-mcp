@@ -67,13 +67,13 @@ Explain why Socket flags one package version. Returns every alert on the package
 
 It reads the same `POST /v0/purl?alerts=true` record as `depscore` (100 quota units, scope `packages:list`) plus `POST /v0/alert-types` (1 unit, no scope).
 
-| Parameter    | Type    | Required | Default | Description                                                                        |
-| ------------ | ------- | -------- | ------- | ---------------------------------------------------------------------------------- |
-| `ecosystem`  | String  | No       | `npm`   | Package ecosystem, as for `depscore`                                               |
-| `depname`    | String  | ✅ Yes   | -       | Package name                                                                       |
-| `version`    | String  | ✅ Yes   | -       | Exact version; `^` and `~` are stripped. `unknown` lets Socket resolve one.        |
-| `platform`   | String  | No       | -       | OS-architecture hint (`linux-x64`, `darwin-arm64`) for platform-specific artifacts |
-| `max_alerts` | Integer | No       | `50`    | Most alerts to return, most severe first (1–1000). Less severe ones are left out.  |
+| Parameter    | Type    | Required | Default | Description                                                                                   |
+| ------------ | ------- | -------- | ------- | --------------------------------------------------------------------------------------------- |
+| `ecosystem`  | String  | No       | `npm`   | Package ecosystem, as for `depscore`                                                          |
+| `depname`    | String  | ✅ Yes   | -       | Package name                                                                                  |
+| `version`    | String  | ✅ Yes   | -       | Exact version, `1.0.0` included; `^` and `~` are stripped. `unknown` lets Socket resolve one. |
+| `platform`   | String  | No       | -       | OS-architecture hint (`linux-x64`, `darwin-arm64`) for platform-specific artifacts            |
+| `max_alerts` | Integer | No       | `50`    | Most alerts to return, most severe first (1–1000). Less severe ones are left out.             |
 
 The result is one JSON text block per package version:
 
