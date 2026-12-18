@@ -87,9 +87,10 @@ const licenseCheckSchema = defineToolSchema(
   ),
 )
 
-// Keep each value once, in first-seen order.
+// Keep each non-blank value once, in first-seen order. The API drops blank
+// entries, so counting them would let an empty policy through.
 function unique(values: Iterable<string>): string[] {
-  return [...new Set(values)]
+  return [...new Set(values)].filter(value => value.trim())
 }
 
 // The policy to send: the org's stored lists when `org_slug` is given, plus
@@ -116,7 +117,7 @@ async function buildPolicy(
   return {
     allow: unique([...(stored?.allow ?? []), ...(args.allow ?? [])]),
     warn: unique([...(stored?.warn ?? []), ...(args.warn ?? [])]),
-    ...(stored?.monitor?.length ? { monitor: [...stored.monitor] } : {}),
+    ...(stored?.monitor?.length ? { monitor: unique(stored.monitor) } : {}),
     options: [...options],
   }
 }
@@ -146,7 +147,10 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
           },
           'invalid',
         )
-      if (!args.allow?.length && !args.warn?.length && !args.org_slug) {
+      if (
+        !unique([...(args.allow ?? []), ...(args.warn ?? [])]).length &&
+        !args.org_slug
+      ) {
         return invalid(
           'Pass a license policy: `allow` or `warn` entries, or an `org_slug` whose license policy to use.',
         )

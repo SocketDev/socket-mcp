@@ -159,7 +159,7 @@ describe('license_check tool handler', () => {
 
   test('rejects a call with no policy before any request', async () => {
     const result = await defineLicenseCheckTool().handler(
-      { purls: ['pkg:npm/lodash@4.17.21'] },
+      { purls: ['pkg:npm/lodash@4.17.21'], allow: ['   '], warn: [] },
       withToken,
     )
     expect(result.isError).toBe(true)

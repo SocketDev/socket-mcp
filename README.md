@@ -62,23 +62,18 @@ codex mcp add socket-mcp --url https://mcp.socket.dev/
 
 Codex starts sign-in during this command and asks for the scopes the server advertises. You may see an `invalid_scope` page before Codex automatically retries with the MCP read permissions. Complete the browser authorization on the retry.
 
-Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list every scope, and update the list whenever Socket MCP adds a scope:
+Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list every scope the server advertises, and update the list whenever it adds one:
 
 ```toml
 [mcp_servers.socket-mcp]
 url = "https://mcp.socket.dev/"
-scopes = [
-  "packages:list",
-  "alerts:list",
-  "threat-feed:list",
-  "license-policy:read",
-]
+scopes = ["packages:list", "alerts:list", "threat-feed:list"]
 ```
 
 If Codex reports `403 insufficient_scope`, the saved token is missing a scope. There are two common causes:
 
 - A pinned `scopes` list that leaves a scope out.
-- An older sign-in. Some earlier sign-ins granted only `packages:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of `alerts:list` and `threat-feed:list` and Codex keeps failing at startup. Sign-ins from before Socket MCP added `license_check` lack `license-policy:read` the same way, so `license_check` fails until you sign in again.
+- An older sign-in. Some earlier sign-ins granted only `packages:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of `alerts:list` and `threat-feed:list` and Codex keeps failing at startup. Once the server asks for `license-policy:read`, sign-ins from before then lack it the same way, so `license_check` fails until you sign in again.
 
 Signing in again doesn't fix this while Codex holds the old token. Clear it first, remove any pinned `scopes` line, then sign in:
 
