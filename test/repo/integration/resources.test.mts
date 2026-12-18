@@ -268,6 +268,7 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
       'socket://package/npm/left-pad@latest/files',
       'socket://package/npm/left-pad@next/files',
       'socket://package/npm/left-pad@1.2.3.4/files',
+      'socket://package/npm/left-pad@1.2.3-alpha.01/files',
       'socket://package/nosuch/thing@1.0.0/files',
       `${BASE_URI}/files/package/../etc/passwd`,
       `${BASE_URI}/other`,
@@ -376,6 +377,26 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
 
     const report = await read(era, BASE_URI)
     expect(report.result).toBeUndefined()
+    expect(report.error?.code).toBe(-32_602)
+  })
+
+  test('a report read rejects another version even under the echoed purl', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        `${JSON.stringify({
+          inputPurl: PURL,
+          type: 'npm',
+          name: 'left-pad',
+          version: '2.0.0',
+          score: { overall: 0.8, supplyChain: 0.9 },
+        })}\n`,
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const report = await read(era, BASE_URI)
     expect(report.error?.code).toBe(-32_602)
   })
 
