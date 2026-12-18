@@ -75,7 +75,7 @@
             "description": "Package URLs to look for, each starting with `pkg:`, e.g. [\"pkg:npm/lodash@4.17.21\", \"pkg:pypi/requests\"]. Leave the version off to match every version. The response lists unparseable entries under `purlFilters.invalid`.",
             "type": "array",
             "items": {
-              "pattern": "^\\s*pkg:",
+              "pattern": "^\\s*[Pp][Kk][Gg]:",
               "type": "string"
             }
           },

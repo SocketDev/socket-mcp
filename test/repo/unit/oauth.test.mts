@@ -458,7 +458,7 @@ describe('authorizeToolCalls', () => {
     }
   })
 
-  test('answers 403 insufficient_scope naming the scope the tool needs', () => {
+  test('answers 403 insufficient_scope naming the scope the tool needs plus the held ones', () => {
     const captured = makeMockResponse()
     expect(
       authorizeToolCalls(
@@ -475,7 +475,7 @@ describe('authorizeToolCalls', () => {
       error_description: 'Missing required scopes: alerts:list',
     })
     expect(captured.getHeaders()['WWW-Authenticate']).toBe(
-      `Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list", resource_metadata="${resourceMetadataUrl}", scope="alerts:list"`,
+      `Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list", resource_metadata="${resourceMetadataUrl}", scope="alerts:list threat-feed:list"`,
     )
   })
 
