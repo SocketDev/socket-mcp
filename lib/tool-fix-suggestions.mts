@@ -122,7 +122,7 @@ const fixSuggestionsSchema = defineToolSchema(
         Type.String({
           // The API's own format; anything else is refused after the start
           // has already been charged.
-          pattern: '^\\d{1,6}[smhdw]$',
+          pattern: '^\\d{1,12}[smhdw]$',
           description:
             'Only suggest versions released at least this long ago: a number and s, m, h, d or w, e.g. "1h", "2d", "1w".',
         }),
@@ -303,11 +303,14 @@ export function defineFixSuggestionsTool(
         }
       }
 
-      if (status === 'succeeded') {
+      // A finished status read carries the result; without one (a start that
+      // answered "succeeded" and a status read that then failed) the result
+      // is unknown, so hand back the id rather than an empty success.
+      if (status === 'succeeded' && computation !== undefined) {
         return textResult(
           formatSucceeded(
             computationId,
-            computation?.result ?? { fixDetails: {} },
+            computation.result ?? { fixDetails: {} },
           ),
         )
       }
@@ -336,7 +339,8 @@ export function defineFixSuggestionsTool(
       }
       return textResult({
         computation_id: computationId,
-        status,
+        // A status no read confirmed (an unread "succeeded") stays out.
+        ...(status !== 'succeeded' ? { status } : {}),
         ...(computation?.createdAt
           ? { created_at: computation.createdAt }
           : {}),
@@ -572,11 +576,18 @@ function responsibleDirectDependencies(
 }
 
 // The SDK refuses a response body over its 10 MiB limit before the tool can
-// trim it. The message sits on the error or one of its causes.
+// trim it: a plain body fails as it is read, a compressed one (the API sends
+// gzip or br) as it is inflated, with ERR_BUFFER_TOO_LARGE. The marker sits
+// on the error or one of its causes.
 function isOversizedResponse(error: unknown): boolean {
   let current: unknown = error
   for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
-    if (/exceeds maximum size limit/iu.test(current.message)) {
+    if (
+      Reflect.get(current, 'code') === 'ERR_BUFFER_TOO_LARGE' ||
+      /exceeds maximum size limit|Cannot create a Buffer larger than/iu.test(
+        current.message,
+      )
+    ) {
       return true
     }
     current = current.cause

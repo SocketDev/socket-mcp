@@ -147,7 +147,7 @@
             "type": "boolean"
           },
           "minimum_release_age": {
-            "pattern": "^\\d{1,6}[smhdw]$",
+            "pattern": "^\\d{1,12}[smhdw]$",
             "description": "Only suggest versions released at least this long ago: a number and s, m, h, d or w, e.g. \"1h\", \"2d\", \"1w\".",
             "type": "string"
           },

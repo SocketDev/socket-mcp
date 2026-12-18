@@ -1,3 +1,5 @@
+import { gzipSync } from 'node:zlib'
+
 import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
@@ -266,6 +268,40 @@ describe('fix_suggestions starts a computation', () => {
     expect(result.content[0]!.text).toBe(
       `Fix computation ${ID} finished, but its result is too large to read. Start a new computation with fewer vulnerability_ids instead of "*" (costs 10 quota units).`,
     )
+  })
+
+  test('a compressed result that inflates past the SDK size limit says to start a narrower one', async () => {
+    const body = gzipSync(
+      `{"id":"${ID}","pad":"${'x'.repeat(11 * 1024 * 1024)}"}`,
+    )
+    nock(API)
+      .get(`${COMPUTATIONS}/${ID}`)
+      .reply(200, body, { 'content-encoding': 'gzip' })
+
+    const result = await tool().handler(
+      { org_slug: 'my-org', computation_id: ID },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(
+      /result is too large to read\. Start a new computation/u,
+    )
+  })
+
+  test('a finished start whose status read fails hands back the id, not an empty result', async () => {
+    nock(API)
+      .post(COMPUTATIONS)
+      .query(true)
+      .reply(202, { id: ID, status: 'succeeded' })
+      .get(`${COMPUTATIONS}/${ID}`)
+      .reply(502, 'bad gateway')
+
+    const result = await tool().handler(START_ARGS, withToken)
+    expect(result.isError).toBeUndefined()
+    expect(parse(result)).toEqual({
+      computation_id: ID,
+      message: `Still computing. Call fix_suggestions again with org_slug "my-org" and computation_id "${ID}" to get the result; resuming costs no quota.`,
+    })
   })
 
   test('forwards every start option for a full scan target', async () => {
@@ -689,6 +725,10 @@ describe('fix_suggestions argument rules', () => {
 
   test('accepts a start and a resume', () => {
     expect(validateInput(START_ARGS)).toEqual({ valid: true })
+    // 30 days in seconds, which the API parses.
+    expect(
+      validateInput({ ...START_ARGS, minimum_release_age: '2592000s' }),
+    ).toEqual({ valid: true })
     expect(
       validateInput({
         org_slug: 'my-org',
