@@ -16,7 +16,11 @@ import { SOCKET_API_BASE_URL } from './server.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
-import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
+import {
+  markToolOutcome,
+  markUpstreamHttpOutcome,
+  UpstreamHttpError,
+} from './tool-outcome.mts'
 
 // `POST /v0/license-metadata` takes at most 100 items.
 const MAX_METADATA_LICENSES = 100
@@ -55,6 +59,7 @@ const licenseCheckSchema = defineToolSchema(
       ),
       org_slug: Type.Optional(
         Type.String({
+          minLength: 1,
           description:
             "Start from this organization's license policy (use the `organizations` tool to discover it). `allow` and `warn` add to the org's lists.",
         }),
@@ -132,19 +137,18 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const args = rawArgs as unknown as LicenseCheckArgs
       logger.info({ tool: 'license_check' }, 'tool invoked')
-      if (!args.allow && !args.warn && !args.org_slug) {
-        return markToolOutcome(
+      const invalid = (text: string) =>
+        markToolOutcome(
           {
             __proto__: null,
-            content: [
-              {
-                type: 'text',
-                text: 'Pass a license policy: `allow` or `warn` entries, or an `org_slug` whose license policy to use.',
-              },
-            ],
+            content: [{ type: 'text' as const, text }],
             isError: true,
           },
           'invalid',
+        )
+      if (!args.allow?.length && !args.warn?.length && !args.org_slug) {
+        return invalid(
+          'Pass a license policy: `allow` or `warn` entries, or an `org_slug` whose license policy to use.',
         )
       }
       const client: LicensePolicyClientConfig = {
@@ -154,6 +158,17 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
       }
       try {
         const policy = await buildPolicy(args, client)
+        // The API skips an empty policy and reports no findings, which would
+        // read as "everything allowed".
+        if (
+          !policy.allow.length &&
+          !policy.warn.length &&
+          !policy.monitor?.length
+        ) {
+          return invalid(
+            `The license policy of ${args.org_slug} is empty. Pass \`allow\` or \`warn\` entries.`,
+          )
+        }
         const results = await fetchLicensePolicyViolations(
           client,
           args.purls,
@@ -166,7 +181,7 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
         if (unchecked > 0) {
           output['uncheckedPackages'] = unchecked
           output['warning'] =
-            `${unchecked} of ${args.purls.length} packages returned no license data and were not checked. Rows are unordered; compare each finding's purl with your input to find them.`
+            `${unchecked} of ${args.purls.length} packages returned no license data and were not checked. The response does not say which ones.`
         }
         if (args.resolve_licenses) {
           const licenses = unique(
@@ -187,7 +202,11 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
           content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
         }
       } catch (e) {
-        const errorMsg = `Error checking licenses: ${errorMessage(e)}`
+        let errorMsg = `Error checking licenses: ${errorMessage(e)}`
+        if (e instanceof UpstreamHttpError && e.status === 403) {
+          errorMsg +=
+            '\nIf your sign-in predates license_check, it lacks the license-policy:read scope: run `socket-mcp login` again (stdio) or re-authenticate your MCP client.'
+        }
         logger.error({ tool: 'license_check' }, 'upstream request failed')
         return markUpstreamHttpOutcome(
           {

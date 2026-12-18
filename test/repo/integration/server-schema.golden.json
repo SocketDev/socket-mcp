@@ -139,6 +139,7 @@
             }
           },
           "org_slug": {
+            "minLength": 1,
             "description": "Start from this organization's license policy (use the `organizations` tool to discover it). `allow` and `warn` add to the org's lists.",
             "type": "string"
           },

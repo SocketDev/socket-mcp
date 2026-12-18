@@ -465,7 +465,9 @@ async function withCredentialLock<T>(action: () => Promise<T>): Promise<T> {
 
 function parseTokenResponse(
   response: { status: number; body: Record<string, unknown> },
-  fallbackScopes: string[],
+  // The scopes requested at sign-in, or granted to the refreshed session.
+  // The response may grant fewer, down to the required ones, never more.
+  requestedScopes: string[],
   metadata: Pick<LocalOAuthMetadata, 'tokenEndpoint' | 'revocationEndpoint'> & {
     issuer: string
     resource: string
@@ -497,10 +499,10 @@ function parseTokenResponse(
   const scopes =
     typeof body['scope'] === 'string'
       ? body['scope'].split(/\s+/u).filter(Boolean)
-      : fallbackScopes
+      : requestedScopes
   if (
     REQUIRED_SCOPES.some(scope => !scopes.includes(scope)) ||
-    scopes.some(scope => !KNOWN_SCOPES.includes(scope))
+    scopes.some(scope => !requestedScopes.includes(scope))
   ) {
     throw oauthError(
       'The authorization server did not grant the required read-only permissions.',

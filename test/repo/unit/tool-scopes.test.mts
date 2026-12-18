@@ -27,7 +27,7 @@ test('every registered tool declares its scopes', () => {
   )
 })
 
-test('every declared scope is one the hosted resource advertises', () => {
+test('every declared scope is one the resource fixture advertises', () => {
   for (const scopes of TOOL_REQUIRED_SCOPES.values()) {
     for (const scope of scopes) {
       expect(RESOURCE_SCOPES).toContain(scope)

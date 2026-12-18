@@ -113,7 +113,7 @@ describe('license_check tool handler', () => {
     nock(API)
       .get('/v0/orgs/my-org/settings/license-policy/view')
       .reply(200, {
-        allow: null,
+        allow: ['MIT'],
         warn: null,
         monitor: null,
         deny: null,
@@ -122,7 +122,7 @@ describe('license_check tool handler', () => {
     nock(API)
       .post('/v0/license-policy', {
         components: [{ purl: 'pkg:npm/lodash@4.17.21' }],
-        allow: [],
+        allow: ['MIT'],
         warn: [],
         options: ['toplevelOnly'],
       })
@@ -143,13 +143,12 @@ describe('license_check tool handler', () => {
     const result = await defineLicenseCheckTool().handler(
       {
         purls: ['pkg:npm/lodash@4.17.21', 'pkg:npm/not-resolvable@0.0.0'],
-        allow: [],
+        allow: ['MIT'],
       },
       withToken,
     )
     expect(result.isError).toBeUndefined()
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({
-      policy: { allow: [], warn: [] },
       results: [[]],
       uncheckedPackages: 1,
       warning: expect.stringMatching(
@@ -166,6 +165,27 @@ describe('license_check tool handler', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(/Pass a license policy/u)
     expect(classifyToolOutcome(result)).toBe('invalid')
+  })
+
+  test("refuses an org's empty policy before the 100-unit call", async () => {
+    nock(API).get('/v0/orgs/my-org/settings/license-policy/view').reply(200, {
+      allow: null,
+      warn: [],
+      monitor: null,
+      deny: null,
+      options: null,
+    })
+    const result = await defineLicenseCheckTool().handler(
+      { purls: ['pkg:npm/lodash@4.17.21'], org_slug: 'my-org' },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(
+      /license policy of my-org is empty/u,
+    )
+    expect(classifyToolOutcome(result)).toBe('invalid')
+    // nock.disableNetConnect() would fail a POST /v0/license-policy here.
+    expect(nock.isDone()).toBe(true)
   })
 
   test('resolves the licenses in the findings when asked', async () => {
@@ -231,6 +251,7 @@ describe('license_check tool handler', () => {
     expect(result.content[0]!.text).toMatch(
       /^Error checking licenses: license-policy endpoint 403: .*missing scope license-policy:read/u,
     )
+    expect(result.content[0]!.text).toMatch(/run `socket-mcp login` again/u)
     expect(classifyToolOutcome(result)).toBe('denied')
     expect(classifyToolFailure(result)).toMatchObject({
       cause: 'upstream_denied',

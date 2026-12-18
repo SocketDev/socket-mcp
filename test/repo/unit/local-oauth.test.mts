@@ -41,7 +41,11 @@ afterEach(async () => {
 })
 
 async function startFakeIssuer(
-  options: { tokenEndpoint?: string; extraScopes?: string[] } = {},
+  options: {
+    tokenEndpoint?: string
+    extraScopes?: string[]
+    tokenScope?: string
+  } = {},
 ): Promise<string> {
   const issuer = await createTestIssuer(options)
   server = issuer.server
@@ -123,6 +127,23 @@ test('login requests license-policy:read only when the resource advertises it', 
     await fs.rm(dataHome, { recursive: true, force: true })
     dataHome = undefined
   }
+})
+
+test('login refuses a grant wider than the scopes it requested', async () => {
+  // The resource does not advertise license-policy:read, so login does not
+  // ask for it, and a token granting it anyway is refused.
+  const baseUrl = await startFakeIssuer({
+    tokenScope:
+      'packages:list alerts:list threat-feed:list license-policy:read',
+  })
+  dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'socket-mcp-oauth-'))
+  vi.stubEnv('SOCKET_MCP_OAUTH_BASE_URL', baseUrl)
+  vi.stubEnv('XDG_DATA_HOME', dataHome)
+  mockSpawn.mockImplementation(completeBrowserAuthorization)
+
+  await expect(loginWithBrowserOAuth()).rejects.toThrow(
+    /did not grant the required read-only permissions/u,
+  )
 })
 
 test('a saved OAuth session is rejected after switching issuers', async () => {
