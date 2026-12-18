@@ -84,20 +84,40 @@ The response is the Socket API's JSON, keyed by organization id. The `slug` is w
 
 ### alerts
 
-List the latest security alerts for one Socket organization: supply-chain, vulnerability, quality, license, and maintenance issues across the org's monitored packages. Backed by `GET /v0/orgs/{org_slug}/alerts`. Results are paginated; pass the previous response's `endCursor` as `cursor` to fetch the next page.
+List the latest security alerts for one Socket organization: supply-chain, vulnerability, quality, license, and maintenance issues across the org's monitored packages. Backed by `GET /v0/orgs/{org_slug}/alerts`. Results are paginated: pass the previous response's `endCursor` as `cursor` and keep paging until `endCursor` is `null`. A page can be empty while later pages still have alerts, so an empty `items` is not the end.
 
-| Parameter       | Type    | Required | Default | Description                                                                           |
-| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `org_slug`      | String  | ✅ Yes   | -       | Organization slug (get it from the `organizations` tool)                              |
-| `severity`      | String  | No       | -       | Comma-separated subset of `low,medium,high,critical`                                  |
-| `status`        | String  | No       | -       | `open` or `cleared`                                                                   |
-| `category`      | String  | No       | -       | Comma-separated subset of `supplyChainRisk,maintenance,quality,license,vulnerability` |
-| `artifact_type` | String  | No       | -       | Comma-separated ecosystems: `npm,pypi,gem,maven,golang,nuget,cargo,chrome,openvsx`    |
-| `artifact_name` | String  | No       | -       | Restrict to a single package name                                                     |
-| `alert_type`    | String  | No       | -       | Comma-separated Socket alert types (e.g. `usesEval,unmaintained`)                     |
-| `repo_slug`     | String  | No       | -       | Comma-separated repository slugs                                                      |
-| `per_page`      | Integer | No       | `100`   | Results per page (1–5000)                                                             |
-| `cursor`        | String  | No       | -       | Pagination cursor - the `endCursor` from a previous response                          |
+| Parameter               | Type    | Required | Default | Description                                                                                                                                           |
+| ----------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org_slug`              | String  | ✅ Yes   | -       | Organization slug (get it from the `organizations` tool)                                                                                              |
+| `severity`              | String  | No       | -       | Comma-separated subset of `low,medium,high,critical`                                                                                                  |
+| `status`                | String  | No       | -       | `open` or `cleared`                                                                                                                                   |
+| `category`              | String  | No       | -       | Comma-separated subset of `supplyChainRisk,maintenance,quality,license,vulnerability`                                                                 |
+| `artifact_type`         | String  | No       | -       | Comma-separated ecosystems: `npm,pypi,gem,maven,golang,nuget,cargo,chrome,openvsx`                                                                    |
+| `artifact_name`         | String  | No       | -       | Restrict to a single package name                                                                                                                     |
+| `alert_type`            | String  | No       | -       | Comma-separated Socket alert types (e.g. `usesEval,unmaintained`)                                                                                     |
+| `repo_slug`             | String  | No       | -       | Comma-separated repository slugs                                                                                                                      |
+| `repo_full_name`        | String  | No       | -       | Comma-separated repository full names (e.g. `my-org/web`)                                                                                             |
+| `repo_labels`           | String  | No       | -       | Comma-separated repository labels                                                                                                                     |
+| `branch`                | String  | No       | -       | Comma-separated branch names                                                                                                                          |
+| `kev`                   | Boolean | No       | -       | `true`: only alerts whose CVE is in the Known Exploited Vulnerabilities catalog; `false`: only alerts without that flag, including alerts with no CVE |
+| `epss`                  | String  | No       | -       | Comma-separated EPSS levels: subset of `low,medium,high,critical`                                                                                     |
+| `priority`              | String  | No       | -       | Comma-separated Socket alert priorities: subset of `low,medium,high,critical`                                                                         |
+| `reachability`          | String  | No       | -       | Comma-separated CVE reachability results, e.g. `reachable,maybe_reachable,direct_dependency,unreachable`                                              |
+| `reachability_analysis` | String  | No       | -       | Comma-separated reachability analysis types: `full-scan,precomputed`                                                                                  |
+| `fix_type`              | String  | No       | -       | Comma-separated fix types: subset of `upgrade,cve,patch,remove`                                                                                       |
+| `patch_status`          | String  | No       | -       | Comma-separated patch statuses: subset of `patch_unavailable,patch_available,patch_applied`                                                           |
+| `direct_dependency`     | Boolean | No       | -       | `true`: only direct dependencies; `false`: only transitive ones                                                                                       |
+| `dev_dependency`        | Boolean | No       | -       | `true`: only development dependencies; `false`: only production ones                                                                                  |
+| `dead_dependency`       | Boolean | No       | -       | `true`: only dead (unused) dependencies; `false`: only live ones                                                                                      |
+| `cve_id`                | String  | No       | -       | Comma-separated CVE IDs                                                                                                                               |
+| `cwe_id`                | String  | No       | -       | Comma-separated CWE IDs                                                                                                                               |
+| `action`                | String  | No       | -       | Comma-separated policy actions: subset of `error,warn,monitor,ignore`                                                                                 |
+| `policy_rule`           | String  | No       | -       | Comma-separated policy rules as `<policy id>:<rule id>`                                                                                               |
+| `created_at`            | Object  | No       | -       | Time range with any of `eq`, `lt`, `lte`, `gt`, `gte`; each a UTC `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD`                                               |
+| `updated_at`            | Object  | No       | -       | Same shape as `created_at`, on when the alert was last updated                                                                                        |
+| `cleared_at`            | Object  | No       | -       | Same shape as `created_at`, on when the alert was cleared. Pair it with `status: "cleared"`: without a status the API returns open alerts only        |
+| `per_page`              | Integer | No       | `100`   | Results per page (1–100)                                                                                                                              |
+| `cursor`                | String  | No       | -       | Pagination cursor - the `endCursor` from a previous response                                                                                          |
 
 ### threat_feed
 
