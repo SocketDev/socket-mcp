@@ -29,17 +29,21 @@ import { debug } from './logger.mts'
 import { buildPurl } from './purl.mts'
 import { SOCKET_API_BASE_URL } from './server.mts'
 import { handleDepscoreRequest } from './tool-depscore.mts'
-import { UpstreamHttpError } from './tool-outcome.mts'
+import { classifyToolFailure, UpstreamHttpError } from './tool-outcome.mts'
 import { prependMcpUserAgent } from './user-agent.mts'
 
 export const PACKAGE_URI_PREFIX = 'socket://package/'
 
-// A pinned version's files never change. Its report does as Socket rescans.
+// A pinned version's files never change, and every caller sees the same
+// bytes. A report changes as Socket rescans, and its alerts follow the
+// caller's organization policy, so only the caller's own client may cache it.
 const FILES_CACHE = {
   ttlMs: 24 * 60 * 60 * 1000,
   cacheScope: 'public' as const,
 }
-const REPORT_CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'public' as const }
+const REPORT_CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'private' as const }
+// A version Socket hasn't scored yet: ask again on the next read.
+const UNSCORED_REPORT_CACHE = { ttlMs: 0, cacheScope: 'private' as const }
 
 const MAX_NAME_CHARS = 512
 const MAX_VERSION_CHARS = 256
@@ -243,7 +247,10 @@ export function parsePackageResourceUri(
     !version ||
     version.length > MAX_VERSION_CHARS ||
     version.toLowerCase() === 'unknown' ||
+    version.toLowerCase() === 'latest' ||
     !/^[^\s^~*<>|=,]+$/u.test(version) ||
+    // npm resolves a dist-tag (`next`, `beta`) to a moving release.
+    (ecosystem.toLowerCase() === 'npm' && !/^v?\d+\.\d+\.\d+/u.test(version)) ||
     CONTROL_CHARS.test(version)
   ) {
     throw invalid(uri, 'the version must be one exact version')
@@ -541,13 +548,23 @@ async function readReport(
   const first = result.content[0]
   const text = first?.type === 'text' ? first.text : ''
   if (result.isError) {
-    if (text.startsWith('No packages were found')) {
-      throw new ResourceNotFoundError(uri, `Resource not found: ${uri}`)
+    // Every upstream failure carries a typed failure; the one unmarked error
+    // is depscore finding no package.
+    const failure = classifyToolFailure(result)
+    if (failure) {
+      throw upstreamError(
+        uri,
+        failure.status === undefined
+          ? failure.error
+          : new UpstreamHttpError(failure.status, text),
+      )
     }
-    throw new ProtocolError(ProtocolErrorCode.InternalError, text)
+    throw new ResourceNotFoundError(uri, `Resource not found: ${uri}`)
   }
   return {
     contents: [{ uri, mimeType: 'text/plain', text }],
-    ...REPORT_CACHE,
+    ...(text.includes(': No score found')
+      ? UNSCORED_REPORT_CACHE
+      : REPORT_CACHE),
   }
 }

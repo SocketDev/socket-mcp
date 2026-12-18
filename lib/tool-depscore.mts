@@ -827,7 +827,7 @@ export function formatDepscoreOutcomes(
   const lines: string[] = []
   const links = new Map<string, ResourceLinkBlock>()
   const addLink = (document: Record<string, unknown>): void => {
-    const link = documentReportLink(document)
+    const link = documentReportLink(document, platform)
     if (link && !links.has(link.uri)) {
       links.set(link.uri, link)
     }
@@ -864,11 +864,13 @@ export function formatDepscoreOutcomes(
   }
 }
 
-// The report resource for the package version a response document names.
+// The report resource for the package version a response document names,
+// with the platform hint that picked its artifact.
 function documentReportLink(
   document: Record<string, unknown>,
+  platform: string | undefined,
 ): ResourceLinkBlock | undefined {
-  const { type, namespace, name, version } = document
+  const { type, namespace, name, version, qualifiers } = document
   if (
     typeof type !== 'string' ||
     !type ||
@@ -886,13 +888,14 @@ function documentReportLink(
       typeof namespace === 'string' && namespace ? namespace : undefined,
       name,
       version,
-      undefined,
+      // `repository_url` tells an openvsx extension from a Marketplace one.
+      isRecord(qualifiers) ? qualifiers : undefined,
       undefined,
     ).toString()
   } catch {
     return undefined
   }
-  const pkg = packageFromPurl(purl)
+  const pkg = packageFromPurl(purl, { platform })
   return pkg ? packageResourceLink(pkg, 'report') : undefined
 }
 
