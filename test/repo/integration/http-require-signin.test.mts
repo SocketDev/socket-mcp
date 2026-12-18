@@ -341,8 +341,9 @@ describe('signed-in requests on the hosted transport', () => {
       expect(res.status).toBe(403)
       const challenge = String(res.headers['www-authenticate'])
       expect(challenge).toMatch(/error="insufficient_scope"/u)
-      // RFC 6750: scope names what this tool needs, not every resource scope.
-      expect(challenge).toContain(`scope="${missing}"`)
+      // The challenge names the scopes the token holds plus the missing one,
+      // so a client re-authorizing with it keeps every tool.
+      expect(challenge).toContain(`scope="${RESOURCE_SCOPES}"`)
       expect(challenge).toContain(
         `resource_metadata="${endpoint}.well-known/oauth-protected-resource"`,
       )

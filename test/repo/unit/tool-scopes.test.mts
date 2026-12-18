@@ -7,7 +7,12 @@ import {
   TOOL_REQUIRED_SCOPES,
 } from '../../../lib/tool-scopes.mts'
 
-const RESOURCE_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
+const RESOURCE_SCOPES = [
+  'packages:list',
+  'alerts:list',
+  'threat-feed:list',
+  'fixes:list',
+]
 
 function call(name: unknown) {
   return { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } }
@@ -34,6 +39,7 @@ test('the tool scope map matches the Socket API endpoints', () => {
   expect(Object.fromEntries(TOOL_REQUIRED_SCOPES)).toEqual({
     alerts: ['alerts:list'],
     depscore: ['packages:list'],
+    fix_suggestions: ['fixes:list'],
     organizations: [],
     package_file_contents: [],
     package_file_grep: [],
@@ -71,7 +77,7 @@ test('getRequiredToolScopes unions a batch in the resource order', () => {
       [call('threat_feed'), call('alerts'), call('depscore'), call('alerts')],
       RESOURCE_SCOPES,
     ),
-  ).toEqual(RESOURCE_SCOPES)
+  ).toEqual(['packages:list', 'alerts:list', 'threat-feed:list'])
   expect(getRequiredToolScopes(call('organizations'), RESOURCE_SCOPES)).toEqual(
     [],
   )

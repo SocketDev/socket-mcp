@@ -13,6 +13,10 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 // - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
 //   need `packages:list`. Every tool sends the caller's own token; there is no
 //   shared-key fallback.
+// - fix_suggestions starts and reads fix computations under
+//   `/v0/orgs/{org}/fixes/computations`, which need `fixes:list`. A token
+//   issued before the resource advertised that scope keeps every other tool
+//   and gets the step-up challenge on this one only.
 // - organizations calls `/v0/organizations`, which takes any valid token.
 // - package_file_contents and package_file_grep read public blobs: the
 //   dispatcher still requires a caller token, but no scope.
@@ -20,6 +24,7 @@ export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
   new Map([
     ['alerts', ['alerts:list']],
     ['depscore', ['packages:list']],
+    ['fix_suggestions', ['fixes:list']],
     ['organizations', []],
     ['package_file_contents', []],
     ['package_file_grep', []],

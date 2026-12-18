@@ -228,7 +228,11 @@ export function extractToolAuditResources(
     if (!isDataObject(argumentsValue)) {
       return accumulator
     }
-    if (tool === 'alerts' || tool === 'threat_feed') {
+    if (
+      tool === 'alerts' ||
+      tool === 'threat_feed' ||
+      tool === 'fix_suggestions'
+    ) {
       extractOrganization(argumentsValue, accumulator)
     } else if (tool === 'depscore') {
       extractDepscore(argumentsValue, accumulator)
