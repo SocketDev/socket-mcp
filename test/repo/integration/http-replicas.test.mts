@@ -420,7 +420,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     )
     expect(call.status).toBe(403)
     expect(call.headers['www-authenticate']).toBe(
-      challengeFor(replica, 'alerts:list', 'alerts:list'),
+      challengeFor(replica, 'alerts:list', 'alerts:list threat-feed:list'),
     )
     expect(call.json()).toEqual({
       error: 'insufficient_scope',
@@ -437,7 +437,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     })
     expect(call.status).toBe(403)
     expect(call.headers['www-authenticate']).toBe(
-      challengeFor(replica, 'packages:list', 'packages:list'),
+      challengeFor(replica, 'packages:list', 'packages:list threat-feed:list'),
     )
   })
 
@@ -456,7 +456,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     )
     expect(search.status).toBe(403)
     expect(search.headers['www-authenticate']).toBe(
-      challengeFor(replica, 'dependencies:list', 'dependencies:list'),
+      challengeFor(replica, 'dependencies:list', RESOURCE_SCOPES),
     )
 
     const feed = await post(

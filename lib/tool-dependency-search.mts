@@ -21,7 +21,7 @@ const dependencySearchSchema = defineToolSchema(
   Type.Object(
     {
       // The API reads only `pkg:` entries; see the empty-`valid` guard below.
-      purls: Type.Array(Type.String({ pattern: '^\\s*pkg:' }), {
+      purls: Type.Array(Type.String({ pattern: '^\\s*[Pp][Kk][Gg]:' }), {
         minItems: 1,
         maxItems: 100,
         description:

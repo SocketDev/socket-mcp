@@ -288,8 +288,9 @@ export function writeOAuthChallenge(
 // realm, the optional resource_metadata URL for discovery, and the optional
 // `scope` parameter. `scope` is a space-delimited list of scopes: on a 401 it
 // is every scope the resource advertises, and on an `insufficient_scope` 403
-// it is every scope the called tools need, which tells the client what to ask
-// for in a step-up authorization request.
+// it is every scope the called tools need plus the advertised scopes the token
+// already holds, which tells the client what to ask for in a step-up
+// authorization request.
 export function writeOAuthError(
   res: ServerResponse,
   statusCode: number,
