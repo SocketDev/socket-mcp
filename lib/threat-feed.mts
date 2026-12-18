@@ -10,6 +10,10 @@ export interface FetchThreatFeedConfig {
   userAgent?: string | undefined
   // Socket access token, sent as `Authorization: Bearer <token>`.
   authToken: string
+  // Cancels the request, for example when an events stream closes.
+  signal?: AbortSignal | undefined
+  // Per-request timeout in milliseconds.
+  timeout?: number | undefined
 }
 
 /**
@@ -31,6 +35,9 @@ export async function fetchThreatFeed(
     throw unwrapSdkServerError(e, 'threat-feed endpoint')
   }
   if (!result.success) {
+    if (result.status < 400) {
+      throw new Error(result.error, { cause: result.cause })
+    }
     throw new UpstreamHttpError(
       result.status,
       `threat-feed endpoint ${result.status}: ${result.error}`,

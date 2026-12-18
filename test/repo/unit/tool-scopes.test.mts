@@ -89,6 +89,20 @@ test('an events stream needs the alerts scope it polls with', () => {
   ).toEqual(['alerts:list'])
 })
 
+test('a threat feed events stream needs the threat feed scope instead', () => {
+  expect(
+    getRequiredToolScopes(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'events/stream',
+        params: { name: 'socket.threat_feed.item_created' },
+      },
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual(['threat-feed:list'])
+})
+
 test('getRequiredToolScopes enforces only advertised scopes', () => {
   expect(getRequiredToolScopes(call('alerts'), ['packages:list'])).toEqual([])
   expect(getRequiredToolScopes(call('depscore'), ['packages:list'])).toEqual([

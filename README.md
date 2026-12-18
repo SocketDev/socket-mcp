@@ -254,14 +254,19 @@ See the [organization and alerts example](docs/service.md#worked-example-organiz
 
 ### MCP Events and Skills: new-alert notifications (Beta)
 
-The local stdio and `--http` servers implement the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415). They offer two events. Both take `org_slug`, plus optional `repo_slug` (comma-separated Socket repo slugs; without it the watch covers every repo in the org), `package`, and comma-separated `severity` filters.
+The local stdio and `--http` servers implement the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415). They offer three events. All take `org_slug`. The two alert events also take optional `repo_slug` (comma-separated Socket repo slugs; without it the watch covers every repo in the org), `package`, and comma-separated `severity` filters. The threat event takes optional `filter` (threat class, default `mal`) and `ecosystem`.
 
-| Event                    | Fires when                                                                                                                          | `data`                                                               |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `socket.alert.created`   | A new alert appears in the org                                                                                                      | `org_slug`, `alert`                                                  |
-| `socket.patch.available` | A new CVE alert has a [Socket Certified Patch](https://docs.socket.dev/docs/sca-patches) (`filters.cvePatchStatus=patch_available`) | `org_slug`, `alert`, `patches[]` with each patch's `uuid` and `purl` |
+| Event                             | Fires when                                                                                                                          | `data`                                                               |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `socket.alert.created`            | A new alert appears in the org                                                                                                      | `org_slug`, `alert`                                                  |
+| `socket.patch.available`          | A new CVE alert has a [Socket Certified Patch](https://docs.socket.dev/docs/sca-patches) (`filters.cvePatchStatus=patch_available`) | `org_slug`, `alert`, `patches[]` with each patch's `uuid` and `purl` |
+| `socket.threat_feed.item_created` | A new item appears in the Socket threat feed (needs the Threat Feed add-on)                                                         | `org_slug`, `item`                                                   |
 
-With push delivery (`events/stream`), the server polls `GET /v0/orgs/{org_slug}/alerts` with your own token. Each poll asks only for alerts created since the previous one (for `socket.patch.available`, patchable alerts updated since then), follows every page, and emits each alert once. Alerts that existed before the watch started don't fire; for the patch event, an existing alert that gains a patch does. Polls read open alerts, so an alert created and cleared between two polls, or a patch that becomes available and is applied between them, is never seen. Each poll is one alerts API request (10 quota units) per page. Over HTTP, `events/stream` requires an `Mcp-Name` header equal to the event name.
+With push delivery (`events/stream`), the server polls `GET /v0/orgs/{org_slug}/alerts` (or, for the threat event, `GET /v0/orgs/{org_slug}/threat-feed` with `created_after`) with your own token, at most once a minute. Each poll asks only for items created since the previous one (for `socket.patch.available`, patchable alerts updated since then), follows every page, and emits each item once. Items that existed before the watch started don't fire; for the patch event, an existing alert that gains a patch does. Polls read open alerts, so an alert created and cleared between two polls, or a patch that becomes available and is applied between them, is never seen. A threat first classified as something else and reclassified later never fires for `filter: mal`, since its creation time is older than the window. Each poll is one API request per page (10 quota units for alerts, 1 for the threat feed). Over HTTP, `events/stream` requires an `Mcp-Name` header equal to the event name, and on OAuth deployments the `alerts:list` scope (`threat-feed:list` for the threat event).
+
+- **Heartbeats:** `notifications/events/active` grants the client's suggested `heartbeatMs`, clamped to 1-30 seconds, and 30 seconds when it suggests none. Heartbeats run every `SOCKET_MCP_EVENTS_HEARTBEAT_MS` (10 seconds), and never less often than granted.
+- **Resume:** a resume from any delivered cursor sends no duplicates: the cursor records the newest item delivered, and the resume skips everything at or before it. An item indexed late, after the disconnect, with an older timestamp than that is the one thing a resume can miss. A resume replays at most an hour, less when `maxAgeMs` asks for less, and sets `truncated: true` when its cursor is older. `eventId` is `<org_slug>:<alert id>` (`<org_slug>:threat:<id>` for threats), the same id for the life of the alert.
+- **Storms:** a poll that finds more than 10 new items sends them as one event, so the agent wakes once. Its `data` is the first item's, plus `batch` with `count`, the next items in `items` (up to 50 in all), and `omitted` for any left out.
 
 The servers also implement the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`) with three skills, served at `skill://socket/<name>/SKILL.md`:
 
@@ -269,10 +274,19 @@ The servers also implement the [MCP Skills extension](https://modelcontextprotoc
 - `apply-socket-patch` teaches an agent to find, preview, apply, verify, and roll back a Socket Certified Patch with `socket-patch`, with or without an event.
 - `socket-firewall` teaches an agent to run package managers through [Socket Firewall](https://docs.socket.dev/docs/socket-firewall-overview) (`sfw npm install …`) and what to do when `sfw` blocks a package. It is served as [SocketDev/sauce](https://github.com/SocketDev/sauce) has it: `pnpm run skills:sync` copies it into `skills/` at the commit pinned in `skills.lock`, and `pnpm run skills:check` fails when the copy drifts.
 
-| Variable                         | Default | Purpose                                                                                                      |
-| -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
-| `SOCKET_MCP_EVENTS_POLL_MS`      | `60000` | Poll interval                                                                                                |
-| `SOCKET_MCP_EVENTS_HEARTBEAT_MS` | `10000` | Heartbeat interval, capped at the poll interval. Clients drop a quiet stream (OpenCode 2.4 after 30 seconds) |
+| Variable                              | Default | Purpose                                                                                                      |
+| ------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `SOCKET_MCP_EVENTS_POLL_MS`           | `60000` | Poll interval. Values under 60000 apply only in debug mode                                                   |
+| `SOCKET_MCP_EVENTS_HEARTBEAT_MS`      | `10000` | Heartbeat interval, capped at the poll interval. Clients drop a quiet stream (OpenCode 2.4 after 30 seconds) |
+| `SOCKET_MCP_EVENTS_DEBUG`             | unset   | `1` turns on debug mode, for demos: faster polls and the fake-event files below                              |
+| `SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE`  | unset   | Debug mode only. Read alerts from this NDJSON file instead of the API, with no token                         |
+| `SOCKET_MCP_EVENTS_FAKE_THREATS_FILE` | unset   | Debug mode only. Read threat feed items from this NDJSON file instead of the API, with no token              |
+
+To fire a fake event in debug mode, append a line with a current `createdAt` to the file. Lines already in it when a stream opens don't fire. For example:
+
+```sh
+echo "{\"id\":\"demo-1\",\"severity\":\"high\",\"type\":\"malware\",\"createdAt\":\"$(date -u +%FT%TZ)\"}" >> "$SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE"
+```
 
 Recipe for OpenCode 2.4 (checked against 2.4.2):
 

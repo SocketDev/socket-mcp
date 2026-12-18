@@ -40,8 +40,13 @@ nobody is looking at the session.
 | --- | --- | --- |
 | \`socket.alert.created\` | A new alert appears in the org | \`org_slug\`, \`alert\` |
 | \`socket.patch.available\` | A new CVE alert has a Socket Certified Patch | \`org_slug\`, \`alert\`, \`patches[]\` (\`uuid\`, \`purl\`) |
+| \`socket.threat_feed.item_created\` | A new item appears in the Socket threat feed | \`org_slug\`, \`item\` |
 
-Arguments for both:
+When one poll finds more than 10 new items, they arrive as one event: its
+\`data\` is the first item's, plus \`batch\` listing the others.
+
+Arguments for the two alert events (the threat event takes \`org_slug\`, and
+optional \`filter\`, a threat class such as \`mal\`, and \`ecosystem\`):
 
 | Argument | Required | Meaning |
 | --- | --- | --- |
