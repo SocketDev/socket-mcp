@@ -349,15 +349,17 @@ export function alertSeverities(
     if (!type || type === 'notFound') {
       continue
     }
-    // Advisories share a type (`cve`, `mediumCVE`), so key them by their
-    // GHSA or CVE id: a version can fix one CVE and ship another.
+    // Key vulnerability alerts by their GHSA or CVE id alone. Many advisories
+    // share a type, and Socket picks the type from the severity (`mildCVE`,
+    // `mediumCVE`, `cve`, `criticalCVE`), so a re-rated advisory changes type
+    // but must compare as worse, not as removed plus new.
     const props: unknown = Reflect.get(alert, 'props')
     const advisoryId: unknown = isObject(props)
       ? Reflect.get(props, 'ghsaId') || Reflect.get(props, 'cveId')
       : undefined
     const key =
       typeof advisoryId === 'string' && advisoryId
-        ? `${type} ${cleanText(advisoryId, 60)}`
+        ? cleanText(advisoryId, 60)
         : type
     const severity =
       typeof rawSeverity === 'string' ? cleanText(rawSeverity, 40) : ''
@@ -378,7 +380,15 @@ function severityLabel(severity: string): string {
 }
 
 export function formatAlertTable(columns: readonly PackageColumn[]): string {
-  const perColumn = columns.map(column => alertSeverities(column.document))
+  // A pending scan's alerts may be incomplete, so they stay out of the table.
+  const perColumn = columns.map(column =>
+    column.pending
+      ? new Map<string, string>()
+      : alertSeverities(column.document),
+  )
+  if (columns.every(column => !column.document || column.pending)) {
+    return 'Alerts: unavailable, every found package has a pending scan.'
+  }
   const worst = new Map<string, number>()
   for (const severities of perColumn) {
     for (const [type, severity] of severities) {
@@ -394,7 +404,7 @@ export function formatAlertTable(columns: readonly PackageColumn[]): string {
   )
   const shown = types.slice(0, MAX_ALERT_ROWS)
   const lines = [
-    'Alerts (worst severity; vulnerabilities by advisory id; - = absent):',
+    'Alerts (worst severity; vulnerabilities by GHSA or CVE id; - = absent):',
     `| alert | ${columns.map(column => column.label).join(' | ')} |`,
     `|---|${columns.map(() => '---').join('|')}|`,
   ]
@@ -402,6 +412,9 @@ export function formatAlertTable(columns: readonly PackageColumn[]): string {
     const cells = columns.map((column, index) => {
       if (!column.document) {
         return 'n/a'
+      }
+      if (column.pending) {
+        return 'pending'
       }
       const severity = perColumn[index]!.get(type)
       return severity === undefined ? '-' : severityLabel(severity)

@@ -22,7 +22,11 @@ function artifact(
   name: string,
   version: string,
   score: Record<string, number> | undefined,
-  alerts: Array<{ type: string; severity: string }> = [],
+  alerts: Array<{
+    type: string
+    severity: string
+    props?: Record<string, string>
+  }> = [],
 ): Record<string, unknown> {
   return {
     type: 'npm',
@@ -283,9 +287,29 @@ describe('advisories, pending scans and artifacts', () => {
         options,
       ),
     )
-    expect(text).toContain('| cve GHSA-old | high | - |')
-    expect(text).toContain('  New: cve GHSA-new (high)')
-    expect(text).toContain('  Removed: cve GHSA-old (high)')
+    expect(text).toContain('| GHSA-old | high | - |')
+    expect(text).toContain('  New: GHSA-new (high)')
+    expect(text).toContain('  Removed: GHSA-old (high)')
+  })
+
+  test('reports a re-rated advisory as worse even though its type changed', async () => {
+    replyPurl(
+      artifact('a', '1.0.0', {}, [
+        { type: 'mediumCVE', severity: 'middle', props: { ghsaId: 'GHSA-x' } },
+      ]),
+      artifact('a', '2.0.0', {}, [
+        { type: 'cve', severity: 'high', props: { ghsaId: 'GHSA-x' } },
+      ]),
+    )
+    const text = textOf(
+      await handlePackageCompare(
+        { purls: ['pkg:npm/a@1.0.0', 'pkg:npm/a@2.0.0'] },
+        options,
+      ),
+    )
+    expect(text).toContain('  Worse: GHSA-x (middle -> high)')
+    expect(text).not.toContain('New:')
+    expect(text).not.toContain('Removed:')
   })
 
   test('does not report alert changes for a package whose scan is pending', async () => {
@@ -301,6 +325,7 @@ describe('advisories, pending scans and artifacts', () => {
     )
     expect(text).toContain('[2] pkg:npm/a@2.0.0: Scan pending')
     expect(text).toContain('[2]: unavailable, scan pending')
+    expect(text).toContain('| usesEval | low | pending |')
     expect(text).not.toContain('Removed: usesEval')
   })
 
