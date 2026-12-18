@@ -55,7 +55,8 @@ Using server script: /path/to/socket-mcp/index.ts
   'threat_feed',
   'package_files',
   'package_file_contents',
-  'package_file_grep'
+  'package_file_grep',
+  'package_compare'
 ]
 ```
 

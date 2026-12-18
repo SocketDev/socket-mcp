@@ -234,6 +234,10 @@ See [threat_feed](docs/service.md#threat_feed).
 
 See [package_files](docs/service.md#package_files).
 
+#### package_compare
+
+See [package_compare](docs/service.md#package_compare).
+
 #### package_file_contents
 
 See [package_file_contents](docs/service.md#package_file_contents).

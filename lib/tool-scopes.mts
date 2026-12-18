@@ -10,8 +10,8 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 
 // Each entry names the Socket API scope the tool's upstream endpoint enforces
 // on the token the tool forwards:
-// - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
-//   need `packages:list`. Every tool sends the caller's own token; there is no
+// - depscore, package_compare and package_files call `/v0/purl` and
+//   `/v0/purl/file-list`, which need `packages:list`. Every tool sends the caller's own token; there is no
 //   shared-key fallback.
 // - organizations calls `/v0/organizations`, which takes any valid token.
 // - package_file_contents and package_file_grep read public blobs: the
@@ -22,6 +22,7 @@ export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
     ['depscore', ['packages:list']],
     ['organizations', []],
     ['package_file_contents', []],
+    ['package_compare', ['packages:list']],
     ['package_file_grep', []],
     ['package_files', ['packages:list']],
     ['threat_feed', ['threat-feed:list']],

@@ -54,6 +54,13 @@ const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
   : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
+// `/v0/purl` with alerts on, at SOCKET_API_URL's origin. The path is explicit
+// because a proxy set up for depscore may answer `/` with its own query:
+// hosted MCP's compat proxy turns alerts off there.
+export const SOCKET_PURL_ALERTS_URL = new URL(
+  '/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false',
+  SOCKET_API_URL,
+).toString()
 // `poll` waits for packages Socket hasn't scanned yet; `timeoutSec` stays
 // under httpRequest's 30s default timeout.
 const SOCKET_API_POLL_URL = (() => {
@@ -369,59 +376,18 @@ export async function handleDepscoreRequest(
     return components
   }
 
-  let response
-  try {
-    response = await httpRequest(SOCKET_API_URL, {
-      method: 'POST',
-      headers: buildSocketHeaders(accessToken, userAgent),
-      body: JSON.stringify({ components }),
-    })
-  } catch (e) {
-    logger.error({ tool: 'depscore' }, 'upstream request failed')
-    return markUpstreamHttpOutcome(
-      errorResult('Error connecting to Socket API'),
-      e,
-    )
+  const batch = await requestPurlBatch(components, {
+    accessToken,
+    tool: 'depscore',
+    userAgent,
+  })
+  if (!batch.ok) {
+    return batch.error
   }
-
-  const responseText = response.text()
-
-  if (response.status === 401) {
-    const errorMsg = `Socket authentication failed [401]. Re-authenticate and retry. ${responseText}`
-    logger.error({ tool: 'depscore', status: 401 }, 'upstream request denied')
-    return markUpstreamHttpOutcome(
-      errorResult(errorMsg),
-      new UpstreamHttpError(401, 'depscore endpoint 401'),
-    )
-  }
-
-  if (response.status === 403) {
-    const errorMsg = `Socket denied access [403]. Re-authenticate with the correct organization or repository permissions and retry. ${responseText}`
-    logger.error({ tool: 'depscore', status: 403 }, 'upstream request denied')
-    return markUpstreamHttpOutcome(
-      errorResult(errorMsg),
-      new UpstreamHttpError(403, 'depscore endpoint 403'),
-    )
-  }
-
-  if (response.status !== 200) {
-    const errorMsg = `Error processing packages: [${response.status}] ${responseText}`
-    logger.error(
-      { tool: 'depscore', status: response.status },
-      'upstream request failed',
-    )
-    return markUpstreamHttpOutcome(
-      errorResult(errorMsg),
-      new UpstreamHttpError(
-        response.status,
-        `depscore endpoint ${response.status}`,
-      ),
-    )
-  }
+  const responseText = batch.text
 
   try {
-    const contentTypeValue = response.headers['content-type'] || ''
-    const responseIsNdjson = contentTypeValue.includes('x-ndjson')
+    const responseIsNdjson = batch.isNdjson
     const bodyText = await pollUnscored(
       responseText,
       responseIsNdjson,
@@ -487,6 +453,88 @@ export async function handleDepscoreRequest(
       e,
     )
   }
+}
+
+export type PurlBatchResponse =
+  | {
+      ok: true
+      // The raw response body: NDJSON, or a single JSON document.
+      text: string
+      isNdjson: boolean
+    }
+  | { ok: false; error: ToolErrorResult }
+
+// One `POST /v0/purl` call for the given components, with the 401, 403 and
+// other non-200 answers turned into tool errors named after `tool`. Shared by
+// depscore and package_compare.
+export async function requestPurlBatch(
+  components: ReadonlyArray<{ purl: string }>,
+  options: {
+    accessToken: string
+    tool: string
+    // Defaults to depscore's configured endpoint.
+    url?: string | undefined
+    userAgent?: string | undefined
+  },
+): Promise<PurlBatchResponse> {
+  const { accessToken, tool, url = SOCKET_API_URL, userAgent } = options
+  let response
+  try {
+    response = await httpRequest(url, {
+      method: 'POST',
+      headers: buildSocketHeaders(accessToken, userAgent),
+      body: JSON.stringify({ components }),
+    })
+  } catch (e) {
+    logger.error({ tool }, 'upstream request failed')
+    return failedBatch(errorResult('Error connecting to Socket API'), e)
+  }
+
+  const responseText = response.text()
+
+  if (response.status === 401) {
+    const errorMsg = `Socket authentication failed [401]. Re-authenticate and retry. ${responseText}`
+    logger.error({ tool, status: 401 }, 'upstream request denied')
+    return failedBatch(
+      errorResult(errorMsg),
+      new UpstreamHttpError(401, `${tool} endpoint 401`),
+    )
+  }
+
+  if (response.status === 403) {
+    const errorMsg = `Socket denied access [403]. Re-authenticate with the correct organization or repository permissions and retry. ${responseText}`
+    logger.error({ tool, status: 403 }, 'upstream request denied')
+    return failedBatch(
+      errorResult(errorMsg),
+      new UpstreamHttpError(403, `${tool} endpoint 403`),
+    )
+  }
+
+  if (response.status !== 200) {
+    const errorMsg = `Error processing packages: [${response.status}] ${responseText}`
+    logger.error({ tool, status: response.status }, 'upstream request failed')
+    return failedBatch(
+      errorResult(errorMsg),
+      new UpstreamHttpError(
+        response.status,
+        `${tool} endpoint ${response.status}`,
+      ),
+    )
+  }
+
+  const contentType = response.headers['content-type'] || ''
+  return {
+    ok: true,
+    text: responseText,
+    isNdjson: contentType.includes('x-ndjson'),
+  }
+}
+
+function failedBatch(
+  result: ToolErrorResult,
+  cause: unknown,
+): PurlBatchResponse {
+  return { ok: false, error: markUpstreamHttpOutcome(result, cause) }
 }
 
 function hasOverallScore(doc: unknown): boolean {
@@ -665,7 +713,7 @@ export function parseDepscoreBody(
   return parsed
 }
 
-interface PurlParts {
+export interface PurlParts {
   type: string
   namespace: string
   name: string
@@ -679,7 +727,7 @@ function packagePart(type: string, value: unknown): string {
   return type === 'maven' || type === 'golang' ? value : value.toLowerCase()
 }
 
-function requestPurlParts(purl: string): PurlParts | undefined {
+export function requestPurlParts(purl: string): PurlParts | undefined {
   try {
     const parsed = PackageURL.fromString(purl)
     const type = String(parsed.type ?? '').toLowerCase()

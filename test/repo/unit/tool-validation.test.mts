@@ -63,6 +63,10 @@ const validArguments: Record<string, Record<string, unknown>> = {
     maxMatches: 20,
     path: 'dist/index.js',
   },
+  package_compare: {
+    purls: ['pkg:npm/synthetic@1.0.0', 'pkg:npm/synthetic@2.0.0'],
+    fileDiff: true,
+  },
 }
 
 function validate(
@@ -86,7 +90,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all seven tools', () => {
+  test('accepts a valid argument object for all eight tools', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -127,6 +131,7 @@ describe('tool argument validation', () => {
       'package_files',
       'package_file_contents',
       'package_file_grep',
+      'package_compare',
     ]) {
       expect(validate(toolName, {})).toMatchObject({ valid: false })
     }

@@ -1,3 +1,5 @@
+import { PackageURL } from '@socketregistry/packageurl-js'
+
 import { parseClientFamily, parseClientIdFamily } from './client-family.mts'
 import type { ClientFamily } from './client-family.mts'
 import type { ClientSource } from './client-source.mts'
@@ -164,6 +166,49 @@ export function extractDepscore(
   }
 }
 
+export function extractPackageCompare(
+  args: Record<string, unknown>,
+  accumulator: ResourceAccumulator,
+) {
+  const purls = readData(args, 'purls')
+  if (!Array.isArray(purls)) {
+    return
+  }
+  for (let index = 0; index < purls.length; index += 1) {
+    if (index >= MAX_RESOURCE_COUNT) {
+      accumulator.truncated = true
+      break
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(purls, String(index))
+    const purl: unknown =
+      descriptor && 'value' in descriptor ? descriptor.value : undefined
+    let parsed
+    try {
+      parsed =
+        typeof purl === 'string' ? PackageURL.fromString(purl) : undefined
+    } catch {
+      parsed = undefined
+    }
+    if (!parsed?.type || !parsed.name) {
+      accumulator.truncated = true
+      continue
+    }
+    // Spelled like a depscore `depname`: maven joins group and artifact
+    // with a colon, the rest with a slash.
+    const separator = parsed.type === 'maven' ? ':' : '/'
+    addResource(
+      accumulator,
+      makePackageResource(
+        parsed.type,
+        parsed.namespace
+          ? `${parsed.namespace}${separator}${parsed.name}`
+          : parsed.name,
+        { version: parsed.version ?? undefined },
+      ),
+    )
+  }
+}
+
 export function extractFile(
   args: Record<string, unknown>,
   accumulator: ResourceAccumulator,
@@ -234,6 +279,8 @@ export function extractToolAuditResources(
       extractDepscore(argumentsValue, accumulator)
     } else if (tool === 'package_files') {
       extractPackageFiles(argumentsValue, accumulator)
+    } else if (tool === 'package_compare') {
+      extractPackageCompare(argumentsValue, accumulator)
     } else if (
       tool === 'package_file_contents' ||
       tool === 'package_file_grep'
