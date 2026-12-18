@@ -841,12 +841,19 @@ export function formatDepscoreOutcomes(
   for (let i = 0, { length } = requests; i < length; i += 1) {
     const request = requests[i]!
     // Without the tool's extras (a resource read), a document must also name
-    // the exact version asked for, even when it echoes the request's purl.
-    const wanted = includeUnmatched ? undefined : requestParts[i]?.version
+    // the exact package and version asked for, even when it echoes the
+    // request's purl.
+    const wanted = includeUnmatched ? undefined : requestParts[i]
     const found = deduplicateArtifacts(
       wanted === undefined
         ? documentsByRequest[i]!
-        : documentsByRequest[i]!.filter(d => d['version'] === wanted),
+        : documentsByRequest[i]!.filter(
+            d =>
+              documentPart(d, 'type') === wanted.type &&
+              documentPart(d, 'namespace') === wanted.namespace &&
+              documentPart(d, 'name') === wanted.name &&
+              d['version'] === wanted.version,
+          ),
       platform,
     )
     const scored = found.filter(document => !isNotFoundDocument(document))
