@@ -25,7 +25,7 @@ describe('organizations tool handler', () => {
 
     const result = await defineOrganizationsTool().handler({}, withToken)
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       organizations: { o1: { name: 'Acme' } },
     })
   })
