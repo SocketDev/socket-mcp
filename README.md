@@ -28,7 +28,7 @@ Connect your MCP client to the hosted server at `https://mcp.socket.dev/` and au
 Connect to `https://mcp.socket.dev/` and sign in with Socket OAuth. You do not need an API key. See [Compatibility](#compatibility).
 
 > [!NOTE]
-> **Since 0.7.0**, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
+> **Since 0.7.0**, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. `license_check` also needs `license-policy:read`, which the hosted server does not request yet. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
 
 - [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=socket-mcp&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.socket.dev%2F%22%2C%22type%22%3A%22http%22%7D)
 - [Install in Cursor](https://cursor.com/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
@@ -60,9 +60,9 @@ Add the server:
 codex mcp add socket-mcp --url https://mcp.socket.dev/
 ```
 
-Codex starts sign-in during this command and asks for the scopes the server advertises. You may see an `invalid_scope` page before Codex automatically retries with the three MCP read permissions. Complete the browser authorization on the retry.
+Codex starts sign-in during this command and asks for the scopes the server advertises. You may see an `invalid_scope` page before Codex automatically retries with the MCP read permissions. Complete the browser authorization on the retry.
 
-Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list all three scopes, and update the list whenever Socket MCP adds a scope:
+Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list every scope the server advertises, and update the list whenever it adds one:
 
 ```toml
 [mcp_servers.socket-mcp]
@@ -73,7 +73,7 @@ scopes = ["packages:list", "alerts:list", "threat-feed:list"]
 If Codex reports `403 insufficient_scope`, the saved token is missing a scope. There are two common causes:
 
 - A pinned `scopes` list that leaves a scope out.
-- An older sign-in. Some earlier sign-ins granted only `packages:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of `alerts:list` and `threat-feed:list` and Codex keeps failing at startup.
+- An older sign-in. Some earlier sign-ins granted only `packages:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of `alerts:list` and `threat-feed:list` and Codex keeps failing at startup. Once the server asks for `license-policy:read`, sign-ins from before then lack it the same way, so `license_check` fails until you sign in again.
 
 Signing in again doesn't fix this while Codex holds the old token. Clear it first, remove any pinned `scopes` line, then sign in:
 
@@ -229,6 +229,10 @@ See [alerts](docs/service.md#alerts).
 #### threat_feed
 
 See [threat_feed](docs/service.md#threat_feed).
+
+#### license_check
+
+See [license_check](docs/service.md#license_check).
 
 #### package_files
 
@@ -400,6 +404,8 @@ Only `organizations` and `depscore` were tested. Token refresh, server-side revo
 ### Sign-in and scope step-up by client
 
 Every tool needs sign-in. If a saved token lacks a scope a tool needs, the server answers `403 insufficient_scope` and names the scopes to request. Clients that step up sign in again for the missing scope. With the others, clear the saved token and sign in again.
+
+`license_check` needs `license-policy:read`. Once the server requires that scope, tokens granted without it get `403 insufficient_scope` on `license_check` only, and keep working for the other tools while they are valid. Refreshing a token keeps its original scopes, so clients that don't step up, such as Codex, need a fresh sign-in. Once the hosted server requires `license-policy:read`, Socket's authorization server may also refuse to refresh an older dynamic-client sign-in that lacks it; the client then has to sign in again.
 
 This table covers clients whose current official documentation describes this behavior.
 

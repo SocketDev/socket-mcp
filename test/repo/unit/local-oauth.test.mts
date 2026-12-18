@@ -41,7 +41,11 @@ afterEach(async () => {
 })
 
 async function startFakeIssuer(
-  options: { tokenEndpoint?: string } = {},
+  options: {
+    tokenEndpoint?: string
+    extraScopes?: string[]
+    tokenScope?: string
+  } = {},
 ): Promise<string> {
   const issuer = await createTestIssuer(options)
   server = issuer.server
@@ -83,6 +87,63 @@ test('login uses the explicit loopback issuer override', async () => {
     resource: baseUrl + '/',
   })
   expect(mockSpawn).toHaveBeenCalledOnce()
+})
+
+test('login requests license-policy:read only when the resource advertises it', async () => {
+  for (const extraScopes of [[], ['license-policy:read']]) {
+    const baseUrl = await startFakeIssuer({ extraScopes })
+    dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'socket-mcp-oauth-'))
+    vi.stubEnv('SOCKET_MCP_OAUTH_BASE_URL', baseUrl)
+    vi.stubEnv('XDG_DATA_HOME', dataHome)
+    mockSpawn.mockImplementation(completeBrowserAuthorization)
+
+    await loginWithBrowserOAuth()
+
+    const expected = [
+      'packages:list',
+      'alerts:list',
+      'threat-feed:list',
+      ...extraScopes,
+    ]
+    const authorizationUrl = new URL(mockSpawn.mock.calls[0]![1].at(-1))
+    expect(authorizationUrl.searchParams.get('scope')).toBe(expected.join(' '))
+    // A session saved with or without the optional scope stays usable.
+    expect(await resolveLocalOAuthSession()).toMatchObject({
+      accessToken: 'loopback-access-token',
+    })
+    const saved = JSON.parse(
+      await fs.readFile(
+        path.join(dataHome, 'socket-mcp', 'oauth.json'),
+        'utf8',
+      ),
+    ) as Record<string, unknown>
+    expect(saved['scopes']).toEqual(expected)
+
+    mockSpawn.mockReset()
+    const listeningServer = server!
+    server = undefined
+    listeningServer.closeAllConnections()
+    await new Promise<void>(resolve => listeningServer.close(() => resolve()))
+    await fs.rm(dataHome, { recursive: true, force: true })
+    dataHome = undefined
+  }
+})
+
+test('login refuses a grant wider than the scopes it requested', async () => {
+  // The resource does not advertise license-policy:read, so login does not
+  // ask for it, and a token granting it anyway is refused.
+  const baseUrl = await startFakeIssuer({
+    tokenScope:
+      'packages:list alerts:list threat-feed:list license-policy:read',
+  })
+  dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'socket-mcp-oauth-'))
+  vi.stubEnv('SOCKET_MCP_OAUTH_BASE_URL', baseUrl)
+  vi.stubEnv('XDG_DATA_HOME', dataHome)
+  mockSpawn.mockImplementation(completeBrowserAuthorization)
+
+  await expect(loginWithBrowserOAuth()).rejects.toThrow(
+    /did not grant the required read-only permissions/u,
+  )
 })
 
 test('a saved OAuth session is rejected after switching issuers', async () => {

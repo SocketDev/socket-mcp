@@ -53,6 +53,7 @@ Using server script: /path/to/socket-mcp/index.ts
   'organizations',
   'alerts',
   'threat_feed',
+  'license_check',
   'package_files',
   'package_file_contents',
   'package_file_grep'

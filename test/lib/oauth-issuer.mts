@@ -21,8 +21,18 @@ async function readBody(request: import('node:http').IncomingMessage) {
 }
 
 export async function createTestIssuer(
-  options: { tokenEndpoint?: string } = {},
+  options: {
+    tokenEndpoint?: string
+    extraScopes?: string[]
+    tokenScope?: string
+  } = {},
 ) {
+  const scopes = [
+    'packages:list',
+    'alerts:list',
+    'threat-feed:list',
+    ...(options.extraScopes ?? []),
+  ]
   const server = createServer(async (request, response) => {
     const address = server.address()
     if (!address || typeof address === 'string') {
@@ -33,7 +43,7 @@ export async function createTestIssuer(
       sendJson(response, {
         resource: baseUrl,
         authorization_servers: [baseUrl.slice(0, -1)],
-        scopes_supported: ['packages:list', 'alerts:list', 'threat-feed:list'],
+        scopes_supported: scopes,
       })
       return
     }
@@ -67,7 +77,7 @@ export async function createTestIssuer(
         refresh_token: 'loopback-refresh-token',
         token_type: 'Bearer',
         expires_in: 3600,
-        scope: 'packages:list alerts:list threat-feed:list',
+        scope: options.tokenScope ?? scopes.join(' '),
       })
       return
     }

@@ -58,19 +58,11 @@ describe('the shipped tool set', () => {
       organizations: false,
       alerts: false,
       threat_feed: true,
+      license_check: true,
       package_files: true,
       package_file_contents: true,
       package_file_grep: true,
     })
-    expect(entries.map(entry => entry.name)).toEqual([
-      'depscore',
-      'organizations',
-      'alerts',
-      'threat_feed',
-      'package_files',
-      'package_file_contents',
-      'package_file_grep',
-    ])
     for (let i = 0, { length } = entries; i < length; i += 1) {
       const entry = entries[i]!
       expect(entry.annotations).toEqual({
