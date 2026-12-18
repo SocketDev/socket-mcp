@@ -1018,6 +1018,9 @@ export async function streamAlerts(
   // Items at or below the resume mark were delivered before this stream.
   const resumeMark = resumedFrom?.mark
   let mark = resumeMark
+  // A resume from a cursor with no mark (v0.9.0) replays the overlap, which
+  // can repeat events, so its first poll is not batched either.
+  let replaysUnmarked = resumedFrom !== undefined && resumeMark === undefined
   const cursorOf = () => encodeCursor({ highWater, watchStart, mark })
   const markOf = (item: Alert): Mark => ({
     t: timeMs(item, timeField) || 0,
@@ -1223,9 +1226,9 @@ export async function streamAlerts(
     }
     // A patch event can repeat after a resume (see above), and a client that
     // drops the repeat must not drop new alerts folded into it, so patch
-    // events are never batched.
+    // events are never batched, nor the replay of an unmarked cursor.
     const groups =
-      !patchEvent && ready.length > STORM_THRESHOLD
+      !patchEvent && !replaysUnmarked && ready.length > STORM_THRESHOLD
         ? [ready]
         : ready.map(entry => [entry])
     for (const group of groups) {
@@ -1237,6 +1240,7 @@ export async function streamAlerts(
       await deliver(group, pollStart)
     }
     pending = null
+    replaysUnmarked = false
     highWater = pollStart
     // A creation time never changes, so an id older than the next window
     // cannot come back: forget it. The window starts at the whole second, a
