@@ -169,6 +169,25 @@ describe('fetchBlob', () => {
     expect(lateChunk.isDone()).toBe(false)
   })
 
+  test('chunked: skipped chunks with no manifest size still mark truncated', async () => {
+    nock(HOST)
+      .get('/blob/Qnosize')
+      .reply(
+        200,
+        JSON.stringify({ chunks: ['Qd', 'Qe', 'Qf'], offset: [0, 64, 128] }),
+      )
+    const chunk = Buffer.alloc(64, 0x41)
+    // The cap lands on a chunk boundary: chunk 2 is skipped, and the bytes
+    // fetched alone don't exceed the cap.
+    nock(HOST).get('/blob/Qd').reply(200, chunk)
+    nock(HOST).get('/blob/Qe').reply(200, chunk)
+
+    const result = await fetchBlob('Snosize', { baseUrl: HOST, maxBytes: 128 })
+
+    expect(result.truncated).toBe(true)
+    expect(nock.isDone()).toBe(true)
+  })
+
   test('chunked: throws when manifest is not valid JSON', async () => {
     nock(HOST).get('/blob/Qbroken').reply(200, 'definitely not json')
     await expect(fetchBlob('Sbroken', { baseUrl: HOST })).rejects.toThrow(

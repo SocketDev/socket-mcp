@@ -48,6 +48,9 @@ export interface ChunkedFetchResult {
   // Total file size from the manifest, regardless of how many chunks were
   // fetched.
   totalSize: number
+  // True when chunks past the cap were skipped and the manifest gave no
+  // size: the file is bigger than `bytes`, by an unknown amount.
+  partial: boolean
 }
 
 /**
@@ -75,11 +78,13 @@ export async function fetchBlob(
   let buf: Uint8Array
   let contentType: string | undefined
   let originalSize: number
+  let partial = false
 
   if (hash.charCodeAt(0) === 83 /* 'S' */) {
     const chunked = await fetchChunkedBytes(hash, config, maxBytes)
     buf = chunked.bytes
     originalSize = chunked.totalSize
+    partial = chunked.partial
     contentType = undefined
   } else {
     const raw = await fetchRawBytes(hash, config)
@@ -88,7 +93,7 @@ export async function fetchBlob(
     contentType = raw.contentType
   }
 
-  const truncated = originalSize > maxBytes
+  const truncated = originalSize > maxBytes || partial
   const bodyBytes = buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf
   // The cut can split a multi-byte UTF-8 character; back off to the start of
   // it so a text file over the cap still decodes as text.
@@ -187,6 +192,7 @@ export async function fetchChunkedBytes(
   return {
     bytes: concat,
     totalSize: totalSize >= 0 ? totalSize : total,
+    partial: totalSize < 0 && needed < chunks.length,
   }
 }
 

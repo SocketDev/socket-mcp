@@ -56,7 +56,13 @@ beforeEach(async () => {
     void routeRequest(handler, request, response, port)
   })
   const active = httpServer
-  await new Promise<void>(resolve => active.listen(0, '127.0.0.1', resolve))
+  await new Promise<void>((resolve, reject) => {
+    active.once('error', reject)
+    active.listen(0, '127.0.0.1', () => {
+      active.off('error', reject)
+      resolve()
+    })
+  })
   const address = active.address()
   port = typeof address === 'object' && address !== null ? address.port : 0
   endpoint = `http://127.0.0.1:${port}/`
