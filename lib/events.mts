@@ -11,6 +11,7 @@
  *   (modelcontextprotocol/typescript-sdk#3209), so the two methods are plain
  *   custom request handlers. Swap them for the SDK's API once it lands.
  */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -1086,14 +1087,18 @@ export async function streamAlerts(
       return
     }
     const listed = rest.slice(0, STORM_LIST_MAX - 1).map(entry => entry.payload)
-    const last = rest.at(-1)
     await notify('event', {
-      // A batch gets its own id, from its first and last items and its size,
-      // so a client that drops a repeat of the lead item (a resume from a
-      // v0.9.0 cursor replays the overlap) never drops the items with it.
-      eventId: last
-        ? `${params.arguments.org_slug}:batch:${lead.item.id}:${last.item.id}:${group.length}`
-        : eventIdOf(lead.item),
+      // A batch gets its own id, a hash of every item's id in order, so a
+      // client that drops a repeat of the lead item (a resume from a v0.9.0
+      // cursor replays the overlap) never drops the items with it, and only
+      // an identical batch shares its id.
+      eventId:
+        rest.length > 0
+          ? `${params.arguments.org_slug}:batch:${createHash('sha256')
+              .update(JSON.stringify(group.map(entry => entry.item.id)))
+              .digest('hex')
+              .slice(0, 32)}`
+          : eventIdOf(lead.item),
       name: params.name,
       timestamp: timeOf(lead.item, timeField) || pollStart,
       data: {

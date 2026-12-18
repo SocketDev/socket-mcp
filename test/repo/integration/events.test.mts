@@ -1315,8 +1315,26 @@ test('a batch has its own eventId, so dropping a repeated lead never drops the b
     },
     items,
   )
-  // A v0.9.0 cursor has no mark, so r00 may be a repeat for the client.
-  expect(eventIds(notes)).toEqual([
-    `o:batch:r00:r${STORM_THRESHOLD}:${items.length}`,
-  ])
+  // A v0.9.0 cursor has no mark, so r00 may be a repeat for the client: the
+  // batch's id is not r00's.
+  const ids = eventIds(notes)
+  expect(ids).toHaveLength(1)
+  expect(ids[0]).toMatch(/^o:batch:[0-9a-f]{32}$/u)
+  // A batch with one item swapped gets another id; the same batch, the same.
+  const run = async (list: Alert[]) =>
+    eventIds(
+      (
+        await runStream(
+          {
+            name: ALERT_CREATED_EVENT,
+            arguments: { org_slug: 'o' },
+            cursor: null,
+          },
+          list,
+        )
+      ).notes,
+    )[0]
+  const swapped = items.with(4, alert('swapped-in', soonIso()))
+  expect(await run(items)).toBe(await run(items))
+  expect(await run(swapped)).not.toBe(await run(items))
 })
