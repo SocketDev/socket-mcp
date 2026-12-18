@@ -45,9 +45,10 @@ const REPORT_CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'private' as const }
 // A version Socket hasn't scored yet: ask again on the next read.
 const UNSCORED_REPORT_CACHE = { ttlMs: 0, cacheScope: 'private' as const }
 
-// Exact SemVer 2.0: core, then optional prerelease and build parts.
+// Exact SemVer 2.0: core, then optional prerelease (no leading zeros in a
+// numeric part) and build parts.
 const NPM_EXACT_VERSION =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u
 const MAX_NAME_CHARS = 512
 const MAX_VERSION_CHARS = 256
 const MAX_PATH_CHARS = 4096
