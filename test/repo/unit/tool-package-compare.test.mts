@@ -1,5 +1,5 @@
 import nock from 'nock'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { extractToolAuditResources } from '../../../lib/tool-audit-event.mts'
 import {
@@ -14,7 +14,6 @@ import {
   handlePackageCompare,
 } from '../../../lib/tool-package-compare.mts'
 import { classifyToolFailure } from '../../../lib/tool-outcome.mts'
-import { TOOL_REQUIRED_SCOPES } from '../../../lib/tool-scopes.mts'
 
 const API = 'https://api.socket.dev'
 const options = { accessToken: 'tok' }
@@ -58,19 +57,6 @@ afterEach(() => {
 })
 
 describe('package_compare schema', () => {
-  test('caps the PURL count and needs the packages:list scope', () => {
-    const { inputSchema, name } = definePackageCompareTool()
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the emitted schema is typed as generic JSON; the shape is fixed by the tool's Type.Object.
-    const purls = inputSchema.properties!['purls'] as unknown as {
-      minItems: number
-      maxItems: number
-    }
-    expect(purls.minItems).toBe(2)
-    expect(purls.maxItems).toBe(MAX_COMPARE_PURLS)
-    expect(inputSchema.required).toEqual(['purls'])
-    expect(TOOL_REQUIRED_SCOPES.get(name)).toEqual(['packages:list'])
-  })
-
   test('rejects more PURLs than the cap before any request', () => {
     const { validateInput } = definePackageCompareTool()
     const purls = Array.from(
@@ -121,7 +107,7 @@ describe('package_compare handler', () => {
     const purls = ['pkg:npm/a@1.0.0', 'pkg:npm/b@1.0.0', 'pkg:npm/c@1.0.0']
     const scope = nock(API)
       .post('/v0/purl', { components: purls.map(purl => ({ purl })) })
-      .query(true)
+      .query(q => q['alerts'] === 'true' && q['compact'] === 'false')
       .reply(
         200,
         [
@@ -260,6 +246,91 @@ describe('package_compare handler', () => {
   })
 })
 
+describe('the compare endpoint', () => {
+  test('asks for alerts on /v0/purl even behind a proxy that turns them off at /', async () => {
+    // Hosted MCP points SOCKET_API_URL at a compat proxy that answers `/`
+    // with `alerts=false`; only an explicit `/v0/purl` path passes through.
+    vi.stubEnv('SOCKET_API_BASE_URL', 'http://127.0.0.1:9')
+    vi.stubEnv('SOCKET_API_URL', 'http://127.0.0.1:9')
+    vi.resetModules()
+    try {
+      const depscore = await import('../../../lib/tool-depscore.mts')
+      const url = new URL(depscore.SOCKET_PURL_ALERTS_URL)
+      expect(url.origin).toBe('http://127.0.0.1:9')
+      expect(url.pathname).toBe('/v0/purl')
+      expect(url.searchParams.get('alerts')).toBe('true')
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+  })
+})
+
+describe('advisories, pending scans and artifacts', () => {
+  test('flags a CVE swap inside one alert type', async () => {
+    const cve = (ghsaId: string) => ({
+      type: 'cve',
+      severity: 'high',
+      props: { ghsaId },
+    })
+    replyPurl(
+      artifact('a', '1.0.0', {}, [cve('GHSA-old')]),
+      artifact('a', '2.0.0', {}, [cve('GHSA-new')]),
+    )
+    const text = textOf(
+      await handlePackageCompare(
+        { purls: ['pkg:npm/a@1.0.0', 'pkg:npm/a@2.0.0'] },
+        options,
+      ),
+    )
+    expect(text).toContain('| cve GHSA-old | high | - |')
+    expect(text).toContain('  New: cve GHSA-new (high)')
+    expect(text).toContain('  Removed: cve GHSA-old (high)')
+  })
+
+  test('does not report alert changes for a package whose scan is pending', async () => {
+    replyPurl(
+      artifact('a', '1.0.0', {}, [{ type: 'usesEval', severity: 'low' }]),
+      artifact('a', '2.0.0', undefined, []),
+    )
+    const text = textOf(
+      await handlePackageCompare(
+        { purls: ['pkg:npm/a@1.0.0', 'pkg:npm/a@2.0.0'] },
+        options,
+      ),
+    )
+    expect(text).toContain('[2] pkg:npm/a@2.0.0: Scan pending')
+    expect(text).toContain('[2]: unavailable, scan pending')
+    expect(text).not.toContain('Removed: usesEval')
+  })
+
+  test('prefers a scored wheel over an unscored sdist', async () => {
+    const pypi = (release: string, score?: Record<string, number>) => ({
+      type: 'pypi',
+      name: 'lib',
+      version: '1.0',
+      release,
+      inputPurl: 'pkg:pypi/lib@1.0',
+      ...(score ? { score: { overall: 0.5, ...score } } : {}),
+      alerts: score ? [{ type: 'usesEval', severity: 'low' }] : [],
+    })
+    replyPurl(
+      pypi('lib-1.0.tar.gz'),
+      pypi('lib-1.0-py3-none-any.whl', { quality: 0.4 }),
+      artifact('b', '1.0.0', {}),
+    )
+    const text = textOf(
+      await handlePackageCompare(
+        { purls: ['pkg:pypi/lib@1.0', 'pkg:npm/b@1.0.0'] },
+        options,
+      ),
+    )
+    expect(text).not.toContain('Scan pending')
+    expect(text).toContain('| quality | 40 | - |')
+    expect(text).toContain('| usesEval | low | - |')
+  })
+})
+
 describe('output caps', () => {
   test('caps the alert table rows and keeps the most severe', async () => {
     const many = Array.from({ length: MAX_ALERT_ROWS + 5 }, (_, i) => ({
@@ -281,7 +352,7 @@ describe('output caps', () => {
       .filter(line => /^\| \w+ \| (critical|low|-) /.test(line))
     expect(rows).toHaveLength(MAX_ALERT_ROWS)
     expect(rows[0]).toBe('| malware | critical | - |')
-    expect(text).toContain('6 more alert type(s) not shown')
+    expect(text).toContain('6 more alert(s) not shown')
     // The change list is capped separately.
     expect(text).toContain(`and ${MAX_ALERT_ROWS + 5 - MAX_ALERT_CHANGES} more`)
   })

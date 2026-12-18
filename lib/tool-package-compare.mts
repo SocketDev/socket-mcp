@@ -28,6 +28,7 @@ import {
   parseDepscoreBody,
   requestPurlBatch,
   requestPurlParts,
+  SOCKET_PURL_ALERTS_URL,
 } from './tool-depscore.mts'
 import type { DepscoreRequest } from './tool-depscore.mts'
 import {
@@ -85,7 +86,7 @@ export function definePackageCompareTool(): ValidatedToolSpec {
     name: 'package_compare',
     title: 'Package Compare Tool',
     description:
-      'Compare 2-10 packages side by side with Socket: versions of one package ("what changed between 4.x and 5.x?") or alternative packages ("pick between A and B"). Takes package URLs; the first is the baseline. Returns 0-100 score components per package, alert types per package, and the alerts each other package adds (new), drops (removed) or raises in severity (worse) relative to the baseline. Set `fileDiff` with exactly two PURLs to also list files added, removed or changed between them. Supply the candidates yourself; this tool does not suggest alternatives.',
+      'Compare 2-10 packages side by side with Socket: versions of one package ("what changed between 4.x and 5.x?") or alternative packages ("pick between A and B"). Takes package URLs; the first is the baseline. Returns 0-100 score components per package, alerts per package (vulnerabilities by advisory id), and the alerts each other package adds (new), drops (removed) or raises in severity (worse) relative to the baseline. Set `fileDiff` with exactly two PURLs to also list files added, removed or changed between them. Supply the candidates yourself; this tool does not suggest alternatives.',
     ...packageCompareSchema,
     annotations: {
       readOnlyHint: true,
@@ -113,6 +114,13 @@ interface PackageColumn {
   purl: string
   // The deduplicated artifact Socket returned, or undefined when not found.
   document: Record<string, unknown> | undefined
+  // Found but not scored yet: its alerts may be incomplete.
+  pending: boolean
+}
+
+function isScored(document: Record<string, unknown>): boolean {
+  const score = document['score']
+  return isObject(score) && Reflect.get(score, 'overall') !== undefined
 }
 
 export async function handlePackageCompare(
@@ -149,7 +157,12 @@ export async function handlePackageCompare(
   const [batch, fileDiff] = await Promise.all([
     requestPurlBatch(
       purls.map(purl => ({ purl })),
-      { accessToken, tool: 'package_compare', userAgent },
+      {
+        accessToken,
+        tool: 'package_compare',
+        url: SOCKET_PURL_ALERTS_URL,
+        userAgent,
+      },
     ),
     args.fileDiff
       ? diffFileLists(purls[0]!, purls[1]!, accessToken, userAgent)
@@ -211,13 +224,16 @@ function matchColumns(
     }
   }
   return purls.map((purl, index) => {
-    const found = deduplicateArtifacts(byRequest[index]!).filter(
-      document => !isNotFoundDocument(document),
-    )
+    // Prefer a scored artifact: a PyPI sdist can come back unscored next to
+    // its scored wheels, and dedupe would otherwise pick the sdist.
+    const found = byRequest[index]!.filter(doc => !isNotFoundDocument(doc))
+    const scored = found.filter(doc => isScored(doc))
+    const document = deduplicateArtifacts(scored.length ? scored : found)[0]
     return {
       label: `[${index + 1}]`,
       purl,
-      document: found[0],
+      document,
+      pending: document !== undefined && !isScored(document),
     }
   })
 }
@@ -234,9 +250,15 @@ function resolvedPurl(document: Record<string, unknown>): string {
 export function formatPackageLegend(columns: readonly PackageColumn[]): string {
   const lines = ['Packages (first is the baseline):']
   for (let i = 0, { length } = columns; i < length; i += 1) {
-    const { document, label, purl } = columns[i]!
+    const { document, label, pending, purl } = columns[i]!
     if (!document) {
       lines.push(`${label} ${purl}: Not found`)
+      continue
+    }
+    if (pending) {
+      lines.push(
+        `${label} ${purl}: Scan pending, no score yet. Its alerts may be incomplete; retry later.`,
+      )
       continue
     }
     const resolved = resolvedPurl(document)
@@ -303,7 +325,8 @@ function cleanText(value: string, max: number): string {
     .slice(0, max)
 }
 
-// The worst severity of each alert type a package carries.
+// The worst severity of each alert a package carries, keyed by alert type,
+// or by type and advisory id for vulnerability alerts.
 export function alertSeverities(
   document: Record<string, unknown> | undefined,
 ): Map<string, string> {
@@ -326,11 +349,21 @@ export function alertSeverities(
     if (!type || type === 'notFound') {
       continue
     }
+    // Advisories share a type (`cve`, `mediumCVE`), so key them by their
+    // GHSA or CVE id: a version can fix one CVE and ship another.
+    const props: unknown = Reflect.get(alert, 'props')
+    const advisoryId: unknown = isObject(props)
+      ? Reflect.get(props, 'ghsaId') || Reflect.get(props, 'cveId')
+      : undefined
+    const key =
+      typeof advisoryId === 'string' && advisoryId
+        ? `${type} ${cleanText(advisoryId, 60)}`
+        : type
     const severity =
       typeof rawSeverity === 'string' ? cleanText(rawSeverity, 40) : ''
-    const previous = severities.get(type)
+    const previous = severities.get(key)
     if (previous === undefined || rankOf(severity) < rankOf(previous)) {
-      severities.set(type, severity)
+      severities.set(key, severity)
     }
   }
   return severities
@@ -361,7 +394,7 @@ export function formatAlertTable(columns: readonly PackageColumn[]): string {
   )
   const shown = types.slice(0, MAX_ALERT_ROWS)
   const lines = [
-    'Alerts (worst severity per alert type; - = absent):',
+    'Alerts (worst severity; vulnerabilities by advisory id; - = absent):',
     `| alert | ${columns.map(column => column.label).join(' | ')} |`,
     `|---|${columns.map(() => '---').join('|')}|`,
   ]
@@ -377,7 +410,7 @@ export function formatAlertTable(columns: readonly PackageColumn[]): string {
   }
   if (types.length > shown.length) {
     lines.push(
-      `${types.length - shown.length} more alert type(s) not shown, the least severe ones.`,
+      `${types.length - shown.length} more alert(s) not shown, the least severe ones.`,
     )
   }
   return lines.join('\n')
@@ -435,11 +468,18 @@ export function formatAlertChanges(columns: readonly PackageColumn[]): string {
   if (!baselineColumn!.document) {
     return `Alert changes: unavailable, the baseline ${baselineColumn!.label} was not found.`
   }
+  if (baselineColumn!.pending) {
+    return `Alert changes: unavailable, the baseline ${baselineColumn!.label} scan is pending.`
+  }
   const baseline = alertSeverities(baselineColumn!.document)
   const lines = [`Alert changes vs baseline ${baselineColumn!.label}:`]
   for (const column of candidates) {
     if (!column.document) {
       lines.push(`${column.label}: not found`)
+      continue
+    }
+    if (column.pending) {
+      lines.push(`${column.label}: unavailable, scan pending`)
       continue
     }
     const changes = diffAlerts(baseline, alertSeverities(column.document))

@@ -54,6 +54,13 @@ const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
   : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
+// `/v0/purl` with alerts on, at SOCKET_API_URL's origin. The path is explicit
+// because a proxy set up for depscore may answer `/` with its own query:
+// hosted MCP's compat proxy turns alerts off there.
+export const SOCKET_PURL_ALERTS_URL = new URL(
+  '/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false',
+  SOCKET_API_URL,
+).toString()
 // `poll` waits for packages Socket hasn't scanned yet; `timeoutSec` stays
 // under httpRequest's 30s default timeout.
 const SOCKET_API_POLL_URL = (() => {
@@ -465,13 +472,15 @@ export async function requestPurlBatch(
   options: {
     accessToken: string
     tool: string
+    // Defaults to depscore's configured endpoint.
+    url?: string | undefined
     userAgent?: string | undefined
   },
 ): Promise<PurlBatchResponse> {
-  const { accessToken, tool, userAgent } = options
+  const { accessToken, tool, url = SOCKET_API_URL, userAgent } = options
   let response
   try {
-    response = await httpRequest(SOCKET_API_URL, {
+    response = await httpRequest(url, {
       method: 'POST',
       headers: buildSocketHeaders(accessToken, userAgent),
       body: JSON.stringify({ components }),
