@@ -46,11 +46,16 @@ export function getToolCallNames(body: unknown): string[] {
   return names
 }
 
-// Non-tool methods that read through a tool's upstream endpoint: an events
-// stream polls the alerts list with the caller's token.
-const METHOD_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> = new Map([
-  ['events/stream', ['alerts:list']],
-])
+// An events stream polls an upstream endpoint with the caller's token: the
+// threat feed for `socket.threat_feed.item_created` (THREAT_CREATED_EVENT in
+// events.mts), the alerts list for every other event.
+function eventsStreamScopes(message: Record<string, unknown>): string[] {
+  const params = message['params']
+  const name = isPlainObject(params) ? params['name'] : undefined
+  return name === 'socket.threat_feed.item_created'
+    ? ['threat-feed:list']
+    : ['alerts:list']
+}
 
 // The scopes a body's tool calls need, limited to `enforcedScopes` (the scopes
 // this resource advertises). A deployment that advertises no scopes enforces
@@ -67,11 +72,10 @@ export function getRequiredToolScopes(
     }
   }
   for (const message of Array.isArray(body) ? body : [body]) {
-    const method = isPlainObject(message) ? message['method'] : undefined
-    for (const scope of typeof method === 'string'
-      ? (METHOD_REQUIRED_SCOPES.get(method) ?? [])
-      : []) {
-      required.add(scope)
+    if (isPlainObject(message) && message['method'] === 'events/stream') {
+      for (const scope of eventsStreamScopes(message)) {
+        required.add(scope)
+      }
     }
   }
   // Listed in the resource's own order, so a batch's challenge is stable.
