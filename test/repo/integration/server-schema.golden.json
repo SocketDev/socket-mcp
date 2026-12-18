@@ -305,5 +305,91 @@
         "openWorldHint": true
       }
     }
+  },
+  "prompts": {
+    "audit-package": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        {
+          "name": "version",
+          "required": false
+        }
+      ]
+    },
+    "check-dependencies": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "manifest",
+          "required": true
+        }
+      ]
+    },
+    "compare-packages": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "packages",
+          "required": true
+        }
+      ]
+    },
+    "investigate-file": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        {
+          "name": "version",
+          "required": true
+        },
+        {
+          "name": "pattern",
+          "required": false
+        }
+      ]
+    },
+    "threat-briefing": {
+      "arguments": [
+        {
+          "name": "ecosystems",
+          "required": false
+        },
+        {
+          "name": "since",
+          "required": false
+        }
+      ]
+    },
+    "triage-alerts": {
+      "arguments": [
+        {
+          "name": "org",
+          "required": false
+        },
+        {
+          "name": "severity",
+          "required": false
+        }
+      ]
+    }
   }
 }
