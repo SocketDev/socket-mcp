@@ -29,9 +29,10 @@ export type AlertCountsResult =
   | { ok: true; counts: AlertCounts }
   | { ok: false; reason: string }
 
-// Stop reading a full-scan stream past this many bytes: the counts would take
+// Stop reading a full-scan stream past this many characters (about as many
+// bytes): the counts would take
 // longer than the tool's deadline anyway.
-const MAX_STREAM_BYTES = 256 * 1024 * 1024
+const MAX_STREAM_CHARS = 256 * 1024 * 1024
 
 /**
  * Count the alerts on a full scan by reading its NDJSON result line by line
@@ -79,19 +80,26 @@ export async function fetchFullScanAlertCounts(
       by_severity: { critical: 0, high: 0, middle: 0, low: 0 },
       by_action: {},
     }
-    let bytes = 0
+    let chars = 0
     for await (const line of createInterface({
       input: stream,
       crlfDelay: Infinity,
     })) {
-      bytes += line.length + 1
-      if (bytes > MAX_STREAM_BYTES) {
+      chars += line.length + 1
+      if (chars > MAX_STREAM_CHARS) {
         return { ok: false, reason: 'scan result is too large to summarize' }
       }
       if (!line.trim()) {
         continue
       }
-      countArtifactAlerts(counts, JSON.parse(line))
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(line)
+      } catch {
+        // JSON.parse quotes the line; keep scan content out of the result.
+        return { ok: false, reason: 'scan result has a malformed line' }
+      }
+      countArtifactAlerts(counts, parsed)
     }
     // An abort or a dropped connection ends the stream without an error;
     // partial counts must not pass for the scan's.

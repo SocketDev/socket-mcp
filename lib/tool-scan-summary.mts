@@ -17,7 +17,7 @@ import { scopeHint } from './tool-scopes.mts'
 import type { ToolCallResult, ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
-import { markUpstreamHttpOutcome } from './tool-outcome.mts'
+import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
 
 export interface ScanSummaryArgs {
   org_slug: string
@@ -72,6 +72,7 @@ const scanSummarySchema = defineToolSchema(
       }),
       repo_slug: Type.Optional(
         Type.String({
+          minLength: 1,
           description:
             "Repository slug. Without it (and without `full_scan_id`) the tool lists the org's repositories instead.",
         }),
@@ -102,6 +103,7 @@ const scanSummarySchema = defineToolSchema(
       ),
       full_scan_id: Type.Optional(
         Type.String({
+          minLength: 1,
           description: 'Summarize this full scan directly',
         }),
       ),
@@ -135,7 +137,7 @@ export function defineScanSummaryTool(): ValidatedToolSpec {
     name: 'scan_summary',
     title: 'Scan Summary Tool',
     description:
-      "Summarize the latest Socket full scan of a repository with the `scan_summary` tool. Requires `org_slug` — call the `organizations` tool first if you don't have it. Without `repo_slug` it lists the org's repositories (slug, default branch, head scan). With `repo_slug` it finds the repository's head scan, or the latest scan matching `branch`, `pull_request`, `commit_hash` or `scan_type`; pass `full_scan_id` to summarize one scan. Returns the scan's branch, commit, pull request, state, `incomplete` flag and report URL, plus alert counts by severity and action from the stored scan result (alerts ignored by policy are not counted). Counts describe that scan, not the dashboard's live alert list; use the `alerts` tool for individual alerts.",
+      "Summarize the latest Socket full scan of a repository with the `scan_summary` tool. Requires `org_slug` — call the `organizations` tool first if you don't have it. Without `repo_slug` it lists the org's repositories (slug, default branch, head scan). With `repo_slug` it finds the latest scan on the repository's default branch, or the latest scan matching `branch`, `pull_request`, `commit_hash` or `scan_type` (those filters need `repo_slug`); pass `full_scan_id` alone to summarize one scan. Returns the scan's branch, commit, pull request, state, `incomplete` flag and report URL, plus alert counts by severity and action from the stored scan result (alerts ignored by policy are not counted). Counts describe that scan, not the dashboard's live alert list; use the `alerts` tool for individual alerts.",
     ...scanSummarySchema,
     annotations: {
       readOnlyHint: true,
@@ -151,6 +153,19 @@ export function defineScanSummaryTool(): ValidatedToolSpec {
         authToken: extra.accessToken,
         userAgent: resolveMcpUserAgent(extra.userAgent),
         signal: AbortSignal.timeout(SCAN_SUMMARY_DEADLINE_MS),
+      }
+      const invalid = invalidCombination(args)
+      if (invalid) {
+        return markToolOutcome(
+          {
+            __proto__: null,
+            content: [
+              { type: 'text', text: `Invalid tool arguments: ${invalid}` },
+            ],
+            isError: true,
+          } satisfies ToolCallResult,
+          'invalid',
+        )
       }
       try {
         const data = await summarize(config, args)
@@ -172,6 +187,25 @@ export function defineScanSummaryTool(): ValidatedToolSpec {
       }
     },
   }
+}
+
+// Filter arguments that would otherwise be dropped without a word: they
+// select a scan of one repository.
+function invalidCombination(args: ScanSummaryArgs): string | undefined {
+  const filters = [
+    'branch',
+    'pull_request',
+    'commit_hash',
+    'scan_type',
+  ] as const
+  const given = filters.filter(name => args[name] !== undefined)
+  if (given.length && args.full_scan_id) {
+    return `full_scan_id names one scan; drop ${given.join(', ')}.`
+  }
+  if (given.length && !args.repo_slug) {
+    return `${given.join(', ')} need repo_slug.`
+  }
+  return undefined
 }
 
 async function summarize(
@@ -220,36 +254,40 @@ async function summarize(
   return summary
 }
 
-// With only a repository, its head scan (the default branch's latest);
-// with any filter, the latest scan matching it.
+// The latest scan of the repository matching the filters; with no filter,
+// the latest on its default branch, else its head scan. The repository is
+// resolved first so every lookup uses the same workspace: without one, the
+// API picks the org's default workspace for the repository but not for the
+// scan list. (SDK 4.5.0 drops an empty workspace from both queries, so a
+// repository in the empty workspace of an org whose default workspace is
+// another one is out of reach.)
 async function findScanId(
   config: ScanApiConfig,
   args: ScanSummaryArgs,
 ): Promise<string | undefined> {
   // Callers check repo_slug before getting here.
   const repo = args.repo_slug ?? ''
+  const repository = await fetchRepository(
+    config,
+    args.org_slug,
+    repo,
+    args.workspace,
+  )
   const filtered =
     args.branch !== undefined ||
     args.pull_request !== undefined ||
     args.commit_hash !== undefined ||
     args.scan_type !== undefined
-  if (!filtered) {
-    const repository = await fetchRepository(
-      config,
-      args.org_slug,
-      repo,
-      args.workspace,
-    )
-    if (repository.head_full_scan_id) {
-      return repository.head_full_scan_id
-    }
-  }
-  return await fetchLatestFullScanId(config, args.org_slug, {
+  const latest = await fetchLatestFullScanId(config, args.org_slug, {
     repo,
-    workspace: args.workspace,
-    branch: args.branch,
+    workspace: repository.workspace ?? args.workspace,
+    branch: filtered ? args.branch : (repository.default_branch ?? undefined),
     pull_request: args.pull_request,
     commit_hash: args.commit_hash,
     scan_type: args.scan_type,
   })
+  return (
+    latest ??
+    (filtered ? undefined : (repository.head_full_scan_id ?? undefined))
+  )
 }

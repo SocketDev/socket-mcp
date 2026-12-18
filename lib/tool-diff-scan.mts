@@ -47,6 +47,7 @@ const LIST_FIELDS = [
   'description',
   'created_at',
   'html_url',
+  'has_cached_result',
 ] as const
 
 const diffScanSchema = defineToolSchema(
@@ -58,23 +59,27 @@ const diffScanSchema = defineToolSchema(
       }),
       diff_scan_id: Type.Optional(
         Type.String({
+          minLength: 1,
           description:
             'Diff scan to read. Without it the tool lists diff scans instead.',
         }),
       ),
       repository_id: Type.Optional(
         Type.String({
+          minLength: 1,
           description:
             'List only diff scans of this repository ID (the `id` from `scan_summary`)',
         }),
       ),
       before_full_scan_id: Type.Optional(
         Type.String({
+          minLength: 1,
           description: 'List only diff scans with this base full scan',
         }),
       ),
       after_full_scan_id: Type.Optional(
         Type.String({
+          minLength: 1,
           description: 'List only diff scans with this head full scan',
         }),
       ),

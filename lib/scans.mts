@@ -124,7 +124,11 @@ export async function fetchRepository(
   orgSlug: string,
   repoSlug: string,
   workspace?: string | undefined,
-): Promise<{ head_full_scan_id?: string | null | undefined }> {
+): Promise<{
+  head_full_scan_id?: string | null | undefined
+  default_branch?: string | null | undefined
+  workspace?: string | undefined
+}> {
   return await callSdk('repository endpoint', sdk =>
     sdk.getRepository(orgSlug, repoSlug, workspace ? { workspace } : {}),
   )(config)
@@ -187,6 +191,10 @@ function callSdk<Data>(
       throw toUpstreamError(e, label)
     }
     if (!result.success) {
+      // Below 400: the SDK could not parse a 2xx body; not an HTTP refusal.
+      if (result.status < 400) {
+        throw new Error(`${label}: ${result.error}`)
+      }
       throw new UpstreamHttpError(
         result.status,
         `${label} ${result.status}: ${result.error}`,
@@ -233,7 +241,16 @@ async function getJson(
     // Status 0: no HTTP answer to report (an abort, or a body over the
     // SDK's 10 MiB limit). The SDK keeps the reason in `cause`.
     if (envelope.status === 0) {
-      throw new Error(`${label}: ${envelope.cause ?? envelope.error}`)
+      if (config.signal?.aborted) {
+        throw new Error(`${label} timed out`, { cause: config.signal.reason })
+      }
+      const reason = envelope.cause ?? envelope.error ?? ''
+      if (/exceeds maximum size/iu.test(reason)) {
+        throw new Error(
+          `${label}: the response is larger than the 10 MiB the Socket SDK reads. Open the diff in the Socket dashboard instead.`,
+        )
+      }
+      throw new Error(`${label}: ${reason}`)
     }
     throw new UpstreamHttpError(
       envelope.status,

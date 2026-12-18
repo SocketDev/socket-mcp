@@ -242,9 +242,29 @@ describe('diff_scan tool handler', () => {
     const result = await run({ org_slug: 'my-org', diff_scan_id: 'diff-1' })
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(
-      /^Error fetching diff scans for my-org: diff-scan endpoint 403: .*This tool needs the `diff-scans:list` scope on your Socket token; sign in again to grant it\.$/su,
+      /^Error fetching diff scans for my-org: diff-scan endpoint 403: .*This tool needs the `diff-scans:list` scope on your Socket token; if it lacks it, sign in again\.$/su,
     )
     expect(classifyToolOutcome(result)).toBe('denied')
+  })
+
+  test('records a deadline as a timeout, not an exception', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/diff-scans')
+      .query(true)
+      .delay(200)
+      .reply(200, {})
+    const timeout = AbortSignal.timeout
+    AbortSignal.timeout = () => timeout.call(AbortSignal, 20)
+    try {
+      const result = await run({ org_slug: 'my-org' })
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toBe(
+        'Error fetching diff scans for my-org: diff-scans endpoint timed out: The operation was aborted due to timeout',
+      )
+      expect(classifyToolFailure(result)).toMatchObject({ cause: 'timeout' })
+    } finally {
+      AbortSignal.timeout = timeout
+    }
   })
 
   test('returns an isError result on a 5xx, classified upstream_5xx', async () => {

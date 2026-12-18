@@ -122,7 +122,7 @@ Look up items in a Socket organization's threat feed: packages recently flagged 
 
 Summarize the latest full scan of a repository: its branch, commit, pull request, state, `incomplete` flag and report URL, plus alert counts. Without `repo_slug` or `full_scan_id`, it lists the organization's repositories instead (slug, workspace, default branch, head scan), most recently updated first. Needs the `repo:list` and `full-scans:list` scopes.
 
-With `repo_slug` alone, the tool reads the repository's head scan (the default branch's latest), or its latest scan when there is no head. With `branch`, `pull_request`, `commit_hash` or `scan_type`, it reads the latest scan matching them. `full_scan_id` names one scan directly.
+With `repo_slug` alone, the tool reads the latest scan on the repository's default branch, or its head scan when that branch has none. With `branch`, `pull_request`, `commit_hash` or `scan_type`, it reads the latest scan of the repository matching them; those filters need `repo_slug`. `full_scan_id` names one scan directly and takes no filters.
 
 Alert counts come from the scan's stored result (`GET /v0/orgs/{org_slug}/full-scans/{id}`), read line by line and never returned raw. They count each artifact's alerts by severity (`critical`, `high`, `middle`, `low`) and action (`error`, `warn`, `monitor`), and leave out alerts the org's policy ignores. They describe that scan as stored, not the live alert list the `alerts` tool reads. When the stored result is still being built, or the counts would take too long, the summary keeps the metadata, sets `alert_counts` to `null` and says why in `alert_counts_unavailable`.
 

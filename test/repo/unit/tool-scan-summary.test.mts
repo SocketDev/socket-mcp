@@ -133,10 +133,24 @@ describe('scan_summary tool handler', () => {
     })
   })
 
-  test("summarizes a repository's head scan with alert counts", async () => {
+  test("summarizes the latest scan on the repository's default branch with alert counts", async () => {
     nock(API)
       .get('/v0/orgs/my-org/repos/web')
-      .reply(200, { slug: 'web', head_full_scan_id: 'scan-1' })
+      .reply(200, {
+        slug: 'web',
+        workspace: '',
+        default_branch: 'main',
+        head_full_scan_id: 'scan-0',
+      })
+      .get('/v0/orgs/my-org/full-scans')
+      .query({
+        repo: 'web',
+        branch: 'main',
+        sort: 'created_at',
+        direction: 'desc',
+        per_page: '1',
+      })
+      .reply(200, { results: [{ id: 'scan-1' }] })
       .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
       .reply(200, METADATA)
       .get('/v0/orgs/my-org/full-scans/scan-1')
@@ -178,8 +192,11 @@ describe('scan_summary tool handler', () => {
     })
   })
 
-  test('finds the latest scan matching branch and pull request filters', async () => {
+  test('finds the latest scan matching filters, in the workspace the repository resolved to', async () => {
     nock(API)
+      .get('/v0/orgs/my-org/repos/web')
+      .query({ workspace: 'team' })
+      .reply(200, { slug: 'web', workspace: 'team', default_branch: 'main' })
       .get('/v0/orgs/my-org/full-scans')
       .query({
         repo: 'web',
@@ -205,24 +222,77 @@ describe('scan_summary tool handler', () => {
     expect(parse(result)).toEqual({ scan: SCAN_SUMMARY })
   })
 
-  test('falls back to the latest scan when the repository has no head', async () => {
+  test('falls back to the head scan when the default branch has no scan', async () => {
     nock(API)
       .get('/v0/orgs/my-org/repos/web')
-      .reply(200, { slug: 'web', head_full_scan_id: null })
-      .get('/v0/orgs/my-org/full-scans')
-      .query({
-        repo: 'web',
-        sort: 'created_at',
-        direction: 'desc',
-        per_page: '1',
+      .reply(200, {
+        slug: 'web',
+        default_branch: 'main',
+        head_full_scan_id: 'scan-1',
       })
+      .get('/v0/orgs/my-org/full-scans')
+      .query(true)
+      .reply(200, { results: [] })
+      .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
+      .reply(200, METADATA)
+
+    const result = await run({
+      org_slug: 'my-org',
+      repo_slug: 'web',
+      include_alert_counts: false,
+    })
+    expect(parse(result)).toEqual({ scan: SCAN_SUMMARY })
+  })
+
+  test('says so when no scan matches the filters', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/repos/web')
+      .reply(200, { slug: 'web', head_full_scan_id: 'scan-1' })
+      .get('/v0/orgs/my-org/full-scans')
+      .query(true)
       .reply(200, { results: [] })
 
-    const result = await run({ org_slug: 'my-org', repo_slug: 'web' })
+    const result = await run({
+      org_slug: 'my-org',
+      repo_slug: 'web',
+      branch: 'gone',
+    })
     expect(result.isError).toBeUndefined()
     expect(parse(result)).toEqual({
       scan: null,
       message: 'No full scan matches these filters.',
+    })
+  })
+
+  test.each([
+    [{ branch: 'main' }, 'branch need repo_slug.'],
+    [
+      { full_scan_id: 'scan-1', repo_slug: 'web', pull_request: 7 },
+      'full_scan_id names one scan; drop pull_request.',
+    ],
+  ])(
+    'rejects filters it would otherwise ignore: %j',
+    async (extra, message) => {
+      const result = await run({ org_slug: 'my-org', ...extra })
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toBe(`Invalid tool arguments: ${message}`)
+      expect(classifyToolOutcome(result)).toBe('invalid')
+    },
+  )
+
+  test('keeps a malformed result line out of the response', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
+      .reply(200, METADATA)
+      .get('/v0/orgs/my-org/full-scans/scan-1')
+      .query(true)
+      .reply(200, '{"name":"secret-internal-pkg", trunc\n')
+
+    const result = await run({ org_slug: 'my-org', full_scan_id: 'scan-1' })
+    expect(result.content[0]!.text).not.toContain('secret-internal-pkg')
+    expect(parse(result)).toMatchObject({
+      alert_counts: null,
+      alert_counts_unavailable: 'scan result has a malformed line',
     })
   })
 
@@ -269,7 +339,7 @@ describe('scan_summary tool handler', () => {
     const result = await run({ org_slug: 'my-org' })
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(
-      /^Error summarizing scans for my-org: repositories endpoint 403: .*This tool needs the `repo:list` and `full-scans:list` scopes on your Socket token; sign in again to grant them\.$/su,
+      /^Error summarizing scans for my-org: repositories endpoint 403: .*This tool needs the `repo:list` and `full-scans:list` scopes on your Socket token; if it lacks them, sign in again\.$/su,
     )
     expect(classifyToolOutcome(result)).toBe('denied')
     expect(classifyToolFailure(result)).toMatchObject({

@@ -117,18 +117,22 @@
             "type": "string"
           },
           "diff_scan_id": {
+            "minLength": 1,
             "description": "Diff scan to read. Without it the tool lists diff scans instead.",
             "type": "string"
           },
           "repository_id": {
+            "minLength": 1,
             "description": "List only diff scans of this repository ID (the `id` from `scan_summary`)",
             "type": "string"
           },
           "before_full_scan_id": {
+            "minLength": 1,
             "description": "List only diff scans with this base full scan",
             "type": "string"
           },
           "after_full_scan_id": {
+            "minLength": 1,
             "description": "List only diff scans with this head full scan",
             "type": "string"
           },
@@ -272,6 +276,7 @@
             "type": "string"
           },
           "repo_slug": {
+            "minLength": 1,
             "description": "Repository slug. Without it (and without `full_scan_id`) the tool lists the org's repositories instead.",
             "type": "string"
           },
@@ -297,6 +302,7 @@
             "type": "string"
           },
           "full_scan_id": {
+            "minLength": 1,
             "description": "Summarize this full scan directly",
             "type": "string"
           },
