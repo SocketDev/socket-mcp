@@ -75,7 +75,7 @@ It reads the same `POST /v0/purl?alerts=true` record as `depscore` (100 quota un
 | `platform`   | String  | No       | -       | OS-architecture hint (`linux-x64`, `darwin-arm64`) for platform-specific artifacts |
 | `max_alerts` | Integer | No       | `50`    | Most alerts to return, most severe first (1–1000). Less severe ones are left out.  |
 
-The result is one JSON text block per artifact:
+The result is one JSON text block per package version:
 
 ```json
 {
@@ -109,7 +109,7 @@ The result is one JSON text block per artifact:
 }
 ```
 
-`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), the result merges the alerts of all of them, each distinct alert once, and `artifacts` says how many; with `platform`, only the matching artifact's alerts are returned. If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
+`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), the result merges the alerts of all of them, each distinct alert once, and `artifacts` says how many; with `platform`, only the alerts of the artifact picked for that platform are returned (the same pick `depscore` makes, which falls back to a source or universal build when nothing matches). If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
 
 ### organizations
 

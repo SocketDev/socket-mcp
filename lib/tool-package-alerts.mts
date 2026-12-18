@@ -230,7 +230,7 @@ export async function handlePackageAlerts(
   }
 
   // Socket may answer with more than the requested package; keep the
-  // documents that answer this request, one per artifact.
+  // documents that answer this request.
   const request = { index: 0, purl }
   const requestParts = [requestPurlParts(purl)]
   const documents = fetched.documents.filter(
