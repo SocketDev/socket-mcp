@@ -361,7 +361,9 @@ export function createConfiguredServer(
         emitToolCompletionEvent(
           buildToolCompletionEvent({
             audit: {
-              requestId: normalizeRequestId(requestId).value,
+              requestId: completedEvent
+                ? completedEvent.requestId
+                : normalizeRequestId(requestId).value,
               resources: completedEvent?.resources ?? [],
               // Without an audit event the resources are unknown, not none.
               resourcesTruncated: completedEvent?.truncated.resources ?? true,
