@@ -400,6 +400,26 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
     expect(report.error?.code).toBe(-32_602)
   })
 
+  test('a report read rejects another package under the echoed purl', async () => {
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        `${JSON.stringify({
+          inputPurl: PURL,
+          type: 'npm',
+          name: 'is-number',
+          version: '1.3.0',
+          score: { overall: 0.8, supplyChain: 0.9 },
+        })}\n`,
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const report = await read(era, BASE_URI)
+    expect(report.error?.code).toBe(-32_602)
+  })
+
   test('package_files links no dist-tag, which the reader would reject', async () => {
     nock(API)
       .get(
