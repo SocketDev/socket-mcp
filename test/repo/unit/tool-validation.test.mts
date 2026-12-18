@@ -44,6 +44,11 @@ const validArguments: Record<string, Record<string, unknown>> = {
     per_page: 30,
     cursor: 'next-page',
   },
+  dependency_search: {
+    purls: ['pkg:npm/fictional-package@1.0.0'],
+    limit: 50,
+    offset: 0,
+  },
   package_files: {
     ecosystem: 'npm',
     depname: 'fictional-package',
@@ -86,7 +91,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all seven tools', () => {
+  test('accepts a valid argument object for all eight tools', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -124,6 +129,7 @@ describe('tool argument validation', () => {
       'depscore',
       'alerts',
       'threat_feed',
+      'dependency_search',
       'package_files',
       'package_file_contents',
       'package_file_grep',
@@ -232,6 +238,15 @@ describe('tool argument validation', () => {
         }),
       ).toMatchObject({ valid: true })
     }
+  })
+
+  test('dependency_search takes only pkg: PURLs', () => {
+    // The API would drop a bare name and search without a filter.
+    expectInvalid('dependency_search', { purls: ['lodash'] })
+    expectInvalid('dependency_search', { purls: [] })
+    expect(
+      validate('dependency_search', { purls: [' pkg:npm/lodash'] }),
+    ).toEqual({ valid: true })
   })
 
   test('rejects unknown top-level and nested package fields', () => {

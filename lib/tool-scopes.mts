@@ -2,8 +2,8 @@
  * @file The OAuth scopes each tool needs on the caller's token, and the reader
  *   that finds the `tools/call` requests in a JSON-RPC body. The HTTP transport
  *   checks these before the MCP handler runs, so a token missing a tool's scope
- *   gets an HTTP 403 `insufficient_scope` challenge naming that scope, while
- *   `initialize`, `tools/list` and tools that need no scope still work.
+ *   gets an HTTP 403 `insufficient_scope` challenge asking for that scope,
+ *   while `initialize`, `tools/list` and tools that need no scope still work.
  */
 
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
@@ -13,12 +13,15 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 // - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
 //   need `packages:list`. Every tool sends the caller's own token; there is no
 //   shared-key fallback.
+// - dependency_search calls `/v0/dependencies/search`, which needs
+//   `dependencies:list`.
 // - organizations calls `/v0/organizations`, which takes any valid token.
 // - package_file_contents and package_file_grep read public blobs: the
 //   dispatcher still requires a caller token, but no scope.
 export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
   new Map([
     ['alerts', ['alerts:list']],
+    ['dependency_search', ['dependencies:list']],
     ['depscore', ['packages:list']],
     ['organizations', []],
     ['package_file_contents', []],
