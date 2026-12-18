@@ -45,10 +45,174 @@
             "description": "Comma-separated repo slugs",
             "type": "string"
           },
+          "repo_full_name": {
+            "description": "Comma-separated repo full names, e.g. \"my-org/web\"",
+            "type": "string"
+          },
+          "repo_labels": {
+            "description": "Comma-separated repo labels",
+            "type": "string"
+          },
+          "branch": {
+            "description": "Comma-separated branch names",
+            "type": "string"
+          },
+          "kev": {
+            "description": "true: only CVEs in the Known Exploited Vulnerabilities catalog; false: only CVEs not in it",
+            "type": "boolean"
+          },
+          "epss": {
+            "description": "Comma-separated EPSS (exploit likelihood) levels: subset of low,medium,high,critical",
+            "type": "string"
+          },
+          "priority": {
+            "description": "Comma-separated Socket alert priorities: subset of low,medium,high,critical",
+            "type": "string"
+          },
+          "reachability": {
+            "description": "Comma-separated CVE reachability results: subset of reachable,maybe_reachable,direct_dependency,unreachable,undeterminable_reachability,missing_support,pending,error,unknown",
+            "type": "string"
+          },
+          "reachability_analysis": {
+            "description": "Comma-separated reachability analysis types: subset of full-scan,precomputed",
+            "type": "string"
+          },
+          "fix_type": {
+            "description": "Comma-separated fix types: subset of upgrade,cve,patch,remove",
+            "type": "string"
+          },
+          "patch_status": {
+            "description": "Comma-separated Socket patch statuses: subset of patch_unavailable,patch_available,patch_applied",
+            "type": "string"
+          },
+          "direct_dependency": {
+            "description": "true: only direct dependencies; false: only transitive ones",
+            "type": "boolean"
+          },
+          "dev_dependency": {
+            "description": "true: only development dependencies; false: only production ones",
+            "type": "boolean"
+          },
+          "dead_dependency": {
+            "description": "true: only dead (unused) dependencies; false: only live ones",
+            "type": "boolean"
+          },
+          "cve_id": {
+            "description": "Comma-separated CVE IDs, e.g. \"CVE-2021-44228\"",
+            "type": "string"
+          },
+          "cwe_id": {
+            "description": "Comma-separated CWE IDs, e.g. \"CWE-79\"",
+            "type": "string"
+          },
+          "action": {
+            "description": "Comma-separated policy actions: subset of error,warn,monitor,ignore",
+            "type": "string"
+          },
+          "policy_rule": {
+            "description": "Comma-separated policy rules as \"<policy id>:<rule id>\"",
+            "type": "string"
+          },
+          "created_at": {
+            "additionalProperties": false,
+            "description": "Range on when the alert was created. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}",
+            "type": "object",
+            "properties": {
+              "eq": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created equal to",
+                "type": "string"
+              },
+              "lt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created before",
+                "type": "string"
+              },
+              "lte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created on or before",
+                "type": "string"
+              },
+              "gt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created after",
+                "type": "string"
+              },
+              "gte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created on or after",
+                "type": "string"
+              }
+            }
+          },
+          "updated_at": {
+            "additionalProperties": false,
+            "description": "Range on when the alert was updated. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}",
+            "type": "object",
+            "properties": {
+              "eq": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated equal to",
+                "type": "string"
+              },
+              "lt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated before",
+                "type": "string"
+              },
+              "lte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated on or before",
+                "type": "string"
+              },
+              "gt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated after",
+                "type": "string"
+              },
+              "gte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated on or after",
+                "type": "string"
+              }
+            }
+          },
+          "cleared_at": {
+            "additionalProperties": false,
+            "description": "Range on when the alert was cleared. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}",
+            "type": "object",
+            "properties": {
+              "eq": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared equal to",
+                "type": "string"
+              },
+              "lt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared before",
+                "type": "string"
+              },
+              "lte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared on or before",
+                "type": "string"
+              },
+              "gt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared after",
+                "type": "string"
+              },
+              "gte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared on or after",
+                "type": "string"
+              }
+            }
+          },
           "per_page": {
             "minimum": 1,
-            "maximum": 5000,
-            "description": "Results per page (default 100, max 5000)",
+            "maximum": 100,
+            "description": "Results per page (default and max 100)",
             "type": "integer"
           },
           "cursor": {
