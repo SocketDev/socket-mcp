@@ -291,50 +291,67 @@ describe('handlePackageAlerts', () => {
     })
   })
 
-  test('says when other artifacts of the version were left out', async () => {
-    const wheel = (release: string, key: string) => ({
+  describe('a version with several artifacts', () => {
+    const shared = { key: 'shared', type: 'malware', severity: 'critical' }
+    const wheel = (release: string, own: object) => ({
       type: 'pypi',
       name: 'fixture-pkg',
       version: '1.2.3',
       release,
       inputPurl: 'pkg:pypi/fixture-pkg@1.2.3',
       score: { overall: 0.5 },
-      alerts: [{ key, type: 'malware', severity: 'critical' }],
+      alerts: [shared, own],
     })
-    nock(API)
-      .post('/v0/purl')
-      .query(true)
-      .reply(
-        200,
-        [
-          wheel(
-            'fixture_pkg-1.2.3-py3-none-manylinux_2_17_x86_64.whl',
-            'linux',
-          ),
-          wheel('fixture_pkg-1.2.3-py3-none-macosx_11_0_arm64.whl', 'mac'),
-        ]
-          .map(line => JSON.stringify(line))
-          .join('\n'),
-        { 'content-type': 'application/x-ndjson' },
+    const linuxOnly = { key: 'linux', type: 'usesEval', severity: 'high' }
+    const macOnly = { key: 'mac', type: 'usesEval', severity: 'low' }
+
+    beforeEach(() => {
+      nock(API)
+        .post('/v0/purl')
+        .query(true)
+        .reply(
+          200,
+          [
+            wheel(
+              'fixture_pkg-1.2.3-py3-none-manylinux_2_17_x86_64.whl',
+              linuxOnly,
+            ),
+            wheel('fixture_pkg-1.2.3-py3-none-macosx_11_0_arm64.whl', macOnly),
+          ]
+            .map(line => JSON.stringify(line))
+            .join('\n'),
+          { 'content-type': 'application/x-ndjson' },
+        )
+    })
+
+    test('merges every artifact’s alerts, each distinct alert once', async () => {
+      const result = await handlePackageAlerts(
+        { ecosystem: 'pypi', depname: 'fixture-pkg', version: '1.2.3' },
+        OPTIONS,
       )
-    mockAlertTypes(['malware'])
 
-    const result = await handlePackageAlerts(
-      {
-        ecosystem: 'pypi',
-        depname: 'fixture-pkg',
-        version: '1.2.3',
-        platform: 'darwin-arm64',
-      },
-      OPTIONS,
-    )
+      expect(result.content).toHaveLength(1)
+      const output = parseOutput(result)
+      expect(output.alerts).toEqual([shared, linuxOnly, macOnly])
+      expect(output).toMatchObject({ totalAlerts: 3, artifacts: 2 })
+    })
 
-    expect(result.content).toHaveLength(1)
-    const output = parseOutput(result)
-    expect(output.alerts).toEqual([
-      { key: 'mac', type: 'malware', severity: 'critical' },
-    ])
-    expect(output).toMatchObject({ otherArtifacts: 1 })
+    test('keeps to the matching artifact when given a platform', async () => {
+      const output = parseOutput(
+        await handlePackageAlerts(
+          {
+            ecosystem: 'pypi',
+            depname: 'fixture-pkg',
+            version: '1.2.3',
+            platform: 'darwin-arm64',
+          },
+          OPTIONS,
+        ),
+      )
+
+      expect(output.alerts).toEqual([shared, macOnly])
+      expect(output).not.toHaveProperty('artifacts')
+    })
   })
 
   test('reports a package Socket does not know', async () => {

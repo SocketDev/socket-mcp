@@ -134,9 +134,9 @@ export function formatPackageAlerts(
   document: Record<string, unknown>,
   maxAlerts: number,
   alertMetadata: ReadonlyMap<string, DepscoreAlertTypeMetadata>,
-  // Artifacts of the same version (other PyPI wheels, say) that
-  // deduplication left out; their alerts are not in this result.
-  otherArtifacts = 0,
+  // How many artifacts of the version (PyPI wheels, say) the alerts were
+  // merged from.
+  artifactCount = 1,
 ): Record<string, unknown> {
   const { alerts, shown } = selectAlerts(document, maxAlerts)
 
@@ -182,12 +182,7 @@ export function formatPackageAlerts(
           note: `${omitted} less severe alert(s) left out; call again with a higher max_alerts (up to ${MAX_MAX_ALERTS}) to see them.`,
         }
       : {}),
-    ...(otherArtifacts > 0
-      ? {
-          otherArtifacts,
-          otherArtifactsNote: `This version has ${otherArtifacts} other artifact(s), such as platform-specific builds, whose alerts are not shown; pass platform to pick the matching one.`,
-        }
-      : {}),
+    ...(artifactCount > 1 ? { artifacts: artifactCount } : {}),
     alerts: shown,
     alertTypes,
     ...(missingAlertTypes.length
@@ -242,23 +237,49 @@ export async function handlePackageAlerts(
     document =>
       matchDocumentToRequests(document, [request], requestParts).length > 0,
   )
-  const found = deduplicateArtifacts(documents, args.platform).filter(
-    document => !isNotFoundDocument(document),
-  )
-  if (!found.length) {
+  const scored = documents.filter(document => !isNotFoundDocument(document))
+  if (!scored.length) {
     logger.info({ tool: 'package_alerts' }, 'package not found')
     return errorResult(`${purl}: Not found.`)
   }
-  const artifactCounts = new Map<string, number>()
-  for (let i = 0, { length } = documents; i < length; i += 1) {
-    const key = artifactGroupKey(documents[i]!)
-    artifactCounts.set(key, (artifactCounts.get(key) ?? 0) + 1)
+  // One result per package version. With a platform hint, the alerts of the
+  // artifact that matches it; otherwise those of every artifact (PyPI wheels,
+  // say), each distinct alert once.
+  const groups = new Map<string, Array<Record<string, unknown>>>()
+  for (let i = 0, { length } = scored; i < length; i += 1) {
+    const key = artifactGroupKey(scored[i]!)
+    const group = groups.get(key) ?? []
+    group.push(scored[i]!)
+    groups.set(key, group)
+  }
+  const found: Array<{ document: Record<string, unknown>; count: number }> = []
+  // oxlint-disable-next-line socket/prefer-cached-for-loop -- Map iterator
+  for (const group of groups.values()) {
+    const picked = args.platform
+      ? deduplicateArtifacts(group, args.platform)
+      : group
+    const seen = new Set<string>()
+    const alerts: unknown[] = []
+    for (let i = 0, { length } = picked; i < length; i += 1) {
+      const raw = picked[i]!['alerts']
+      for (const alert of Array.isArray(raw) ? raw : []) {
+        const id = JSON.stringify(alert)
+        if (!seen.has(id)) {
+          seen.add(id)
+          alerts.push(alert)
+        }
+      }
+    }
+    found.push({
+      document: { ...picked[0]!, alerts },
+      count: picked.length,
+    })
   }
 
   // Describe only the alert types the response will show.
   const alertMetadata = await fetchDepscoreAlertTypeMetadata(
     collectDepscoreAlertTypes(
-      found.map(document => ({
+      found.map(({ document }) => ({
         alerts: selectAlerts(document, maxAlerts).shown,
       })),
     ),
@@ -266,15 +287,10 @@ export async function handlePackageAlerts(
     userAgent,
   )
   return {
-    content: found.map(document => ({
+    content: found.map(({ document, count }) => ({
       type: 'text' as const,
       text: JSON.stringify(
-        formatPackageAlerts(
-          document,
-          maxAlerts,
-          alertMetadata,
-          (artifactCounts.get(artifactGroupKey(document)) ?? 1) - 1,
-        ),
+        formatPackageAlerts(document, maxAlerts, alertMetadata, count),
         null,
         2,
       ),

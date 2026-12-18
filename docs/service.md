@@ -109,7 +109,7 @@ The result is one JSON text block per artifact:
 }
 ```
 
-`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), one is picked as `depscore` picks it, using `platform` when given; `otherArtifacts` then says how many were left out. If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
+`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), the result merges the alerts of all of them, each distinct alert once, and `artifacts` says how many; with `platform`, only the matching artifact's alerts are returned. If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
 
 ### organizations
 
