@@ -1018,9 +1018,6 @@ export async function streamAlerts(
   // Items at or below the resume mark were delivered before this stream.
   const resumeMark = resumedFrom?.mark
   let mark = resumeMark
-  // A resume from a cursor with no mark (v0.9.0) replays the overlap, which
-  // can repeat events, so its first poll is not batched either.
-  let replaysUnmarked = resumedFrom !== undefined && resumeMark === undefined
   const cursorOf = () => encodeCursor({ highWater, watchStart, mark })
   const markOf = (item: Alert): Mark => ({
     t: timeMs(item, timeField) || 0,
@@ -1089,8 +1086,14 @@ export async function streamAlerts(
       return
     }
     const listed = rest.slice(0, STORM_LIST_MAX - 1).map(entry => entry.payload)
+    const last = rest.at(-1)
     await notify('event', {
-      eventId: eventIdOf(lead.item),
+      // A batch gets its own id, from its first and last items and its size,
+      // so a client that drops a repeat of the lead item (a resume from a
+      // v0.9.0 cursor replays the overlap) never drops the items with it.
+      eventId: last
+        ? `${params.arguments.org_slug}:batch:${lead.item.id}:${last.item.id}:${group.length}`
+        : eventIdOf(lead.item),
       name: params.name,
       timestamp: timeOf(lead.item, timeField) || pollStart,
       data: {
@@ -1226,9 +1229,9 @@ export async function streamAlerts(
     }
     // A patch event can repeat after a resume (see above), and a client that
     // drops the repeat must not drop new alerts folded into it, so patch
-    // events are never batched, nor the replay of an unmarked cursor.
+    // events are never batched.
     const groups =
-      !patchEvent && !replaysUnmarked && ready.length > STORM_THRESHOLD
+      !patchEvent && ready.length > STORM_THRESHOLD
         ? [ready]
         : ready.map(entry => [entry])
     for (const group of groups) {
@@ -1240,7 +1243,6 @@ export async function streamAlerts(
       await deliver(group, pollStart)
     }
     pending = null
-    replaysUnmarked = false
     highWater = pollStart
     // A creation time never changes, so an id older than the next window
     // cannot come back: forget it. The window starts at the whole second, a
