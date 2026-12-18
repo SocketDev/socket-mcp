@@ -2,9 +2,9 @@ import { Type } from '@sinclair/typebox'
 import type { TSchema } from '@sinclair/typebox'
 
 import { errorMessage } from '@socketsecurity/lib/errors/message'
-import type { AlertsListOptions } from '@socketsecurity/sdk'
 
 import { fetchAlerts } from './alerts.mts'
+import type { AlertsListQuery } from './alerts.mts'
 import { logger } from './logger.mts'
 import { SOCKET_API_BASE_URL } from './server.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
@@ -19,20 +19,18 @@ import { markUpstreamHttpOutcome } from './tool-outcome.mts'
 const ALERTS_MAX_PER_PAGE = 100
 
 type StringFilterKey = {
-  [K in keyof AlertsListOptions]-?: NonNullable<
-    AlertsListOptions[K]
-  > extends string
+  [K in keyof AlertsListQuery]-?: NonNullable<AlertsListQuery[K]> extends string
     ? K
     : never
-}[keyof AlertsListOptions]
+}[keyof AlertsListQuery]
 
 type BooleanFilterKey = {
-  [K in keyof AlertsListOptions]-?: NonNullable<
-    AlertsListOptions[K]
+  [K in keyof AlertsListQuery]-?: NonNullable<
+    AlertsListQuery[K]
   > extends boolean
     ? K
     : never
-}[keyof AlertsListOptions]
+}[keyof AlertsListQuery]
 
 // Tool argument → API query parameter, for comma-separated string filters.
 const STRING_FILTERS = [
@@ -271,8 +269,8 @@ const alertsSchema = defineToolSchema(
 )
 
 // Map the tool's arguments to the alerts API query.
-function alertsQuery(args: AlertsArgs): AlertsListOptions {
-  const query: AlertsListOptions = {}
+function alertsQuery(args: AlertsArgs): AlertsListQuery {
+  const query: AlertsListQuery = {}
   for (const [arg, param] of STRING_FILTERS) {
     const value = args[arg]
     if (value) {
