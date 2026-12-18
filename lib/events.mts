@@ -424,7 +424,9 @@ export function parseStreamParams(value: unknown): StreamParams {
   if (typeof name !== 'string') {
     throw new Error('name must be a string')
   }
-  const argNames = EVENT_ARGS[name]
+  const argNames = Object.hasOwn(EVENT_ARGS, name)
+    ? EVENT_ARGS[name]
+    : undefined
   if (!argNames) {
     // The handler answers an unknown event with -32023.
     return { name, arguments: { org_slug: '' }, cursor: null }
@@ -1137,6 +1139,9 @@ export async function streamAlerts(
       }
     }
     // A long poll must not starve heartbeats: clients drop a quiet stream.
+    // The interval restarts here, so beat now too, or the gap since the last
+    // beat could pass the grant.
+    await notify('heartbeat', { cursor: cursorOf() })
     const beat = setInterval(() => {
       void notify('heartbeat', { cursor: cursorOf() }).catch(() => {})
     }, heartbeatMs)

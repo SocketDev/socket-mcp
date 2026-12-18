@@ -1334,7 +1334,27 @@ test('a batch has its own eventId, so dropping a repeated lead never drops the b
         )
       ).notes,
     )[0]
-  const swapped = items.with(4, alert('swapped-in', soonIso()))
+  // Same time as r04, so both ends of the batch stay the same.
+  const swapped = items.with(4, { ...items[4]!, id: 'r04a' })
   expect(await run(items)).toBe(await run(items))
   expect(await run(swapped)).not.toBe(await run(items))
+})
+
+test('an inherited property name is an unknown event, not bad arguments', async () => {
+  const { client } = await connect()
+  const error = await client
+    .request(
+      {
+        method: 'events/stream',
+        params: {
+          name: 'constructor',
+          arguments: { org_slug: 'o' },
+          cursor: null,
+        },
+      },
+      anything,
+    )
+    .catch((caught: unknown) => caught)
+  expect(error).toMatchObject({ code: -32_023 })
+  await client.close()
 })
