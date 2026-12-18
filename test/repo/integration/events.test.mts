@@ -1302,7 +1302,7 @@ test('patch events are never batched, since one can repeat after a resume', asyn
   expect(eventIds(notes)).toHaveLength(storm.length)
 })
 
-test('the first poll after a v0.9.0 cursor is not batched, since it can repeat events', async () => {
+test('a batch has its own eventId, so dropping a repeated lead never drops the batch', async () => {
   const watchStart = new Date(Date.now() - 60_000).toISOString()
   const items = Array.from({ length: STORM_THRESHOLD + 1 }, (_, index) =>
     alert(`r${String(index).padStart(2, '0')}`, soonIso()),
@@ -1315,5 +1315,8 @@ test('the first poll after a v0.9.0 cursor is not batched, since it can repeat e
     },
     items,
   )
-  expect(eventIds(notes)).toHaveLength(items.length)
+  // A v0.9.0 cursor has no mark, so r00 may be a repeat for the client.
+  expect(eventIds(notes)).toEqual([
+    `o:batch:r00:r${STORM_THRESHOLD}:${items.length}`,
+  ])
 })
