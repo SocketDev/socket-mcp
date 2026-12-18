@@ -386,8 +386,12 @@ describe('over HTTP', () => {
     httpServer = createServer((req, res) => {
       void routeRequest(mcpHandler, req, res, port)
     })
-    await new Promise<void>(resolve => {
-      httpServer.listen(0, '127.0.0.1', resolve)
+    await new Promise<void>((resolve, reject) => {
+      httpServer.once('error', reject)
+      httpServer.listen(0, '127.0.0.1', () => {
+        httpServer.off('error', reject)
+        resolve()
+      })
     })
     const address = httpServer.address()
     port = typeof address === 'object' && address !== null ? address.port : 0
