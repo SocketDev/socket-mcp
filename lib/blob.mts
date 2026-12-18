@@ -90,7 +90,11 @@ export async function fetchBlob(
 
   const truncated = originalSize > maxBytes
   const bodyBytes = buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf
-  const decoded = tryDecodeText(bodyBytes)
+  // The cut can split a multi-byte UTF-8 character; back off to the start of
+  // it so a text file over the cap still decodes as text.
+  const decoded = tryDecodeText(
+    truncated ? bodyBytes.subarray(0, utf8Boundary(bodyBytes)) : bodyBytes,
+  )
 
   return {
     bytes: originalSize,
@@ -98,7 +102,8 @@ export async function fetchBlob(
     binary: decoded === undefined,
     truncated,
     text: decoded ?? '',
-    ...(decoded === undefined ? { data: bodyBytes } : {}),
+    // A cut binary is never served, so only a complete one keeps its bytes.
+    ...(decoded === undefined && !truncated ? { data: bodyBytes } : {}),
   }
 }
 
@@ -223,6 +228,23 @@ export async function fetchRawBytes(
     contentType:
       typeof contentTypeHeader === 'string' ? contentTypeHeader : undefined,
   }
+}
+
+// The length of `bytes` without a trailing, incomplete UTF-8 sequence.
+export function utf8Boundary(bytes: Uint8Array): number {
+  let end = bytes.length
+  // Step back over at most three continuation bytes (10xxxxxx).
+  for (
+    let i = 0;
+    i < 3 && end > 0 && (bytes[end - 1]! & 0xc0) === 0x80;
+    i += 1
+  ) {
+    end -= 1
+  }
+  // Drop the lead byte too when its sequence is cut short.
+  const lead = end > 0 ? bytes[end - 1]! : 0
+  const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1
+  return need > bytes.length - end + 1 ? end - 1 : bytes.length
 }
 
 // Type guard so manifest `chunks` narrows without an unsafe cast.

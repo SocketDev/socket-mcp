@@ -65,6 +65,21 @@ describe('fetchBlob', () => {
     expect(result.text.length).toBe(1024)
   })
 
+  test('a cut through a multi-byte character still decodes as text', async () => {
+    // 1023 ASCII bytes, then a 3-byte euro sign straddling the 1024 cap.
+    const big = Buffer.concat([
+      Buffer.alloc(1023, 0x41),
+      Buffer.from('€€', 'utf8'),
+    ])
+    nock(HOST).get('/blob/Qeuro').reply(200, big)
+
+    const result = await fetchBlob('Qeuro', { baseUrl: HOST, maxBytes: 1024 })
+    expect(result.truncated).toBe(true)
+    expect(result.binary).toBe(false)
+    expect(result.text).toBe('A'.repeat(1023))
+    expect(result.data).toBeUndefined()
+  })
+
   test('throws on non-2xx with status and body', async () => {
     nock(HOST).get('/blob/Qmissing').reply(404, 'gone')
     await expect(fetchBlob('Qmissing', { baseUrl: HOST })).rejects.toThrow(

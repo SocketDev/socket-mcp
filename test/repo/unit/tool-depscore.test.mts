@@ -318,6 +318,31 @@ describe('formatDepscoreOutcomes', () => {
     expect(outcome.lines[1]).toMatch(/^pkg:npm\/a@1.0.0: quality: 80/)
   })
 
+  test('links an openvsx extension to its report with the platform hint', () => {
+    const outcome = formatDepscoreOutcomes(
+      [
+        {
+          index: 0,
+          purl: 'pkg:vscode/meta/pyrefly@1.0.0?repository_url=https%3A%2F%2Fopen-vsx.org',
+        },
+      ],
+      parsed([
+        {
+          type: 'vscode',
+          namespace: 'meta',
+          name: 'pyrefly',
+          version: '1.0.0',
+          qualifiers: { repository_url: 'https://open-vsx.org' },
+          score: { overall: 0.8, quality: 0.8 },
+        },
+      ]),
+      'linux-x64',
+    )
+    expect(outcome.links.map(link => link.uri)).toEqual([
+      'socket://package/openvsx/meta%2Fpyrefly@1.0.0?platform=linux-x64',
+    ])
+  })
+
   test('names each request the response omitted', () => {
     const outcome = formatDepscoreOutcomes(
       [

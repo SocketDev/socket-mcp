@@ -262,6 +262,8 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
       'socket://package/npm/no-such-pkg@9.9.9/files',
       'socket://package/npm/left-pad@^1.0.0/files',
       'socket://package/npm/left-pad@unknown',
+      'socket://package/npm/left-pad@latest/files',
+      'socket://package/npm/left-pad@next/files',
       `${BASE_URI}/files/package/../etc/passwd`,
       `${BASE_URI}/other`,
       `${BASE_URI}/files?evil=1`,
@@ -275,7 +277,7 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
     }
   })
 
-  test('requires the caller token and never uses the operator key', async () => {
+  test('the HTTP layer rejects a read with no bearer token', async () => {
     // The HTTP layer answers 401 before any MCP handler runs.
     const result: Record<string, unknown> = await read(
       era,
@@ -349,6 +351,16 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
       text: text.text,
     })
     expect(report.result?.['ttlMs']).toBe(60 * 60 * 1000)
+    // Alerts follow the caller's organization policy: never a shared cache.
+    expect(report.result?.['cacheScope']).toBe('private')
+  })
+
+  test('a report read the token is denied answers -32600, as a file read does', async () => {
+    nock(API).post('/v0/purl').query(true).reply(401, 'expired')
+
+    const report = await read(era, BASE_URI)
+    expect(report.result).toBeUndefined()
+    expect(report.error?.code).toBe(-32_600)
   })
 })
 
