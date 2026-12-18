@@ -230,6 +230,14 @@ See [alerts](docs/service.md#alerts).
 
 See [threat_feed](docs/service.md#threat_feed).
 
+#### scan_summary
+
+See [scan_summary](docs/service.md#scan_summary).
+
+#### diff_scan
+
+See [diff_scan](docs/service.md#diff_scan).
+
 #### package_files
 
 See [package_files](docs/service.md#package_files).

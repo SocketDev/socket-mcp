@@ -30,12 +30,14 @@ import type {
 import { tokenIdentity } from './tool-audit.mts'
 import { defineAlertsTool } from './tool-alerts.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
+import { defineDiffScanTool } from './tool-diff-scan.mts'
 import {
   definePackageFileContentsTool,
   definePackageFileGrepTool,
   definePackageFilesTool,
 } from './tool-package-files.mts'
 import { defineOrganizationsTool } from './tool-organizations.mts'
+import { defineScanSummaryTool } from './tool-scan-summary.mts'
 import { defineThreatFeedTool } from './tool-threat-feed.mts'
 import { withToolLogging } from './tool-logging.mts'
 import type { ToolHandler } from './tool-logging.mts'
@@ -124,6 +126,8 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),
+    defineScanSummaryTool(),
+    defineDiffScanTool(),
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),

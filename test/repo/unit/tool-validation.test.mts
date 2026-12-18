@@ -44,6 +44,28 @@ const validArguments: Record<string, Record<string, unknown>> = {
     per_page: 30,
     cursor: 'next-page',
   },
+  scan_summary: {
+    org_slug: 'fictional-org',
+    repo_slug: 'fictional-repo',
+    workspace: 'fictional-workspace',
+    branch: 'main',
+    pull_request: 42,
+    commit_hash: 'abc123',
+    scan_type: 'socket',
+    full_scan_id: 'fictional-scan',
+    include_alert_counts: false,
+    page: 2,
+    per_page: 50,
+  },
+  diff_scan: {
+    org_slug: 'fictional-org',
+    diff_scan_id: 'fictional-diff',
+    repository_id: 'fictional-repo-id',
+    before_full_scan_id: 'fictional-before',
+    after_full_scan_id: 'fictional-after',
+    per_page: 20,
+    cursor: 'next-page',
+  },
   package_files: {
     ecosystem: 'npm',
     depname: 'fictional-package',
@@ -86,7 +108,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all seven tools', () => {
+  test('accepts a valid argument object for all nine tools', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -124,6 +146,8 @@ describe('tool argument validation', () => {
       'depscore',
       'alerts',
       'threat_feed',
+      'scan_summary',
+      'diff_scan',
       'package_files',
       'package_file_contents',
       'package_file_grep',

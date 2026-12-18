@@ -4,10 +4,19 @@ import { buildToolSpecs } from '../../../lib/server.mts'
 import {
   getRequiredToolScopes,
   getToolCallNames,
+  scopeHint,
   TOOL_REQUIRED_SCOPES,
 } from '../../../lib/tool-scopes.mts'
+import { UpstreamHttpError } from '../../../lib/tool-outcome.mts'
 
-const RESOURCE_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
+const RESOURCE_SCOPES = [
+  'packages:list',
+  'alerts:list',
+  'threat-feed:list',
+  'repo:list',
+  'full-scans:list',
+  'diff-scans:list',
+]
 
 function call(name: unknown) {
   return { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } }
@@ -34,10 +43,12 @@ test('the tool scope map matches the Socket API endpoints', () => {
   expect(Object.fromEntries(TOOL_REQUIRED_SCOPES)).toEqual({
     alerts: ['alerts:list'],
     depscore: ['packages:list'],
+    diff_scan: ['diff-scans:list'],
     organizations: [],
     package_file_contents: [],
     package_file_grep: [],
     package_files: ['packages:list'],
+    scan_summary: ['repo:list', 'full-scans:list'],
     threat_feed: ['threat-feed:list'],
   })
 })
@@ -68,7 +79,14 @@ test('getToolCallNames skips anything that is not a named tools/call', () => {
 test('getRequiredToolScopes unions a batch in the resource order', () => {
   expect(
     getRequiredToolScopes(
-      [call('threat_feed'), call('alerts'), call('depscore'), call('alerts')],
+      [
+        call('diff_scan'),
+        call('threat_feed'),
+        call('scan_summary'),
+        call('alerts'),
+        call('depscore'),
+        call('alerts'),
+      ],
       RESOURCE_SCOPES,
     ),
   ).toEqual(RESOURCE_SCOPES)
@@ -95,4 +113,27 @@ test('getRequiredToolScopes enforces only advertised scopes', () => {
     'packages:list',
   ])
   expect(getRequiredToolScopes(call('alerts'), [])).toEqual([])
+})
+
+test('scan tools need nothing until the resource advertises their scopes', () => {
+  // A deployment still advertising the original three scopes lets the scan
+  // tools through; Socket then answers for the token itself.
+  const original = ['packages:list', 'alerts:list', 'threat-feed:list']
+  expect(getRequiredToolScopes(call('scan_summary'), original)).toEqual([])
+  expect(getRequiredToolScopes(call('diff_scan'), original)).toEqual([])
+  expect(getRequiredToolScopes(call('scan_summary'), RESOURCE_SCOPES)).toEqual([
+    'repo:list',
+    'full-scans:list',
+  ])
+})
+
+test("scopeHint names a tool's scopes only for a Socket 403", () => {
+  expect(scopeHint(new UpstreamHttpError(403, 'denied'), 'diff_scan')).toBe(
+    ' This tool needs the `diff-scans:list` scope on your Socket token; sign in again to grant it.',
+  )
+  expect(scopeHint(new UpstreamHttpError(401, 'expired'), 'diff_scan')).toBe('')
+  expect(scopeHint(new Error('boom'), 'diff_scan')).toBe('')
+  expect(scopeHint(new UpstreamHttpError(403, 'denied'), 'organizations')).toBe(
+    '',
+  )
 })

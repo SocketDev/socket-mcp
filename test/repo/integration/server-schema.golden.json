@@ -108,6 +108,50 @@
         "openWorldHint": true
       }
     },
+    "diff_scan": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "description": "Organization slug, e.g. \"my-org\" (use the `organizations` tool to discover this)",
+            "type": "string"
+          },
+          "diff_scan_id": {
+            "description": "Diff scan to read. Without it the tool lists diff scans instead.",
+            "type": "string"
+          },
+          "repository_id": {
+            "description": "List only diff scans of this repository ID (the `id` from `scan_summary`)",
+            "type": "string"
+          },
+          "before_full_scan_id": {
+            "description": "List only diff scans with this base full scan",
+            "type": "string"
+          },
+          "after_full_scan_id": {
+            "description": "List only diff scans with this head full scan",
+            "type": "string"
+          },
+          "per_page": {
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Diff scans per page (default 20, max 100)",
+            "type": "integer"
+          },
+          "cursor": {
+            "description": "Pagination cursor — the `endCursor` from a previous list response",
+            "type": "string"
+          }
+        },
+        "required": ["org_slug"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
     "organizations": {
       "inputSchema": {
         "type": "object",
@@ -217,6 +261,68 @@
         "readOnlyHint": true,
         "destructiveHint": false,
         "openWorldHint": true
+      }
+    },
+    "scan_summary": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "description": "Organization slug, e.g. \"my-org\" (use the `organizations` tool to discover this)",
+            "type": "string"
+          },
+          "repo_slug": {
+            "description": "Repository slug. Without it (and without `full_scan_id`) the tool lists the org's repositories instead.",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Workspace of the repository, when the org has the same slug in several workspaces",
+            "type": "string"
+          },
+          "branch": {
+            "description": "Latest scan on this branch",
+            "type": "string"
+          },
+          "pull_request": {
+            "minimum": 0,
+            "description": "Latest scan for this pull request number",
+            "type": "integer"
+          },
+          "commit_hash": {
+            "description": "Latest scan of this commit",
+            "type": "string"
+          },
+          "scan_type": {
+            "description": "Scan type filter, e.g. socket, socket_tier1, socket_basics",
+            "type": "string"
+          },
+          "full_scan_id": {
+            "description": "Summarize this full scan directly",
+            "type": "string"
+          },
+          "include_alert_counts": {
+            "description": "Count the scan's alerts by severity and action (default true). Set false for metadata only, which is faster.",
+            "type": "boolean"
+          },
+          "page": {
+            "minimum": 1,
+            "description": "Repository list page (when listing repositories)",
+            "type": "integer"
+          },
+          "per_page": {
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Repositories per page (default 30, max 100; when listing repositories)",
+            "type": "integer"
+          }
+        },
+        "required": ["org_slug"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
       }
     },
     "threat_feed": {
