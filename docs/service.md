@@ -19,6 +19,9 @@ Query the Socket API for dependency scores. The result formats the available sco
 | `packages[].depname`   | String | ✅ Yes   | -           | Name of the dependency/package                                                                                                                                                           |
 | `packages[].version`   | String | No       | `"unknown"` | Version of the dependency                                                                                                                                                                |
 | `platform`             | String | No       | -           | OS-architecture hint (`linux-x64`, `darwin-arm64`, `win32-x64`) applied to every package in the request. Picks the most relevant artifact when a package ships platform-specific builds. |
+| `org_slug`             | String | No       | -           | Organization slug (see `organizations`). Scores the packages on `POST /v0/orgs/{org_slug}/purl` under that organization's security policy.                                               |
+| `label`                | String | No       | -           | Repository label slug whose security policy applies (the `labels` query param). One label. Needs an organization.                                                                        |
+| `actions`              | Array  | No       | -           | Only return alerts whose policy action is one of `error`, `warn`, `monitor`, `ignore`.                                                                                                   |
 
 #### Supported ecosystems
 
@@ -56,6 +59,16 @@ pkg:npm/<package>@<version>: <score fields returned by the API>
   Report: <Socket package report URL>
 pkg:pypi/<package>@<version>: No score found
 ```
+
+Each alert reason ends with its severity, the organization's policy `action` and the `actionSource` that decided it, for example `(critical, action: error, actionSource: alert-policy)`. Alerts with a blocking action come first.
+
+#### Which endpoint depscore uses
+
+`POST /v0/purl` is deprecated in favor of `POST /v0/orgs/{org_slug}/purl`. depscore picks the organization in this order:
+
+1. `org_slug`, when the caller passes it.
+2. The token's only organization, from `GET /v0/organizations`.
+3. Otherwise (several organizations, or the lookup failed) the legacy `POST /v0/purl`, which scores under the token's own organization. The result then names the token's organizations so the agent can retry with `org_slug`. A `label` needs an organization, so this case returns an error asking for `org_slug` instead.
 
 The API response determines which package records appear. Compare the result with the request when you need to confirm that each requested package had a matching record.
 

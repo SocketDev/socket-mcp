@@ -9,6 +9,14 @@ import { isObject } from '@socketsecurity/lib-stable/objects/predicates'
 import { httpRequest } from '@socketsecurity/lib/http-request/request'
 
 import { deduplicateArtifacts } from './artifacts.mts'
+import {
+  DEPSCORE_ALERT_ACTIONS,
+  formatOrgSlugs,
+  listTokenOrgSlugs,
+  resolveDepscoreTarget,
+  withPoll,
+} from './depscore-target.mts'
+import type { DepscoreAlertAction } from './depscore-target.mts'
 import { getSocketApiUrl } from './env.mts'
 import { buildSocketHeaders } from './http.mts'
 import { logger } from './logger.mts'
@@ -43,6 +51,14 @@ export interface DepscoreRequestOptions {
   accessToken: string
   platform?: string | undefined
   userAgent?: string | undefined
+  // Scores under this organization's security policy on the org-scoped
+  // endpoint. Left out, depscore uses the token's only organization, or the
+  // legacy /v0/purl route when it has several.
+  orgSlug?: string | undefined
+  // A repository label slug whose security policy applies (org route only).
+  label?: string | undefined
+  // Only return alerts whose policy action is one of these.
+  actions?: readonly DepscoreAlertAction[] | undefined
 }
 
 // Default Socket API URL. SOCKET_DEBUG=true points at localhost for local
@@ -54,14 +70,6 @@ const DEFAULT_SOCKET_API_URL = envAsBoolean(getSocketDebug())
   : 'https://api.socket.dev/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false'
 
 const SOCKET_API_URL = getSocketApiUrl() || DEFAULT_SOCKET_API_URL
-// `poll` waits for packages Socket hasn't scanned yet; `timeoutSec` stays
-// under httpRequest's 30s default timeout.
-const SOCKET_API_POLL_URL = (() => {
-  const url = new URL(SOCKET_API_URL)
-  url.searchParams.set('poll', 'true')
-  url.searchParams.set('timeoutSec', '20')
-  return url.toString()
-})()
 // The SDK's base URL: the API origin plus the `/v0/` segment.
 const SOCKET_SDK_BASE_URL = new URL('/v0/', SOCKET_API_URL).toString()
 const MAX_ALERTS = 10
@@ -69,6 +77,13 @@ const MAX_ALERT_REASON_CHARS = 240
 const MAX_ALERT_PROP_DETAILS = 2
 const MAX_ALERT_PROP_VALUE_CHARS = 120
 const ALERT_TYPE_METADATA_CACHE_TTL_MS = 60 * 60 * 1000
+// Policy actions, most blocking first.
+const ALERT_ACTION_RANK = new Map<string, number>([
+  ['error', 0],
+  ['warn', 1],
+  ['monitor', 2],
+  ['ignore', 3],
+])
 const ALERT_SEVERITY_RANK = new Map<string, number>([
   ['critical', 0],
   ['high', 1],
@@ -114,6 +129,31 @@ const depscoreSchema = defineToolSchema(
           description:
             "Optional OS-architecture hint (e.g., 'linux-x64', 'darwin-arm64', 'win32-x64'). Used to select the most relevant artifact when a package has platform-specific builds.",
         }),
+      ),
+      org_slug: Type.Optional(
+        Type.String({
+          minLength: 1,
+          description:
+            "Organization slug (use the `organizations` tool to discover it). Scores packages under that organization's security policy. When omitted, the token's only organization is used; with several, pass org_slug to choose one.",
+        }),
+      ),
+      label: Type.Optional(
+        Type.String({
+          minLength: 1,
+          description:
+            "Repository label slug whose security policy to apply, e.g. 'production'. Only one label is supported. Needs an organization: pass org_slug unless the token has a single organization.",
+        }),
+      ),
+      actions: Type.Optional(
+        Type.Array(
+          Type.Union(
+            DEPSCORE_ALERT_ACTIONS.map(action => Type.Literal(action)),
+          ),
+          {
+            description:
+              "Only return alerts whose security policy action is one of these, e.g. ['error', 'warn'] for alerts that block or warn.",
+          },
+        ),
       ),
     },
     { additionalProperties: false },
@@ -167,7 +207,7 @@ export function defineDepscoreTool(): ValidatedToolSpec {
     name: 'depscore',
     title: 'Dependency Score Tool',
     description:
-      "Look up Socket scores when evaluating or adding dependencies. Returns available 0-100 supply chain, quality, maintenance, vulnerability, and license scores, plus report links and human-readable alert reasons. Lower scores mean higher risk. Use exact versions; ^ and ~ are stripped. Use 'unknown' to let Socket resolve a version, which may differ from the installed one. Missing scores are not a safety verdict.",
+      "Look up Socket scores when evaluating or adding dependencies. Returns available 0-100 supply chain, quality, maintenance, vulnerability, and license scores, plus report links and human-readable alert reasons. Lower scores mean higher risk. Use exact versions; ^ and ~ are stripped. Use 'unknown' to let Socket resolve a version, which may differ from the installed one. Missing scores are not a safety verdict. Each alert shows the organization's security policy action (error, warn, monitor, ignore) and where it came from; pass org_slug and label to check a specific organization's or repository label's policy.",
     ...depscoreSchema,
     annotations: {
       readOnlyHint: true,
@@ -179,10 +219,19 @@ export function defineDepscoreTool(): ValidatedToolSpec {
       const packages = args['packages'] as DepscorePackageInput[]
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const platform = args['platform'] as string | undefined
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
+      const orgSlug = args['org_slug'] as string | undefined
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
+      const label = args['label'] as string | undefined
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
+      const actions = args['actions'] as DepscoreAlertAction[] | undefined
       return handleDepscoreRequest(packages, {
         platform,
         accessToken: extra.accessToken,
         userAgent: extra.userAgent,
+        orgSlug,
+        label,
+        actions,
       })
     },
   }
@@ -219,7 +268,7 @@ export function formatAlerts(
 
   const summariesByType = new Map<
     string,
-    { label: string; severityRank: number }
+    { label: string; actionRank: number; severityRank: number }
   >()
   for (let i = 0, { length } = alerts; i < length; i += 1) {
     const alert: unknown = alerts[i]
@@ -284,29 +333,49 @@ export function formatAlerts(
     const reasonWithDetails = details.length
       ? reason + ' Details: ' + joinAnd(details)
       : reason
-    const cleanSeverity =
-      typeof severity === 'string'
-        ? severity
-            .replace(/[\r\n\t]+/g, ' ')
-            .trim()
-            .slice(0, 40)
-        : ''
+    const cleanSeverity = cleanAlertField(severity)
     const severityRank =
       ALERT_SEVERITY_RANK.get(cleanSeverity.toLowerCase()) ??
       Number.MAX_SAFE_INTEGER
+    // The organization's policy verdict for this alert, and which source
+    // (e.g. an alert policy rule or the org default) decided it.
+    const action = cleanAlertField(Reflect.get(alert, 'action'))
+    const actionSource: unknown = Reflect.get(alert, 'actionSource')
+    const actionSourceType = isObject(actionSource)
+      ? cleanAlertField(Reflect.get(actionSource, 'type'))
+      : ''
+    const actionRank =
+      ALERT_ACTION_RANK.get(action.toLowerCase()) ?? Number.MAX_SAFE_INTEGER
+    const annotations = [
+      cleanSeverity,
+      action ? 'action: ' + action : '',
+      actionSourceType ? 'actionSource: ' + actionSourceType : '',
+    ].filter(Boolean)
     const previous = summariesByType.get(cleanType)
-    if (!previous || severityRank < previous.severityRank) {
+    if (
+      !previous ||
+      actionRank < previous.actionRank ||
+      (actionRank === previous.actionRank &&
+        severityRank < previous.severityRank)
+    ) {
       summariesByType.set(cleanType, {
-        label: cleanSeverity
-          ? reasonWithDetails + ' (' + cleanSeverity + ')'
+        label: annotations.length
+          ? reasonWithDetails + ' (' + annotations.join(', ') + ')'
           : reasonWithDetails,
+        actionRank,
         severityRank,
       })
     }
   }
 
+  // Blocking policy actions first, so the alerts that decide an install
+  // survive the MAX_ALERTS cut; then by severity.
   const parts = [...summariesByType.values()]
-    .sort((left, right) => left.severityRank - right.severityRank)
+    .sort(
+      (left, right) =>
+        left.actionRank - right.actionRank ||
+        left.severityRank - right.severityRank,
+    )
     .map(summary => summary.label)
   const shown = parts.slice(0, MAX_ALERTS)
   if (shown.length === 0) {
@@ -314,6 +383,15 @@ export function formatAlerts(
   }
   const overflow = parts.length - shown.length
   return joinAnd(overflow > 0 ? shown.concat(overflow + ' more') : shown)
+}
+
+function cleanAlertField(value: unknown): string {
+  return typeof value === 'string'
+    ? value
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+        .slice(0, 40)
+    : ''
 }
 
 // Compose a "pkg:.../...@..." string + per-key score summary used by the
@@ -359,7 +437,7 @@ export async function handleDepscoreRequest(
   config: DepscoreRequestOptions,
 ): Promise<ToolOkResult | ToolErrorResult> {
   config = { __proto__: null, ...config } as DepscoreRequestOptions
-  const { accessToken, platform, userAgent } = config
+  const { accessToken, platform, userAgent, orgSlug, label, actions } = config
   logger.info(
     { tool: 'depscore', packageCount: Math.min(packages.length, 10_000) },
     'request received',
@@ -369,9 +447,24 @@ export async function handleDepscoreRequest(
     return components
   }
 
+  const target = await resolveDepscoreTarget({
+    apiUrl: SOCKET_API_URL,
+    options: { orgSlug, label, actions },
+    listOrgSlugs: () =>
+      listTokenOrgSlugs(
+        accessToken,
+        SOCKET_SDK_BASE_URL,
+        resolveMcpUserAgent(userAgent),
+      ),
+  })
+  if (target.kind === 'invalid') {
+    return markToolOutcome(errorResult(target.message), 'invalid')
+  }
+  logger.info({ tool: 'depscore', route: target.kind }, 'resolved endpoint')
+
   let response
   try {
-    response = await httpRequest(SOCKET_API_URL, {
+    response = await httpRequest(target.url, {
       method: 'POST',
       headers: buildSocketHeaders(accessToken, userAgent),
       body: JSON.stringify({ components }),
@@ -423,6 +516,7 @@ export async function handleDepscoreRequest(
     const contentTypeValue = response.headers['content-type'] || ''
     const responseIsNdjson = contentTypeValue.includes('x-ndjson')
     const bodyText = await pollUnscored(
+      withPoll(target.url),
       responseText,
       responseIsNdjson,
       accessToken,
@@ -458,6 +552,10 @@ export async function handleDepscoreRequest(
     const malformedNote = parsed.malformed
       ? `\nNote: ${parsed.malformed} response line(s) could not be parsed, so a request listed as not found may have been dropped.`
       : ''
+    const orgNote =
+      target.kind === 'legacy' && target.orgSlugs.length > 1
+        ? `\nNote: This token belongs to ${formatOrgSlugs(target.orgSlugs)}; pass org_slug to apply a specific organization's security policy.`
+        : ''
 
     if (outcome.missing === requests.length && !outcome.unmatched) {
       // Nothing came back for any request. That is the caller's outcome (a
@@ -476,7 +574,7 @@ export async function handleDepscoreRequest(
       content: [
         {
           type: 'text',
-          text: `Dependency scores:\n${outcome.lines.join('\n')}${missingNote}${malformedNote}`,
+          text: `Dependency scores:\n${outcome.lines.join('\n')}${missingNote}${malformedNote}${orgNote}`,
         },
       ],
     }
@@ -514,6 +612,7 @@ function inputPurlOf(doc: object | undefined): string | undefined {
 // while Socket re-analyzes them. Within a package a scored artifact always
 // replaces its unscored siblings, so deduplication never picks one of them.
 async function pollUnscored(
+  pollUrl: string,
   responseText: string,
   isNdjson: boolean,
   accessToken: string,
@@ -540,7 +639,7 @@ async function pollUnscored(
 
   if (toPoll.size) {
     try {
-      const response = await httpRequest(SOCKET_API_POLL_URL, {
+      const response = await httpRequest(pollUrl, {
         method: 'POST',
         headers: buildSocketHeaders(accessToken, userAgent),
         body: JSON.stringify({
