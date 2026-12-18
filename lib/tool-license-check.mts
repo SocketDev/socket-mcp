@@ -188,9 +188,13 @@ export function defineLicenseCheckTool(): ValidatedToolSpec {
             `${unchecked} of ${args.purls.length} packages returned no license data and were not checked. The response does not say which ones.`
         }
         if (args.resolve_licenses) {
-          const licenses = unique(
+          const found = unique(
             results.flat().map(finding => finding.spdxAtomOrExtraData),
-          ).slice(0, MAX_METADATA_LICENSES)
+          )
+          const licenses = found.slice(0, MAX_METADATA_LICENSES)
+          if (found.length > licenses.length) {
+            output['licensesOmitted'] = found.length - licenses.length
+          }
           if (licenses.length) {
             try {
               output['licenses'] = await fetchLicenseMetadata(client, licenses)

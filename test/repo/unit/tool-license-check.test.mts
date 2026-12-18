@@ -216,6 +216,35 @@ describe('license_check tool handler', () => {
     expect(nock.isDone()).toBe(true)
   })
 
+  test('counts the licenses past the 100-item lookup cap', async () => {
+    const row = Array.from({ length: 101 }, (_, i) => ({
+      ...LODASH_FINDING,
+      spdxAtomOrExtraData: `License-${i}`,
+    }))
+    nock(API)
+      .post('/v0/license-policy')
+      .reply(...ndjson(`${JSON.stringify(row)}\n`))
+    nock(API)
+      .post(
+        '/v0/license-metadata',
+        (body: unknown) => Array.isArray(body) && body.length === 100,
+      )
+      .reply(200, [])
+    const result = await defineLicenseCheckTool().handler(
+      {
+        purls: ['pkg:npm/lodash@4.17.21'],
+        allow: ['MIT'],
+        resolve_licenses: true,
+      },
+      withToken,
+    )
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      licenses: [],
+      licensesOmitted: 1,
+    })
+    expect(nock.isDone()).toBe(true)
+  })
+
   test('keeps the findings when the license lookup fails', async () => {
     nock(API)
       .post('/v0/license-policy')
