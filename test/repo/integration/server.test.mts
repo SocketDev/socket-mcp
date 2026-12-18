@@ -101,6 +101,7 @@ describe('buildToolSpecs', () => {
       'organizations',
       'alerts',
       'threat_feed',
+      'dependency_search',
       'package_files',
       'package_file_contents',
       'package_file_grep',

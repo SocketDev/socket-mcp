@@ -41,7 +41,7 @@ afterEach(async () => {
 })
 
 async function startFakeIssuer(
-  options: { tokenEndpoint?: string } = {},
+  options: { tokenEndpoint?: string; scopes?: string[] } = {},
 ): Promise<string> {
   const issuer = await createTestIssuer(options)
   server = issuer.server
@@ -83,6 +83,37 @@ test('login uses the explicit loopback issuer override', async () => {
     resource: baseUrl + '/',
   })
   expect(mockSpawn).toHaveBeenCalledOnce()
+  // A resource that does not advertise dependencies:list yet is not asked for it.
+  const authorizationUrl = new URL(mockSpawn.mock.calls[0]![1].at(-1))
+  expect(authorizationUrl.searchParams.get('scope')).toBe(
+    'packages:list alerts:list threat-feed:list',
+  )
+})
+
+test('login requests dependencies:list once the resource advertises it', async () => {
+  const scopes = [
+    'packages:list',
+    'alerts:list',
+    'threat-feed:list',
+    'dependencies:list',
+  ]
+  const baseUrl = await startFakeIssuer({ scopes })
+  dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'socket-mcp-oauth-'))
+  vi.stubEnv('SOCKET_MCP_OAUTH_BASE_URL', baseUrl)
+  vi.stubEnv('XDG_DATA_HOME', dataHome)
+  mockSpawn.mockImplementation(completeBrowserAuthorization)
+
+  await loginWithBrowserOAuth()
+
+  const authorizationUrl = new URL(mockSpawn.mock.calls[0]![1].at(-1))
+  expect(authorizationUrl.searchParams.get('scope')).toBe(scopes.join(' '))
+  const saved = JSON.parse(
+    await fs.readFile(path.join(dataHome, 'socket-mcp', 'oauth.json'), 'utf8'),
+  ) as Record<string, unknown>
+  expect(saved['scopes']).toEqual(scopes)
+  expect(await resolveLocalOAuthSession()).toMatchObject({
+    accessToken: 'loopback-access-token',
+  })
 })
 
 test('a saved OAuth session is rejected after switching issuers', async () => {

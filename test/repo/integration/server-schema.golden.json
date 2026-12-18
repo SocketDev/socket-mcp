@@ -65,6 +65,41 @@
         "openWorldHint": false
       }
     },
+    "dependency_search": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purls": {
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Package URLs to look for, e.g. [\"pkg:npm/lodash@4.17.21\", \"pkg:pypi/requests\"]. Leave the version off to match every version. The response lists unparseable entries under `purlFilters.invalid`.",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "limit": {
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Rows per page (default 50, max 100)",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "description": "Rows to skip, for paging (default 0). Add `limit` while `end` is false.",
+            "type": "integer"
+          }
+        },
+        "required": ["purls"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
     "depscore": {
       "inputSchema": {
         "type": "object",
