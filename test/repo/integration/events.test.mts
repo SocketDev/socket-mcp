@@ -1182,3 +1182,99 @@ test('outside debug mode, fake-event files are ignored and polls stay at 60 seco
   await client.close()
   rmSync(dir, { recursive: true, force: true })
 })
+
+// A stub context that records notifications; `stop` decides when to cancel.
+function recordingCtx(
+  controller: AbortController,
+  notes: Note[],
+  stop: (note: Note) => boolean = () => false,
+): ServerContext {
+  return {
+    mcpReq: {
+      id: 1,
+      signal: controller.signal,
+      notify: async (note: Note) => {
+        notes.push(note)
+        if (stop(note)) {
+          controller.abort()
+        }
+      },
+    },
+  } as unknown as ServerContext
+}
+
+test('an item at the edge of the next poll window is not sent twice', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-09T10:00:00.000Z'))
+  const edge = alert('edge', '2026-12-09T10:00:00.300Z')
+  // Each poll moves the clock to the next poll's start; the fourth cancels.
+  const next = [
+    '2026-12-09T10:05:00.800Z',
+    '2026-12-09T10:06:00.000Z',
+    '2026-12-09T10:07:00.000Z',
+  ]
+  const controller = new AbortController()
+  const notes: Note[] = []
+  let calls = 0
+  try {
+    await streamAlerts(
+      { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+      recordingCtx(controller, notes),
+      {
+        pollMs: 0,
+        heartbeatMs: 1,
+        poll: async query => {
+          calls += 1
+          const time = next[calls - 1]
+          if (time) {
+            vi.setSystemTime(new Date(time))
+          } else {
+            controller.abort()
+          }
+          // Like the API, the window starts at the whole second.
+          const since =
+            Math.floor(Date.parse(query.createdSince ?? '') / 1000) * 1000
+          return { alerts: Date.parse(edge.createdAt) >= since ? [edge] : [] }
+        },
+      },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(calls).toBe(4)
+  expect(eventIds(notes)).toEqual(['o:edge'])
+})
+
+test('a paged poll sends its events after the last page, so a cursor never skips an unread page', async () => {
+  const soon = (s: number) => new Date(Date.now() + s * 1000).toISOString()
+  const controller = new AbortController()
+  const notes: Note[] = []
+  let calls = 0
+  let eventsAfterFirstPage = -1
+  await streamAlerts(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    recordingCtx(
+      controller,
+      notes,
+      note => calls > 1 && note.method === 'notifications/events/heartbeat',
+    ),
+    {
+      pollMs: 60_000,
+      heartbeatMs: 60_000,
+      poll: async () => {
+        calls += 1
+        if (calls === 1) {
+          return { alerts: [alert('late', soon(120))], next: 'p2' }
+        }
+        eventsAfterFirstPage = eventIds(notes).length
+        // The later page holds an older alert.
+        return { alerts: [alert('early', soon(60))] }
+      },
+    },
+  )
+  expect(eventsAfterFirstPage).toBe(0)
+  // The cursor sent between pages records nothing delivered yet.
+  const between = notes.find(n => n.method === 'notifications/events/heartbeat')
+  expect(decode(between?.params['cursor'])).not.toHaveProperty('t')
+  expect(eventIds(notes)).toEqual(['o:early', 'o:late'])
+})

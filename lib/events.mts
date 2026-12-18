@@ -948,9 +948,11 @@ export function mcpNameRejection(
  * - The cursor carries the original watch start, so a resume applies the same
  *   start-instant rule and never fires an item that predates the watch. It also
  *   carries the highest (time, id) delivered, and a resume skips every item at
- *   or below it, so replaying from any cursor sends no duplicates. An item
- *   indexed late, after the disconnect, with a time at or below that mark is
- *   the one thing a resume can miss.
+ *   or below it, so replaying from any cursor of a created-time event sends no
+ *   duplicates. An item indexed late, after the disconnect, with a time at or
+ *   below that mark is the one thing a resume can miss. The patch event's time
+ *   is `updatedAt`, which moves, so an alert updated again after delivery can
+ *   fire again after a resume; clients dedupe it on `eventId`.
  * - A poll that finds more than STORM_THRESHOLD new items sends one event for all
  *   of them, with a `batch` summary, so a storm wakes the agent once.
  * - `active` is sent once the first poll succeeds; until then nothing is sent. A
@@ -960,8 +962,8 @@ export function mcpNameRejection(
  *   network error sends a recoverable `error` and retries the same window.
  *
  * A poll with more than MAX_PAGES pages finishes over several ticks: each one
- * continues from the page cursor with the same time window, and the stream
- * cursor's high-water mark moves only after the last page.
+ * continues from the page cursor with the same time window, and the poll's
+ * events go out, and the cursor moves, only after the last page.
  */
 export async function streamAlerts(
   params: StreamParams,
@@ -1023,6 +1025,8 @@ export async function streamAlerts(
   // Ids emitted in this stream, with their time, for dedupe across the
   // overlap.
   const seen = new Map<string, number>()
+  // New items of a poll whose pages are not all in yet.
+  let held: Array<{ item: Alert; payload: Record<string, unknown> }> = []
   // A poll that has more pages: its window, start time and page cursor.
   let pending: {
     query: AlertQuery
@@ -1180,7 +1184,6 @@ export async function streamAlerts(
     const ordered = [...newest.values()].toSorted((a, b) =>
       compareMark(markOf(a), markOf(b)),
     )
-    const ready: Array<{ item: Alert; payload: Record<string, unknown> }> = []
     for (const alert of ordered) {
       if (seen.has(alert.id) || predatesWatch(alert)) {
         continue
@@ -1201,13 +1204,25 @@ export async function streamAlerts(
         continue
       }
       seen.set(alert.id, timeMs(alert, timeField))
-      ready.push({
+      held.push({
         item: alert,
         payload: threatEvent
           ? { item: alert }
           : { alert, ...(patchEvent ? { patches } : {}) },
       })
     }
+    if (batch.next) {
+      pending = { query, pollStart, page: batch.next }
+      await notify('heartbeat', { cursor: cursorOf() })
+      return 'more'
+    }
+    // Deliver only once the poll's last page is in: pages are not in time
+    // order, so a mark taken earlier could skip an older item on a later page
+    // after a resume.
+    const ready = held.toSorted((a, b) =>
+      compareMark(markOf(a.item), markOf(b.item)),
+    )
+    held = []
     const groups =
       ready.length > STORM_THRESHOLD ? [ready] : ready.map(entry => [entry])
     for (const group of groups) {
@@ -1218,18 +1233,15 @@ export async function streamAlerts(
       }
       await deliver(group, pollStart)
     }
-    if (batch.next) {
-      pending = { query, pollStart, page: batch.next }
-      await notify('heartbeat', { cursor: cursorOf() })
-      return 'more'
-    }
     pending = null
     highWater = pollStart
     // A creation time never changes, so an id older than the next window
-    // cannot come back: forget it. A patch event's alert can, when updated
-    // again, so its ids stay for the whole stream.
+    // cannot come back: forget it. The window starts at the whole second, a
+    // second earlier for the threat feed, so keep a margin past it. A patch
+    // event's alert can come back when updated again, so its ids stay for the
+    // whole stream.
     if (!patchEvent) {
-      const floor = Date.parse(highWater) - POLL_OVERLAP_MS
+      const floor = floorSecond(Date.parse(highWater) - POLL_OVERLAP_MS) - 2000
       for (const [id, ms] of seen) {
         if (ms < floor) {
           seen.delete(id)
