@@ -20,7 +20,11 @@ import { readClientSource } from './client-source.mts'
 import type { ClientSource } from './client-source.mts'
 import { isOauthEnabled } from './oauth-config.mts'
 import { registerSkillHandlers } from './skills.mts'
-import { buildToolAuditEvent, normalizeClient } from './tool-audit-event.mts'
+import {
+  buildToolAuditEvent,
+  normalizeClient,
+  normalizeRequestId,
+} from './tool-audit-event.mts'
 import type { ToolAuditClientInput } from './tool-audit-event.mts'
 import type {
   ToolAuditEventV1,
@@ -43,6 +47,7 @@ import { emitToolAuditEvent } from './tool-audit-sink.mts'
 import {
   buildToolCompletionEvent,
   emitToolCompletionEvent,
+  TOOL_COMPLETION_CALL_ID_HEADER,
   TOOL_COMPLETION_TRAFFIC_HEADER,
 } from './tool-completion.mts'
 import type { ToolCompletionCredential } from './tool-completion.mts'
@@ -304,6 +309,7 @@ export function createConfiguredServer(
         thrownError = error
         throw error
       } finally {
+        let completedEvent: ToolAuditEventV1 | undefined
         try {
           const snapshot =
             auditSnapshot ??
@@ -319,7 +325,7 @@ export function createConfiguredServer(
             reportToolAuditFailure('mcp audit event construction failed\n')
           } else {
             const timestamp = new Date().toISOString()
-            const completedEvent: ToolAuditEventV1 =
+            completedEvent =
               outcome === 'invalid' || outcome === 'unknown'
                 ? {
                     ...snapshot,
@@ -354,6 +360,15 @@ export function createConfiguredServer(
         })
         emitToolCompletionEvent(
           buildToolCompletionEvent({
+            audit: {
+              requestId: normalizeRequestId(requestId).value,
+              resources: completedEvent?.resources ?? [],
+              // Without an audit event the resources are unknown, not none.
+              resourcesTruncated: completedEvent?.truncated.resources ?? true,
+            },
+            callIdHeader: requestContext?.requestInfo?.headers.get(
+              TOOL_COMPLETION_CALL_ID_HEADER,
+            ),
             cause: resolveFailureCause(threw, handlerResult),
             client: normalizeClient(auditClient),
             credential: resolveToolCompletionCredential(

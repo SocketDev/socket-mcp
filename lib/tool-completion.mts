@@ -6,9 +6,12 @@
  *   cause, the credential path, the host-assigned traffic class, the client
  *   family, the plugin source and the duration. It never carries arguments,
  *   results, tokens, identity hashes or any other request text, so a host can
- *   turn it straight into metrics. A tool error returned inside a 200 response
- *   is visible here, where the transport cannot see it. Without the channel or
- *   the variable this module sends nothing.
+ *   turn it straight into metrics. The one exception is a request on which the
+ *   host set a valid `x-socket-mcp-call-id`: that message also echoes the call
+ *   id, the JSON-RPC id and the validated resources the audit event records, so
+ *   the host can join it to its own request for an audit log. A tool error
+ *   returned inside a 200 response is visible here, where the transport cannot
+ *   see it. Without the channel or the variable this module sends nothing.
  */
 
 import process from 'node:process'
@@ -16,13 +19,25 @@ import process from 'node:process'
 import { envBool } from './env.mts'
 import type { ClientFamily } from './client-family.mts'
 import type { FailureCause } from './error-reporting.mts'
-import type { ToolAuditClient, ToolAuditOutcome } from './tool-audit-event.mts'
+import type {
+  ToolAuditClient,
+  ToolAuditOutcome,
+  ToolAuditResource,
+} from './tool-audit-event.mts'
 
 export const TOOL_COMPLETION_IPC_ENV = 'SOCKET_MCP_TOOL_COMPLETION_IPC'
 
 // The host sets this request header to `probe` on its own synthetic checks
 // and strips any value a public client sent. Anything else reads as `user`.
 export const TOOL_COMPLETION_TRAFFIC_HEADER = 'x-socket-mcp-traffic'
+
+// The host strips any value a public client sent and sets its own lowercase
+// UUID per request. Any other value counts as absent, so the message stays in
+// its metrics-only shape.
+export const TOOL_COMPLETION_CALL_ID_HEADER = 'x-socket-mcp-call-id'
+
+const CALL_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 
 export const TOOL_COMPLETION_EVENT_TYPE = 'socket-mcp.tool_call.completed'
 
@@ -48,9 +63,25 @@ export interface ToolCompletionEventV1 {
   // A registered tool name, or `other` for a name this server does not serve.
   readonly tool: string
   readonly traffic: ToolCompletionTraffic
+  // The fields below appear only when the request carried a valid call id.
+  readonly callId?: string | undefined
+  // The JSON-RPC id, normalized as the audit event's `requestId` is.
+  readonly requestId?: string | number | undefined
+  // The audit event's validated resources, empty for invalid or unknown calls.
+  readonly resources?: readonly ToolAuditResource[] | undefined
+  readonly resourcesTruncated?: boolean | undefined
+}
+
+// What the audit event recorded for the call, echoed only with a call id.
+export interface ToolCompletionAudit {
+  readonly requestId: string | number | undefined
+  readonly resources: readonly ToolAuditResource[]
+  readonly resourcesTruncated: boolean
 }
 
 export interface ToolCompletionInput {
+  readonly audit?: ToolCompletionAudit | undefined
+  readonly callIdHeader?: string | null | undefined
   // The normalized client of the request (`normalizeClient`), when it has one.
   readonly client?: ToolAuditClient | undefined
   readonly cause: FailureCause | undefined
@@ -65,6 +96,8 @@ export interface ToolCompletionInput {
 export function buildToolCompletionEvent(
   input: ToolCompletionInput,
 ): ToolCompletionEventV1 {
+  const callId = parseToolCompletionCallId(input.callIdHeader)
+  const audit = input.audit
   return {
     type: TOOL_COMPLETION_EVENT_TYPE,
     version: 1,
@@ -79,7 +112,25 @@ export function buildToolCompletionEvent(
     tool: input.registered ? input.tool : 'other',
     traffic:
       input.trafficHeader?.trim().toLowerCase() === 'probe' ? 'probe' : 'user',
+    ...(callId === undefined
+      ? {}
+      : {
+          callId,
+          ...(audit?.requestId === undefined
+            ? {}
+            : { requestId: audit.requestId }),
+          resources: audit?.resources ?? [],
+          resourcesTruncated: audit?.resourcesTruncated ?? true,
+        }),
   }
+}
+
+function parseToolCompletionCallId(
+  header: string | null | undefined,
+): string | undefined {
+  return typeof header === 'string' && CALL_ID_RE.test(header)
+    ? header
+    : undefined
 }
 
 export function isToolCompletionChannelEnabled(): boolean {

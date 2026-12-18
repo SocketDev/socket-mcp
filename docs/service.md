@@ -264,7 +264,41 @@ A hosting process can count tool outcomes without parsing responses. When the se
 }
 ```
 
-`tool` is a registered tool name or `other`. `outcome` is `success`, `failure`, `denied`, `invalid` or `unknown`, so a tool error returned inside an HTTP 200 is visible. `cause` is `none` or the failure cause error reporting uses. `credential` is `api_key`, `oauth`, `operator` (stdio) or `none`. `traffic` is `probe` only when the request carried `X-Socket-MCP-Traffic: probe`, which a host must strip from public requests and set only for its own synthetic checks; any other value reads as `user`. `family` is the client's family from the same fixed list as the audit event's `client.family` (`claude-code`, `claude-ai`, `cursor` and so on, `other`, or `unknown` when the request named no client), so one classifier serves both. `source` is the plugin the request says it came through, from that same list, or `none` when it carried no marker. Both are bounded, so they are safe as metrics labels; neither is a security signal. The message never carries arguments, results, tokens or identity hashes. Without the channel or the variable nothing is sent, and a failed send never affects the call.
+`tool` is a registered tool name or `other`. `outcome` is `success`, `failure`, `denied`, `invalid` or `unknown`, so a tool error returned inside an HTTP 200 is visible. `cause` is `none` or the failure cause error reporting uses. `credential` is `api_key`, `oauth`, `operator` (stdio) or `none`. `traffic` is `probe` only when the request carried `X-Socket-MCP-Traffic: probe`, which a host must strip from public requests and set only for its own synthetic checks; any other value reads as `user`. `family` is the client's family from the same fixed list as the audit event's `client.family` (`claude-code`, `claude-ai`, `cursor` and so on, `other`, or `unknown` when the request named no client), so one classifier serves both. `source` is the plugin the request says it came through, from that same list, or `none` when it carried no marker. Both are bounded, so they are safe as metrics labels; neither is a security signal. Without a call id (below), the message never carries arguments, results, tokens or identity hashes. Without the channel or the variable nothing is sent, and a failed send never affects the call.
+
+#### Call ids for audit logging
+
+A host that writes its own audit record per tool call can join the message to the HTTP request that caused it. The host strips any `X-Socket-MCP-Call-Id` header a public client sent and sets its own on each forwarded request: a lowercase UUID such as `3f2b8c1e-9d4a-4e6b-8f1c-2a7d5e9b0c13`. Any other value, including an uppercase or braced UUID, counts as absent. With a valid call id, the message gains four fields and keeps `version: 1`:
+
+```json
+{
+  "type": "socket-mcp.tool_call.completed",
+  "version": 1,
+  "tool": "depscore",
+  "outcome": "success",
+  "cause": "none",
+  "credential": "oauth",
+  "traffic": "user",
+  "family": "claude-code",
+  "source": "none",
+  "durationMs": 412,
+  "callId": "3f2b8c1e-9d4a-4e6b-8f1c-2a7d5e9b0c13",
+  "requestId": 7,
+  "resources": [
+    {
+      "kind": "package",
+      "ecosystem": "npm",
+      "name": "lodash",
+      "version": "4.17.21"
+    }
+  ],
+  "resourcesTruncated": false
+}
+```
+
+`callId` is the header value. `requestId` is the JSON-RPC `id`, normalized as the audit event's `requestId` is: a number, or a string of at most 128 UTF-8 bytes; it is absent when the request had none or its id was longer. `resources` and `resourcesTruncated` repeat the audit event's `resources` and `truncated.resources`: the organizations, packages and files the validated arguments name, empty for a call whose input failed validation or that named an unknown tool. When the audit record could not be built, `resources` is empty and `resourcesTruncated` is `true`. `resources` holds values taken from the arguments (org slugs, package coordinates, file hashes) but never the raw arguments, results, tokens or identity hashes. A request without a valid call id gets the message without these four fields, exactly as before.
+
+The call id comes from the HTTP request, so every call in one request shares it. Requests on the 2026-07-28 protocol cannot batch: the server answers a JSON-RPC batch with `400` before any tool runs. Earlier protocol revisions on the stateless path still dispatch each element of a batch, and each element's message carries the same `callId` with its own `requestId`; a host that needs one call per id should refuse batched `tools/call` requests itself.
 
 When the OAuth child rejects an active token for a missing or mismatched audience, the same channel carries a version-1 `socket-mcp.oauth.resource_rejected` event. Its `reason` is `missing_audience` or `resource_mismatch`. The event omits the audience and credential.
 
