@@ -311,6 +311,10 @@
       "name": "apply-socket-patch",
       "mimeType": "text/markdown"
     },
+    "skill://socket/socket-firewall/SKILL.md": {
+      "name": "socket-firewall",
+      "mimeType": "text/markdown"
+    },
     "skill://socket/watch-socket-alerts/SKILL.md": {
       "name": "watch-socket-alerts",
       "mimeType": "text/markdown"
