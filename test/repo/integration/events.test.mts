@@ -13,6 +13,7 @@ import {
   EVENTS_EXTENSION,
   MAX_PAGES,
   PATCH_AVAILABLE_EVENT,
+  socketThreatSource,
   STORM_LIST_MAX,
   STORM_THRESHOLD,
   streamAlerts,
@@ -1380,4 +1381,19 @@ test('a patch resume replays the overlap, so a patch that landed late still fire
     ],
   )
   expect(eventIds(notes)).toEqual(['o:late', 'o:delivered'])
+})
+
+test('a threat feed that repeats its page cursor fails the poll instead of looping', async () => {
+  nock(API)
+    .get('/v0/orgs/o/threat-feed')
+    .query(true)
+    .reply(200, { results: [], endCursor: 'same' })
+  await expect(
+    socketThreatSource(
+      { org_slug: 'o', createdSince: new Date().toISOString() },
+      'tok',
+      '',
+      { cursor: 'same' },
+    ),
+  ).rejects.toThrow('repeated its page cursor')
 })

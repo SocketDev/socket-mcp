@@ -575,6 +575,11 @@ export const socketAlertSource: AlertSource = async (
     if (typeof next !== 'string' || !next) {
       return { alerts }
     }
+    // A repeated cursor would fetch the same page forever and never deliver
+    // the held events: fail the poll, so the stream reports it and retries.
+    if (next === cursor) {
+      throw new Error('The Socket Alerts API repeated its page cursor.')
+    }
     cursor = next
   }
   logger.info(
@@ -628,6 +633,9 @@ export const socketThreatSource: AlertSource = async (
     const next = record['endCursor'] ?? record['nextPageCursor']
     if (typeof next !== 'string' || !next) {
       return { alerts: items }
+    }
+    if (next === cursor) {
+      throw new Error('The Socket threat feed API repeated its page cursor.')
     }
     cursor = next
   }
