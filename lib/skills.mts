@@ -279,7 +279,8 @@ const ORG_ALERTS_BODY = `# Respond to organization alerts
    - \`artifact_type\` (ecosystem), \`artifact_name\` (package), \`alert_type\`.
 
    Results are paginated: pass the response's \`endCursor\` as \`cursor\` for
-   the next page.
+   the next page, even if this page has no alerts. Stop when there is no
+   \`endCursor\`.
 3. Group the alerts by package and by repo, and lead with supply-chain risk
    (malware, typosquats) before vulnerabilities.
 4. For a suspected malicious package, call \`threat_feed\` with \`org_slug\`,
