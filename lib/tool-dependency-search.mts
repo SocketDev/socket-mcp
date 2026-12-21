@@ -102,7 +102,7 @@ export function defineDependencySearchTool(): ValidatedToolSpec {
         }
         return {
           __proto__: null,
-          content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+          content: [{ type: 'text', text: JSON.stringify(data) }],
         }
       } catch (e) {
         const errorMsg = `Error searching dependencies: ${errorMessage(e)}`
