@@ -34,9 +34,11 @@ let cacheBytes = 0
 
 export function blobWeight(blob: BlobResult): number {
   // Weight by UTF-8 byte length (not UTF-16 .length) so the byte cap is
-  // honored for multibyte content, plus a fixed overhead so binary entries
-  // (empty text) still occupy a slot.
-  return Buffer.byteLength(blob.text, 'utf8') + 512
+  // honored for multibyte content, plus the kept bytes of a binary entry and
+  // a fixed overhead so every entry occupies a slot.
+  return (
+    Buffer.byteLength(blob.text, 'utf8') + (blob.data?.byteLength ?? 0) + 512
+  )
 }
 
 export function evict(): void {

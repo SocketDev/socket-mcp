@@ -8,7 +8,10 @@ import {
   classifyToolOutcome,
 } from '../../../lib/tool-outcome.mts'
 import { defineScanSummaryTool } from '../../../lib/tool-scan-summary.mts'
-import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
+import type {
+  ToolCallResult,
+  ToolHandlerExtra,
+} from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
 const withToken: ToolHandlerExtra = { accessToken: 'tok' }
@@ -74,8 +77,8 @@ function run(args: Record<string, unknown>) {
   return defineScanSummaryTool().handler(args, withToken)
 }
 
-function parse(result: { content: Array<{ text: string }> }): unknown {
-  return JSON.parse(result.content[0]!.text)
+function parse(result: ToolCallResult): unknown {
+  return JSON.parse(result.content[0]!.text!)
 }
 
 beforeEach(() => {
@@ -272,7 +275,9 @@ describe('scan_summary tool handler', () => {
     async (extra, message) => {
       const result = await run({ org_slug: 'my-org', ...extra })
       expect(result.isError).toBe(true)
-      expect(result.content[0]!.text).toBe(`Invalid tool arguments: ${message}`)
+      expect(result.content[0]!.text!).toBe(
+        `Invalid tool arguments: ${message}`,
+      )
       expect(classifyToolOutcome(result)).toBe('invalid')
     },
   )
@@ -286,7 +291,7 @@ describe('scan_summary tool handler', () => {
       .reply(200, '{"name":"secret-internal-pkg", trunc\n')
 
     const result = await run({ org_slug: 'my-org', full_scan_id: 'scan-1' })
-    expect(result.content[0]!.text).not.toContain('secret-internal-pkg')
+    expect(result.content[0]!.text!).not.toContain('secret-internal-pkg')
     expect(parse(result)).toMatchObject({
       alert_counts: null,
       alert_counts_unavailable: 'scan result has a malformed line',
@@ -335,7 +340,7 @@ describe('scan_summary tool handler', () => {
 
     const result = await run({ org_slug: 'my-org' })
     expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(
+    expect(result.content[0]!.text!).toMatch(
       /^Error summarizing scans for my-org: repositories endpoint 403: .*This tool needs the `repo:list` and `full-scans:list` scopes on your Socket token; use a token or sign-in that grants them\.$/su,
     )
     expect(classifyToolOutcome(result)).toBe('denied')
@@ -352,7 +357,7 @@ describe('scan_summary tool handler', () => {
 
     const result = await run({ org_slug: 'my-org', full_scan_id: 'scan-1' })
     expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toBe(
+    expect(result.content[0]!.text!).toBe(
       'Error summarizing scans for my-org: full-scan metadata endpoint 502: bad gateway',
     )
     expect(classifyToolFailure(result)).toMatchObject({

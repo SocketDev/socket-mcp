@@ -45,10 +45,174 @@
             "description": "Comma-separated repo slugs",
             "type": "string"
           },
+          "repo_full_name": {
+            "description": "Comma-separated repo full names, e.g. \"my-org/web\"",
+            "type": "string"
+          },
+          "repo_labels": {
+            "description": "Comma-separated repo labels",
+            "type": "string"
+          },
+          "branch": {
+            "description": "Comma-separated branch names",
+            "type": "string"
+          },
+          "kev": {
+            "description": "true: only alerts whose CVE is in the Known Exploited Vulnerabilities catalog; false: only alerts without that flag, including alerts with no CVE",
+            "type": "boolean"
+          },
+          "epss": {
+            "description": "Comma-separated EPSS (exploit likelihood) levels: subset of low,medium,high,critical",
+            "type": "string"
+          },
+          "priority": {
+            "description": "Comma-separated Socket alert priorities: subset of low,medium,high,critical",
+            "type": "string"
+          },
+          "reachability": {
+            "description": "Comma-separated CVE reachability results: subset of reachable,maybe_reachable,direct_dependency,unreachable,undeterminable_reachability,missing_support,pending,error,unknown",
+            "type": "string"
+          },
+          "reachability_analysis": {
+            "description": "Comma-separated reachability analysis types: subset of full-scan,precomputed",
+            "type": "string"
+          },
+          "fix_type": {
+            "description": "Comma-separated fix types: subset of upgrade,cve,patch,remove",
+            "type": "string"
+          },
+          "patch_status": {
+            "description": "Comma-separated Socket patch statuses: subset of patch_unavailable,patch_available,patch_applied",
+            "type": "string"
+          },
+          "direct_dependency": {
+            "description": "true: only direct dependencies; false: only transitive ones",
+            "type": "boolean"
+          },
+          "dev_dependency": {
+            "description": "true: only development dependencies; false: only production ones",
+            "type": "boolean"
+          },
+          "dead_dependency": {
+            "description": "true: only dead (unused) dependencies; false: only live ones",
+            "type": "boolean"
+          },
+          "cve_id": {
+            "description": "Comma-separated CVE IDs, e.g. \"CVE-2021-44228\"",
+            "type": "string"
+          },
+          "cwe_id": {
+            "description": "Comma-separated CWE IDs, e.g. \"CWE-79\"",
+            "type": "string"
+          },
+          "action": {
+            "description": "Comma-separated policy actions: subset of error,warn,monitor,ignore",
+            "type": "string"
+          },
+          "policy_rule": {
+            "description": "Comma-separated policy rules as \"<policy id>:<rule id>\"",
+            "type": "string"
+          },
+          "created_at": {
+            "additionalProperties": false,
+            "description": "Range on when the alert was created. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}",
+            "type": "object",
+            "properties": {
+              "eq": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created equal to",
+                "type": "string"
+              },
+              "lt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created before",
+                "type": "string"
+              },
+              "lte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created on or before",
+                "type": "string"
+              },
+              "gt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created after",
+                "type": "string"
+              },
+              "gte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Created on or after",
+                "type": "string"
+              }
+            }
+          },
+          "updated_at": {
+            "additionalProperties": false,
+            "description": "Range on when the alert was updated. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}",
+            "type": "object",
+            "properties": {
+              "eq": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated equal to",
+                "type": "string"
+              },
+              "lt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated before",
+                "type": "string"
+              },
+              "lte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated on or before",
+                "type": "string"
+              },
+              "gt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated after",
+                "type": "string"
+              },
+              "gte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Updated on or after",
+                "type": "string"
+              }
+            }
+          },
+          "cleared_at": {
+            "additionalProperties": false,
+            "description": "Range on when the alert was cleared. Each bound is a UTC time as \"YYYY-MM-DD HH:MM:SS\" or \"YYYY-MM-DD\", e.g. {\"gte\": \"2026-01-01 00:00:00\"}. Pair it with status \"cleared\": without a status the API returns open alerts only",
+            "type": "object",
+            "properties": {
+              "eq": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared equal to",
+                "type": "string"
+              },
+              "lt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared before",
+                "type": "string"
+              },
+              "lte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared on or before",
+                "type": "string"
+              },
+              "gt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared after",
+                "type": "string"
+              },
+              "gte": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2}:\\d{2})?$",
+                "description": "Cleared on or after",
+                "type": "string"
+              }
+            }
+          },
           "per_page": {
             "minimum": 1,
-            "maximum": 5000,
-            "description": "Results per page (default 100, max 5000)",
+            "maximum": 100,
+            "description": "Results per page (default and max 100)",
             "type": "integer"
           },
           "cursor": {
@@ -57,6 +221,41 @@
           }
         },
         "required": ["org_slug"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    "dependency_search": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purls": {
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Package URLs to look for, each starting with `pkg:`, e.g. [\"pkg:npm/lodash@4.17.21\", \"pkg:pypi/requests\"]. Leave the version off to match every version. The response lists unparseable entries under `purlFilters.invalid`.",
+            "type": "array",
+            "items": {
+              "pattern": "^\\s*[Pp][Kk][Gg]:",
+              "type": "string"
+            }
+          },
+          "limit": {
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Packages per page (default 50, max 100). A package used in several repositories returns one row per repository, so a page can hold more rows than this.",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "description": "Packages to skip, for paging (default 0). While `end` is false, call again with `offset` raised by the `limit` in the response.",
+            "type": "integer"
+          }
+        },
+        "required": ["purls"],
         "additionalProperties": false
       },
       "annotations": {
@@ -97,6 +296,40 @@
           "platform": {
             "description": "Optional OS-architecture hint (e.g., 'linux-x64', 'darwin-arm64', 'win32-x64'). Used to select the most relevant artifact when a package has platform-specific builds.",
             "type": "string"
+          },
+          "org_slug": {
+            "minLength": 1,
+            "description": "Organization slug (use the `organizations` tool to discover it). Scores packages under that organization's security policy. When omitted, the token's only organization is used; with several, pass org_slug to choose one.",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "description": "Repository label slug whose security policy to apply, e.g. 'production'. Only one label is supported. Needs an organization: pass org_slug unless the token has a single organization.",
+            "type": "string"
+          },
+          "actions": {
+            "description": "Only return alerts whose security policy action is one of these, e.g. ['error', 'warn'] for alerts that block or warn.",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "error",
+                  "type": "string"
+                },
+                {
+                  "const": "warn",
+                  "type": "string"
+                },
+                {
+                  "const": "monitor",
+                  "type": "string"
+                },
+                {
+                  "const": "ignore",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         "required": ["packages"],
@@ -154,6 +387,136 @@
         "readOnlyHint": true,
         "destructiveHint": false,
         "openWorldHint": false
+      }
+    },
+    "fix_suggestions": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "minLength": 1,
+            "description": "Organization slug, e.g. \"my-org\" (use the `organizations` tool to discover this)",
+            "type": "string"
+          },
+          "repo_slug": {
+            "pattern": "\\S",
+            "description": "Repository to fix, e.g. \"my-repo\" or \"my-github-org/my-repo\". Uses the latest scan on the default branch. The usual target.",
+            "type": "string"
+          },
+          "full_scan_id": {
+            "pattern": "\\S",
+            "description": "ID of the full scan to fix, instead of repo_slug.",
+            "type": "string"
+          },
+          "tar_hash": {
+            "pattern": "\\S",
+            "description": "Hash of a manifest tarball uploaded to Socket, instead of repo_slug.",
+            "type": "string"
+          },
+          "vulnerability_ids": {
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "GHSA or CVE IDs to fix, e.g. [\"GHSA-xxxx-xxxx-xxxx\", \"CVE-2024-12345\"], or [\"*\"] for every vulnerability. Required when starting a computation.",
+            "type": "array",
+            "items": {
+              "pattern": "^(?:GHSA(?:-[0-9A-Za-z]{4}){3}|CVE-\\d{4}-\\d{4,}|\\*)$",
+              "type": "string"
+            }
+          },
+          "allow_major_updates": {
+            "description": "Allow fixes that need a major version upgrade (default false).",
+            "type": "boolean"
+          },
+          "minimum_release_age": {
+            "pattern": "^\\d{1,12}[smhdw]$",
+            "description": "Only suggest versions released at least this long ago: a number and s, m, h, d or w, e.g. \"1h\", \"2d\", \"1w\".",
+            "type": "string"
+          },
+          "include_details": {
+            "description": "Include advisory details for each vulnerability.",
+            "type": "boolean"
+          },
+          "include_responsible_direct_dependencies": {
+            "description": "Include the direct dependencies that pull in each vulnerable package and the versions that fix them.",
+            "type": "boolean"
+          },
+          "computation_id": {
+            "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+            "description": "Resume a computation an earlier call returned. Pass only org_slug, computation_id and optionally wait_seconds. Resuming costs no quota.",
+            "type": "string"
+          },
+          "wait_seconds": {
+            "minimum": 0,
+            "maximum": 25,
+            "description": "Seconds to wait for the result before returning the computation id (default 20, max 25).",
+            "type": "integer"
+          }
+        },
+        "required": ["org_slug"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    "license_check": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purls": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "description": "Package URLs to check, e.g. [\"pkg:npm/lodash@4.17.21\", \"pkg:pypi/requests@2.32.3\"]. Pass every package in one call.",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "allow": {
+            "description": "Licenses to allow: SPDX IDs (e.g. \"MIT\"), license classes (e.g. \"permissive\", \"copyleft\", \"weak copyleft\", \"public domain\"), or PURLs with globs (e.g. \"pkg:npm/lodash?version_glob=4.*\")",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "warn": {
+            "description": "Licenses to warn on: SPDX IDs (e.g. \"MIT\"), license classes (e.g. \"permissive\", \"copyleft\", \"weak copyleft\", \"public domain\"), or PURLs with globs (e.g. \"pkg:npm/lodash?version_glob=4.*\"). License data found in neither `allow` nor `warn` is a violation.",
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "org_slug": {
+            "minLength": 1,
+            "description": "Start from this organization's license policy (use the `organizations` tool to discover it). `allow` and `warn` add to the org's lists.",
+            "type": "string"
+          },
+          "toplevel_only": {
+            "description": "Only check top-level license data: registry metadata, LICENSE files, and the manifest files nearest the package root",
+            "type": "boolean"
+          },
+          "apply_to_unidentified": {
+            "description": "Also report license data Socket found but could not identify as a known license",
+            "type": "boolean"
+          },
+          "resolve_licenses": {
+            "description": "Look up the name and license classes of each license in the findings (1 extra quota unit)",
+            "type": "boolean"
+          }
+        },
+        "required": ["purls"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": true
       }
     },
     "organizations": {
@@ -341,7 +704,7 @@
             "type": "string"
           },
           "filter": {
-            "description": "Threat category filter (default `mal`). Common values: `mal` (malware), `vuln`, `typ` (typosquat), `obf` (obfuscated), `mjo`, `kes`, `spy`, `ano`, `ucf`, `ptp`, `ual`",
+            "description": "Threat category filter (default `mal`). Supported values: `mal` (malware, including possible malware), `vuln` (vulnerability), `typo` (typosquat, including possible typosquat), `anom` (anomaly), `spy` (telemetry), `obf` (obfuscated code), `dual` (dual-use tool), `joke` (protestware or joke package), `tp` (all confirmed true positives), `fp` (false positive), `u` (unreviewed), `c` (classified)",
             "type": "string"
           },
           "ecosystem": {
@@ -417,6 +780,131 @@
         "destructiveHint": false,
         "openWorldHint": true
       }
+    }
+  },
+  "prompts": {
+    "audit-package": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        {
+          "name": "version",
+          "required": false
+        }
+      ]
+    },
+    "check-dependencies": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "manifest",
+          "required": true
+        }
+      ]
+    },
+    "compare-packages": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "packages",
+          "required": true
+        }
+      ]
+    },
+    "investigate-file": {
+      "arguments": [
+        {
+          "name": "ecosystem",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        {
+          "name": "version",
+          "required": true
+        },
+        {
+          "name": "pattern",
+          "required": false
+        }
+      ]
+    },
+    "threat-briefing": {
+      "arguments": [
+        {
+          "name": "ecosystems",
+          "required": false
+        },
+        {
+          "name": "since",
+          "required": false
+        }
+      ]
+    },
+    "triage-alerts": {
+      "arguments": [
+        {
+          "name": "org",
+          "required": false
+        },
+        {
+          "name": "severity",
+          "required": false
+        }
+      ]
+    }
+  },
+  "resources": {
+    "skill://socket/apply-socket-patch/SKILL.md": {
+      "name": "apply-socket-patch",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/dependency-triage/SKILL.md": {
+      "name": "dependency-triage",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/org-alert-response/SKILL.md": {
+      "name": "org-alert-response",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/package-audit/SKILL.md": {
+      "name": "package-audit",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/socket-firewall/SKILL.md": {
+      "name": "socket-firewall",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/watch-socket-alerts/SKILL.md": {
+      "name": "watch-socket-alerts",
+      "mimeType": "text/markdown"
+    }
+  },
+  "resourceTemplates": {
+    "package-file": {
+      "uriTemplate": "socket://package/{ecosystem}/{name}@{version}/files/{path}"
+    },
+    "package-files": {
+      "uriTemplate": "socket://package/{ecosystem}/{name}@{version}/files",
+      "mimeType": "application/json"
+    },
+    "package-report": {
+      "uriTemplate": "socket://package/{ecosystem}/{name}@{version}",
+      "mimeType": "text/plain"
     }
   }
 }

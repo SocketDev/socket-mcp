@@ -232,7 +232,9 @@ export function extractToolAuditResources(
       tool === 'alerts' ||
       tool === 'threat_feed' ||
       tool === 'scan_summary' ||
-      tool === 'diff_scan'
+      tool === 'diff_scan' ||
+      tool === 'license_check' ||
+      tool === 'fix_suggestions'
     ) {
       extractOrganization(argumentsValue, accumulator)
     } else if (tool === 'depscore') {

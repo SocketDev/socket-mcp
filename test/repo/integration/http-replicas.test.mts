@@ -114,7 +114,10 @@ function mockDepscoreUpstream(token: string): nock.Scope {
     )
 }
 
-const RESOURCE_SCOPES = 'packages:list alerts:list threat-feed:list'
+const RESOURCE_SCOPES =
+  'packages:list alerts:list threat-feed:list dependencies:list'
+// What a sign-in granted before dependencies:list was advertised.
+const LEGACY_SCOPES = 'packages:list alerts:list threat-feed:list'
 
 function stubOAuthEnv(): void {
   vi.stubEnv('SOCKET_OAUTH_REQUIRED_SCOPES', RESOURCE_SCOPES)
@@ -167,7 +170,13 @@ describe('serving across replicas without session affinity', () => {
     expect(parseSseData(call.text())).toMatchObject({
       id: 2,
       result: {
-        content: [{ type: 'text', text: expect.stringContaining('express') }],
+        content: [
+          { type: 'text', text: expect.stringContaining('express') },
+          {
+            type: 'resource_link',
+            uri: 'socket://package/npm/express@4.18.2',
+          },
+        ],
       },
     })
     expect(upstream.isDone()).toBe(true)
@@ -279,7 +288,13 @@ describe('the OAuth resource-server flow across replicas', () => {
     expect(parseSseData(call.text())).toMatchObject({
       id: 2,
       result: {
-        content: [{ type: 'text', text: expect.stringContaining('express') }],
+        content: [
+          { type: 'text', text: expect.stringContaining('express') },
+          {
+            type: 'resource_link',
+            uri: 'socket://package/npm/express@4.18.2',
+          },
+        ],
       },
     })
     expect(introspection.isDone()).toBe(true)
@@ -290,6 +305,7 @@ describe('the OAuth resource-server flow across replicas', () => {
 describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
   const NARROW_TOKEN = 'threat-feed-only-token'
   const FULL_TOKEN = 'all-scopes-token'
+  const LEGACY_TOKEN = 'legacy-scopes-token'
 
   function toolCallBody(id: number, name: string, args: object) {
     return {
@@ -305,8 +321,9 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
   }
 
   // Start an OAuth-enabled replica whose issuer answers introspection by
-  // token: the narrow token holds only threat-feed:list, the full token holds
-  // all three resource scopes, and anything else is inactive.
+  // token: the narrow token holds only threat-feed:list, the legacy token the
+  // three scopes granted before dependencies:list, the full token every
+  // resource scope, and anything else is inactive.
   async function startOAuthReplica(): Promise<Replica> {
     stubOAuthEnv()
     vi.resetModules()
@@ -324,7 +341,9 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
             ? 'threat-feed:list'
             : token === FULL_TOKEN
               ? RESOURCE_SCOPES
-              : undefined
+              : token === LEGACY_TOKEN
+                ? LEGACY_SCOPES
+                : undefined
         if (token === 'expired-token') {
           return [
             200,
@@ -373,7 +392,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
       result: { tools: Array<{ name: string }> }
     }
     expect(listed.result.tools.map(tool => tool.name)).toContain('alerts')
-    expect(listed.result.tools).toHaveLength(9)
+    expect(listed.result.tools).toHaveLength(12)
   })
 
   test('a threat-feed:list token runs threat_feed over SSE', async () => {
@@ -413,7 +432,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     )
     expect(call.status).toBe(403)
     expect(call.headers['www-authenticate']).toBe(
-      challengeFor(replica, 'alerts:list', 'alerts:list'),
+      challengeFor(replica, 'alerts:list', 'alerts:list threat-feed:list'),
     )
     expect(call.json()).toEqual({
       error: 'insufficient_scope',
@@ -430,8 +449,61 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     })
     expect(call.status).toBe(403)
     expect(call.headers['www-authenticate']).toBe(
-      challengeFor(replica, 'packages:list', 'packages:list'),
+      challengeFor(replica, 'packages:list', 'packages:list threat-feed:list'),
     )
+  })
+
+  test('a token from before dependencies:list is challenged only for dependency_search', async () => {
+    const replica = await startOAuthReplica()
+    const auth = { authorization: `Bearer ${LEGACY_TOKEN}` }
+    const upstream = nock('https://api.socket.dev')
+      .get('/v0/orgs/my-org/threat-feed')
+      .query(true)
+      .reply(200, { results: [] })
+
+    const search = await post(
+      replica,
+      toolCallBody(9, 'dependency_search', { purls: ['pkg:npm/lodash'] }),
+      auth,
+    )
+    expect(search.status).toBe(403)
+    expect(search.headers['www-authenticate']).toBe(
+      challengeFor(replica, 'dependencies:list', RESOURCE_SCOPES),
+    )
+
+    const feed = await post(
+      replica,
+      toolCallBody(10, 'threat_feed', { org_slug: 'my-org' }),
+      auth,
+    )
+    expect(feed.status).toBe(200)
+    expect(upstream.isDone()).toBe(true)
+  })
+
+  test('a token with dependencies:list runs dependency_search', async () => {
+    const replica = await startOAuthReplica()
+    const upstream = nock('https://api.socket.dev')
+      .matchHeader('authorization', `Bearer ${FULL_TOKEN}`)
+      .post('/v0/dependencies/search', { purls: ['pkg:npm/lodash'] })
+      .reply(200, {
+        end: true,
+        purlFilters: { valid: ['pkg:npm/lodash'], invalid: [] },
+        rows: [{ repository: 'acme/web' }],
+      })
+
+    const call = await post(
+      replica,
+      toolCallBody(11, 'dependency_search', { purls: ['pkg:npm/lodash'] }),
+      { authorization: `Bearer ${FULL_TOKEN}` },
+    )
+    expect(call.status).toBe(200)
+    expect(parseSseData(call.text())).toMatchObject({
+      id: 11,
+      result: {
+        content: [{ type: 'text', text: expect.stringContaining('acme/web') }],
+      },
+    })
+    expect(upstream.isDone()).toBe(true)
   })
 
   test('a batch is challenged for every scope its calls need', async () => {
@@ -451,7 +523,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
     )
   })
 
-  test('a token with all three scopes runs alerts as before', async () => {
+  test('a token with every resource scope runs alerts as before', async () => {
     const replica = await startOAuthReplica()
     const upstream = nock('https://api.socket.dev')
       .matchHeader('authorization', `Bearer ${FULL_TOKEN}`)

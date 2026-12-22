@@ -48,7 +48,7 @@ describe('toToolListEntry', () => {
 })
 
 describe('the shipped tool set', () => {
-  test('every tool declares read-only, non-destructive, and its world scope', () => {
+  test('every tool declares its read-only, non-destructive, idempotent and world hints', () => {
     const entries = buildToolSpecs().map(toToolListEntry)
     const openWorldByName = Object.fromEntries(
       entries.map(entry => [entry.name, entry.annotations?.openWorldHint]),
@@ -60,6 +60,9 @@ describe('the shipped tool set', () => {
       threat_feed: true,
       scan_summary: false,
       diff_scan: false,
+      dependency_search: false,
+      license_check: true,
+      fix_suggestions: false,
       package_files: true,
       package_file_contents: true,
       package_file_grep: true,
@@ -71,12 +74,26 @@ describe('the shipped tool set', () => {
       'threat_feed',
       'scan_summary',
       'diff_scan',
+      'dependency_search',
+      'license_check',
+      'fix_suggestions',
       'package_files',
       'package_file_contents',
       'package_file_grep',
     ])
     for (let i = 0, { length } = entries; i < length; i += 1) {
       const entry = entries[i]!
+      if (entry.name === 'fix_suggestions') {
+        // Starting a computation creates server-side state and spends quota,
+        // so it is not read-only, but it never changes the project.
+        expect(entry.annotations).toEqual({
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        })
+        continue
+      }
       expect(entry.annotations).toEqual({
         readOnlyHint: true,
         destructiveHint: false,

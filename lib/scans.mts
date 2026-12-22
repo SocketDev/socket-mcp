@@ -7,7 +7,9 @@
  *   `full-scan-alerts.mts`, which needs raw HTTP.
  */
 
-import { ResponseError, SocketSdk } from '@socketsecurity/sdk'
+import type { SocketSdk } from '@socketsecurity/sdk'
+
+import { createToolSdk, unwrapSdkServerError } from './socket-sdk.mts'
 
 import { UpstreamHttpError } from './tool-outcome.mts'
 
@@ -160,18 +162,6 @@ export async function fetchRepositoryList(
   }
 }
 
-function createSdk(config: ScanApiConfig): SocketSdk {
-  return new SocketSdk(config.authToken, {
-    authScheme: 'bearer',
-    // The SDK's base URL carries the `/v0/` segment; ours is the bare origin.
-    baseUrl: `${config.baseUrl.replace(/\/$/u, '')}/v0/`,
-    // One attempt: the agent decides whether to retry.
-    retries: 0,
-    ...(config.userAgent ? { userAgent: config.userAgent } : {}),
-    ...(config.signal ? { signal: config.signal } : {}),
-  })
-}
-
 // Run one SDK call and unwrap its result. The SDK returns a 4xx as a failed
 // result and throws a 5xx with the response on the error's cause.
 function callSdk<Data>(
@@ -186,9 +176,9 @@ function callSdk<Data>(
   return async config => {
     let result
     try {
-      result = await call(createSdk(config))
+      result = await call(createToolSdk(config))
     } catch (e) {
-      throw toUpstreamError(e, label)
+      throw unwrapSdkServerError(e, label)
     }
     if (!result.success) {
       // Below 400: the SDK could not parse a 2xx body; not an HTTP refusal.
@@ -222,12 +212,12 @@ async function getJson(
 ): Promise<{ status: number; data: unknown }> {
   let result
   try {
-    result = await createSdk(config).getApi<unknown>(path, {
+    result = await createToolSdk(config).getApi<unknown>(path, {
       responseType: 'json',
       throws: false,
     })
   } catch (e) {
-    throw toUpstreamError(e, label)
+    throw unwrapSdkServerError(e, label)
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with `throws: false` getApi always returns its result envelope.
   const envelope = result as {
@@ -269,16 +259,4 @@ function stringValues(
   return Object.fromEntries(
     Object.entries(query).map(([key, value]) => [key, String(value)]),
   )
-}
-
-// The SDK throws a 5xx with the response on the cause; keep its status.
-function toUpstreamError(e: unknown, label: string): unknown {
-  if (e instanceof Error && e.cause instanceof ResponseError) {
-    const { response } = e.cause
-    return new UpstreamHttpError(
-      response.status,
-      `${label} ${response.status}: ${response.text()}`,
-    )
-  }
-  return e
 }

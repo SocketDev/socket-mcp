@@ -9,7 +9,10 @@ import {
   classifyToolFailure,
   classifyToolOutcome,
 } from '../../../lib/tool-outcome.mts'
-import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
+import type {
+  ToolCallResult,
+  ToolHandlerExtra,
+} from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
 const withToken: ToolHandlerExtra = { accessToken: 'tok' }
@@ -23,8 +26,8 @@ function run(args: Record<string, unknown>) {
   return defineDiffScanTool().handler(args, withToken)
 }
 
-function parse(result: { content: Array<{ text: string }> }): unknown {
-  return JSON.parse(result.content[0]!.text)
+function parse(result: ToolCallResult): unknown {
+  return JSON.parse(result.content[0]!.text!)
 }
 
 function artifact(name: string, alerts: unknown[] = []) {
@@ -239,7 +242,7 @@ describe('diff_scan tool handler', () => {
       diff_scan_id: 'diff-1',
       cursor: 'next',
     })
-    expect(result.content[0]!.text).toBe(
+    expect(result.content[0]!.text!).toBe(
       'Invalid tool arguments: diff_scan_id reads one diff scan; drop cursor.',
     )
     expect(classifyToolOutcome(result)).toBe('invalid')
@@ -253,7 +256,7 @@ describe('diff_scan tool handler', () => {
 
     const result = await run({ org_slug: 'my-org', diff_scan_id: 'diff-1' })
     expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toMatch(
+    expect(result.content[0]!.text!).toMatch(
       /^Error fetching diff scans for my-org: diff-scan endpoint 403: .*This tool needs the `diff-scans:list` scope on your Socket token; use a token or sign-in that grants it\.$/su,
     )
     expect(classifyToolOutcome(result)).toBe('denied')
@@ -270,7 +273,7 @@ describe('diff_scan tool handler', () => {
     try {
       const result = await run({ org_slug: 'my-org' })
       expect(result.isError).toBe(true)
-      expect(result.content[0]!.text).toBe(
+      expect(result.content[0]!.text!).toBe(
         'Error fetching diff scans for my-org: diff-scans endpoint timed out: The operation was aborted due to timeout',
       )
       expect(classifyToolFailure(result)).toMatchObject({ cause: 'timeout' })
@@ -284,7 +287,7 @@ describe('diff_scan tool handler', () => {
 
     const result = await run({ org_slug: 'my-org' })
     expect(result.isError).toBe(true)
-    expect(result.content[0]!.text).toBe(
+    expect(result.content[0]!.text!).toBe(
       'Error fetching diff scans for my-org: diff-scans endpoint 503: down',
     )
     expect(classifyToolFailure(result)).toMatchObject({
