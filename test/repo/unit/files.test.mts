@@ -200,6 +200,21 @@ describe('fetchFileList', () => {
     expect(nock.isDone()).toBe(true)
   })
 
+  test('returns a file list larger than 10 MiB', async () => {
+    const purl = 'pkg:npm/fixture@1.0.0'
+    const files = Array.from({ length: 70_000 }, (_, index) => ({
+      path: `files/${String(index).padStart(6, '0')}-${'a'.repeat(130)}.txt`,
+      type: 'file',
+      size: 8,
+      hash: 'Qexample',
+    }))
+    nock(API).get(filePath(purl)).reply(200, { files })
+
+    const result = await fetchFileList(purl, { baseUrl: API, authToken: 'tok' })
+
+    expect(result.fileCount).toBe(files.length)
+  })
+
   test('strips trailing slash from baseUrl', async () => {
     const scope = nock(API)
       .get(filePath('pkg:npm/lodash@4.17.21'))
