@@ -33,6 +33,13 @@ function serveFixtureApi(
     response.end('[]')
     return
   }
+  // depscore looks up the token's organizations first; an empty list keeps
+  // the legacy /v0/purl route.
+  if (request.url?.startsWith('/v0/organizations')) {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end('{"organizations":{}}')
+    return
+  }
   if (failNextPurl) {
     failNextPurl = false
     response.writeHead(502)
@@ -182,6 +189,44 @@ describe('built server in HTTP mode as an IPC child', () => {
       })
       expect(messages).toHaveLength(2)
       expect(JSON.stringify(messages)).not.toContain(CALLER_TOKEN)
+      expect(first).not.toHaveProperty('callId')
+      expect(first).not.toHaveProperty('resources')
+    } finally {
+      await client.close()
+    }
+  })
+
+  test('a host call id is echoed with the JSON-RPC id and the resources', async () => {
+    const callId = '0b6f1d2e-4c3a-4f5e-9a8b-7c6d5e4f3a2b'
+    const client = await connectClient({ 'x-socket-mcp-call-id': callId })
+    try {
+      const before = messages.length
+      await client.callTool({
+        name: 'depscore',
+        arguments: {
+          packages: [
+            { depname: 'lodash', ecosystem: 'npm', version: '4.17.21' },
+          ],
+        },
+      })
+      const message = await waitFor(() => messages[before])
+      expect(message).toMatchObject({
+        type: 'socket-mcp.tool_call.completed',
+        version: 1,
+        outcome: 'success',
+        callId,
+        requestId: expect.any(Number),
+        resources: [
+          {
+            kind: 'package',
+            ecosystem: 'npm',
+            name: 'lodash',
+            version: '4.17.21',
+          },
+        ],
+        resourcesTruncated: false,
+      })
+      expect(JSON.stringify(message)).not.toContain(CALLER_TOKEN)
     } finally {
       await client.close()
     }

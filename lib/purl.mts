@@ -38,13 +38,12 @@ export function buildPurl(
   // extensions/packages genuinely publish 1.0.0 (e.g. openvsx, chrome), treat
   // it as a real version.
   const placeholderEcosystems = new Set(['npm', 'pypi'])
+  // A resource URI names its version on purpose, so `exactVersion` keeps it.
   const isPlaceholderVersion =
-    version === 'unknown' ||
-    !version ||
-    (version === '1.0.0' &&
-      placeholderEcosystems.has(ecoLower) &&
-      // A caller that asks for an exact version means 1.0.0.
-      !options?.exactVersion)
+    options?.exactVersion !== true &&
+    (version === 'unknown' ||
+      !version ||
+      (version === '1.0.0' && placeholderEcosystems.has(ecoLower)))
   const purlVersion = isPlaceholderVersion ? undefined : version
   const purl = new PackageURL(
     type,

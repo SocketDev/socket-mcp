@@ -245,7 +245,8 @@ export async function handlePackageAlerts(
       version,
       undefined,
       {
-        exactVersion: true,
+        // `unknown` still lets Socket resolve the version.
+        exactVersion: Boolean(version) && version !== 'unknown',
       },
     )
   } catch (error) {
@@ -277,7 +278,8 @@ export async function handlePackageAlerts(
   // documents that answer this request.
   const request = { index: 0, purl }
   const requestParts = [requestPurlParts(purl)]
-  const documents = fetched.documents.filter(
+  const { parsed } = fetched
+  const documents = parsed.documents.filter(
     document =>
       matchDocumentToRequests(document, [request], requestParts).length > 0,
   )
@@ -286,8 +288,8 @@ export async function handlePackageAlerts(
     logger.info({ tool: 'package_alerts' }, 'package not found')
     return errorResult(
       `${purl}: Not found.` +
-        (fetched.malformed
-          ? ` ${fetched.malformed} response line(s) could not be parsed, so the package may have been dropped.`
+        (parsed.malformed
+          ? ` ${parsed.malformed} response line(s) could not be parsed, so the package may have been dropped.`
           : ''),
     )
   }
@@ -346,7 +348,7 @@ export async function handlePackageAlerts(
       text: JSON.stringify(
         formatPackageAlerts(document, maxAlerts, alertMetadata, {
           artifactCount: count,
-          malformedLines: fetched.malformed,
+          malformedLines: parsed.malformed,
           scanPending: pending,
         }),
         null,

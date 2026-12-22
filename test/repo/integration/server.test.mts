@@ -102,6 +102,9 @@ describe('buildToolSpecs', () => {
       'organizations',
       'alerts',
       'threat_feed',
+      'dependency_search',
+      'license_check',
+      'fix_suggestions',
       'package_files',
       'package_file_contents',
       'package_file_grep',
@@ -209,6 +212,15 @@ describe('toToolHandlerExtra', () => {
     expect(toToolHandlerExtra('tok', 'socket-mcp/test')).toEqual({
       accessToken: 'tok',
       userAgent: 'socket-mcp/test',
+    })
+  })
+
+  test('passes the request cancel signal through', () => {
+    const { signal } = new AbortController()
+    expect(toToolHandlerExtra('tok', 'socket-mcp/test', signal)).toEqual({
+      accessToken: 'tok',
+      userAgent: 'socket-mcp/test',
+      signal,
     })
   })
 

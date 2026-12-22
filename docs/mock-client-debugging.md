@@ -54,6 +54,9 @@ Using server script: /path/to/socket-mcp/index.ts
   'organizations',
   'alerts',
   'threat_feed',
+  'dependency_search',
+  'license_check',
+  'fix_suggestions',
   'package_files',
   'package_file_contents',
   'package_file_grep'

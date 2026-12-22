@@ -65,6 +65,21 @@ describe('fetchBlob', () => {
     expect(result.text.length).toBe(1024)
   })
 
+  test('a cut through a multi-byte character still decodes as text', async () => {
+    // 1023 ASCII bytes, then a 3-byte euro sign straddling the 1024 cap.
+    const big = Buffer.concat([
+      Buffer.alloc(1023, 0x41),
+      Buffer.from('€€', 'utf8'),
+    ])
+    nock(HOST).get('/blob/Qeuro').reply(200, big)
+
+    const result = await fetchBlob('Qeuro', { baseUrl: HOST, maxBytes: 1024 })
+    expect(result.truncated).toBe(true)
+    expect(result.binary).toBe(false)
+    expect(result.text).toBe('A'.repeat(1023))
+    expect(result.data).toBeUndefined()
+  })
+
   test('throws on non-2xx with status and body', async () => {
     nock(HOST).get('/blob/Qmissing').reply(404, 'gone')
     await expect(fetchBlob('Qmissing', { baseUrl: HOST })).rejects.toThrow(
@@ -138,6 +153,38 @@ describe('fetchBlob', () => {
     expect(result.truncated).toBe(true)
     expect(result.text.length).toBe(80)
     // All registered interceptors consumed → Qc was never requested.
+    expect(nock.isDone()).toBe(true)
+  })
+
+  test('chunked: honors chunk offsets when the manifest omits size', async () => {
+    nock(HOST)
+      .get('/blob/Qsample')
+      .reply(200, { chunks: ['Qa', 'Qb'], offset: [0, 4] })
+    nock(HOST).get('/blob/Qa').reply(200, 'good')
+    const lateChunk = nock(HOST).get('/blob/Qb').reply(503, 'unavailable')
+
+    const result = await fetchBlob('Ssample', { baseUrl: HOST, maxBytes: 4 })
+
+    expect(result.text).toBe('good')
+    expect(lateChunk.isDone()).toBe(false)
+  })
+
+  test('chunked: skipped chunks with no manifest size still mark truncated', async () => {
+    nock(HOST)
+      .get('/blob/Qnosize')
+      .reply(
+        200,
+        JSON.stringify({ chunks: ['Qd', 'Qe', 'Qf'], offset: [0, 64, 128] }),
+      )
+    const chunk = Buffer.alloc(64, 0x41)
+    // The cap lands on a chunk boundary: chunk 2 is skipped, and the bytes
+    // fetched alone don't exceed the cap.
+    nock(HOST).get('/blob/Qd').reply(200, chunk)
+    nock(HOST).get('/blob/Qe').reply(200, chunk)
+
+    const result = await fetchBlob('Snosize', { baseUrl: HOST, maxBytes: 128 })
+
+    expect(result.truncated).toBe(true)
     expect(nock.isDone()).toBe(true)
   })
 

@@ -20,6 +20,7 @@ import {
   emitToolCompletionEvent,
   TOOL_COMPLETION_IPC_ENV,
 } from '../../../lib/tool-completion.mts'
+import type { ToolCompletionInput } from '../../../lib/tool-completion.mts'
 
 const API = 'https://api.socket.dev'
 const MODERN_PROTOCOL_VERSION = '2026-07-28'
@@ -136,6 +137,7 @@ async function callTool(
   name: string,
   args: Record<string, unknown>,
   headers: Record<string, string> = {},
+  id: string | number = 1,
 ): Promise<{ isError?: boolean; content?: Array<{ text?: string }> }> {
   const response = await fetch(endpoint, {
     method: 'POST',
@@ -150,7 +152,7 @@ async function callTool(
     },
     body: JSON.stringify({
       jsonrpc: '2.0',
-      id: 1,
+      id,
       method: 'tools/call',
       params: { name, arguments: args, _meta: MODERN_META },
     }),
@@ -161,16 +163,28 @@ async function callTool(
   return result as { isError?: boolean; content?: Array<{ text?: string }> }
 }
 
-function onlyEvent(): Record<string, unknown> {
+function onlyEvent(
+  keys: readonly string[] = EVENT_KEYS,
+): Record<string, unknown> {
   expect(sent).toHaveLength(1)
   const [event] = sent
-  expect(Object.keys(event as object).sort()).toEqual(EVENT_KEYS)
+  expect(Object.keys(event as object).sort()).toEqual(keys)
   const encoded = JSON.stringify(event)
   expect(encoded).not.toContain(CALLER_TOKEN)
   expect(encoded).not.toContain(ARGUMENT_CANARY)
   expect(encoded).not.toContain('sha256:')
   return event as Record<string, unknown>
 }
+
+const CALL_ID = '3f2b8c1e-9d4a-4e6b-8f1c-2a7d5e9b0c13'
+const CALL_ID_HEADERS = { 'x-socket-mcp-call-id': CALL_ID }
+const CALL_ID_EVENT_KEYS = [
+  ...EVENT_KEYS,
+  'callId',
+  'requestId',
+  'resources',
+  'resourcesTruncated',
+].sort()
 
 const depscoreArgs = {
   packages: [{ depname: 'lodash', ecosystem: 'npm', version: '4.17.21' }],
@@ -277,6 +291,128 @@ describe('tool completion events over real HTTP dispatch', () => {
     expect(onlyEvent()).toMatchObject({ traffic: 'user' })
   })
 
+  test('a host call id echoes the JSON-RPC id and the audited resources', async () => {
+    nock(API).post('/v0/purl').query(true).reply(503, 'unavailable')
+
+    await callTool('depscore', depscoreArgs, CALL_ID_HEADERS, 'rpc-7')
+
+    expect(onlyEvent(CALL_ID_EVENT_KEYS)).toMatchObject({
+      callId: CALL_ID,
+      requestId: 'rpc-7',
+      outcome: 'failure',
+      resources: [
+        {
+          kind: 'package',
+          ecosystem: 'npm',
+          name: 'lodash',
+          version: '4.17.21',
+        },
+      ],
+      resourcesTruncated: false,
+    })
+  })
+
+  test('keeps a JSON-RPC id of 0', async () => {
+    await callTool('alerts', { org_slug: 'example-org' }, CALL_ID_HEADERS, 0)
+
+    expect(onlyEvent(CALL_ID_EVENT_KEYS)).toMatchObject({
+      callId: CALL_ID,
+      requestId: 0,
+      resources: [{ kind: 'organization', orgSlug: 'example-org' }],
+    })
+  })
+
+  test('drops a JSON-RPC id longer than the audit event keeps', async () => {
+    await callTool(
+      'alerts',
+      { unexpected: true },
+      CALL_ID_HEADERS,
+      'x'.repeat(129),
+    )
+
+    const keys = CALL_ID_EVENT_KEYS.filter(key => key !== 'requestId')
+    expect(onlyEvent(keys)).toMatchObject({ callId: CALL_ID })
+  })
+
+  test('an invalid-input call echoes no resources', async () => {
+    await callTool(
+      'alerts',
+      { org_slug: 'example-org', unexpected: { canary: ARGUMENT_CANARY } },
+      CALL_ID_HEADERS,
+    )
+
+    expect(onlyEvent(CALL_ID_EVENT_KEYS)).toMatchObject({
+      callId: CALL_ID,
+      requestId: 1,
+      outcome: 'invalid',
+      resources: [],
+      resourcesTruncated: false,
+    })
+  })
+
+  test.each([
+    ['an uppercase UUID', CALL_ID.toUpperCase()],
+    ['a braced UUID', `{${CALL_ID}}`],
+    ['a non-UUID', ARGUMENT_CANARY],
+    ['an empty value', ''],
+  ])(
+    '%s as the call id leaves the message unchanged',
+    async (_label, value) => {
+      await callTool(
+        'alerts',
+        { unexpected: true },
+        { 'x-socket-mcp-call-id': value },
+      )
+
+      expect(onlyEvent()).toMatchObject({ tool: 'alerts', outcome: 'invalid' })
+    },
+  )
+
+  async function postBatch(protocolVersion: string, meta?: object) {
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${CALLER_TOKEN}`,
+        'content-type': 'application/json',
+        'mcp-protocol-version': protocolVersion,
+        ...CALL_ID_HEADERS,
+      },
+      body: JSON.stringify(
+        [1, 2].map(id => ({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: {
+            name: 'alerts',
+            arguments: { unexpected: true },
+            ...(meta === undefined ? {} : { _meta: meta }),
+          },
+        })),
+      ),
+    })
+  }
+
+  test('each call in a legacy JSON-RPC batch carries the same call id', async () => {
+    const response = await postBatch('2025-03-26')
+
+    expect(response.status).toBe(200)
+    await response.text()
+    expect(sent).toHaveLength(2)
+    expect(sent).toMatchObject([
+      { callId: CALL_ID, requestId: 1 },
+      { callId: CALL_ID, requestId: 2 },
+    ])
+  })
+
+  test('a 2026-07-28 batch is refused before any tool runs', async () => {
+    const response = await postBatch(MODERN_PROTOCOL_VERSION, MODERN_META)
+
+    expect(response.status).toBe(400)
+    await response.text()
+    expect(sent).toHaveLength(0)
+  })
+
   test('sends nothing without the opt-in variable', async () => {
     delete process.env[TOOL_COMPLETION_IPC_ENV]
     await callTool('alerts', { unexpected: true })
@@ -319,6 +455,55 @@ describe('tool completion event construction', () => {
         trafficHeader: null,
       }),
     ).toMatchObject({ durationMs: 13, traffic: 'user', cause: 'timeout' })
+  })
+
+  test('adds the audit fields only with a valid call id', () => {
+    const base: ToolCompletionInput = {
+      audit: {
+        requestId: 0,
+        resources: [{ kind: 'organization', orgSlug: 'example-org' }],
+        resourcesTruncated: false,
+      },
+      cause: undefined,
+      credential: 'oauth',
+      durationMs: 1,
+      outcome: 'success',
+      registered: true,
+      tool: 'alerts',
+      trafficHeader: null,
+    }
+    for (const header of [undefined, null, '', ` ${CALL_ID}`, `${CALL_ID}\n`]) {
+      expect(
+        Object.keys(
+          buildToolCompletionEvent({ ...base, callIdHeader: header }),
+        ).sort(),
+      ).toEqual(EVENT_KEYS)
+    }
+    expect(
+      buildToolCompletionEvent({ ...base, callIdHeader: CALL_ID }),
+    ).toMatchObject({
+      callId: CALL_ID,
+      requestId: 0,
+      resources: [{ kind: 'organization', orgSlug: 'example-org' }],
+      resourcesTruncated: false,
+    })
+    // Without an audit record the resources are unknown, so marked truncated.
+    expect(
+      buildToolCompletionEvent({
+        ...base,
+        audit: undefined,
+        callIdHeader: CALL_ID,
+      }),
+    ).toEqual(
+      expect.objectContaining({ resources: [], resourcesTruncated: true }),
+    )
+    expect(
+      buildToolCompletionEvent({
+        ...base,
+        audit: undefined,
+        callIdHeader: CALL_ID,
+      }),
+    ).not.toHaveProperty('requestId')
   })
 
   test('a send that throws never reaches the caller', () => {

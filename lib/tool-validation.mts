@@ -1,6 +1,6 @@
 import { TypeCompiler } from '@sinclair/typebox/compiler'
 import { ValueErrorType } from '@sinclair/typebox/errors'
-import type { TSchema } from '@sinclair/typebox'
+import type { Static, TSchema } from '@sinclair/typebox'
 
 import type {
   ToolInputSchema,
@@ -17,8 +17,13 @@ export interface ToolSchemaDefinition {
   readonly validateInput: ToolInputValidator
 }
 
-export function defineToolSchema(
-  schema: TSchema & { type: 'object' },
+// `refine` checks rules JSON Schema can't state without a top-level
+// `oneOf`/`anyOf`, which some MCP clients reject, such as "exactly one of
+// these fields". It runs only on input the schema accepted, and returns the
+// issues it finds; an empty list means the input is valid.
+export function defineToolSchema<Schema extends TSchema & { type: 'object' }>(
+  schema: Schema,
+  refine?: ((value: Static<Schema>) => ToolValidationIssue[]) | undefined,
 ): ToolSchemaDefinition {
   const validator = TypeCompiler.Compile(schema)
   return Object.setPrototypeOf(
@@ -26,7 +31,11 @@ export function defineToolSchema(
       inputSchema: schema,
       validateInput(value: unknown) {
         if (validator.Check(value)) {
-          return Object.setPrototypeOf({ valid: true }, null)
+          const issues = refine?.(value).slice(0, MAX_VALIDATION_ISSUES) ?? []
+          return Object.setPrototypeOf(
+            issues.length === 0 ? { valid: true } : { valid: false, issues },
+            null,
+          )
         }
         const issues: ToolValidationIssue[] = []
         for (const error of validator.Errors(value)) {

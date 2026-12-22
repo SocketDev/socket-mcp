@@ -38,7 +38,7 @@ describe('alerts tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       results: [{ id: 1 }],
     })
   })
@@ -77,7 +77,90 @@ describe('alerts tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ results: [] })
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({ results: [] })
+  })
+
+  test('forwards the prioritization, dependency and date filters', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/alerts')
+      .query({
+        'filters.alertKEV': 'true',
+        'filters.alertEPSS': 'high,critical',
+        'filters.alertPriority': 'critical',
+        'filters.alertReachabilityType': 'reachable,maybe_reachable',
+        'filters.alertReachabilityAnalysisType': 'full-scan',
+        'filters.alertFixType': 'upgrade,patch',
+        'filters.cvePatchStatus': 'patch_available',
+        'filters.dependencyDirect': 'true',
+        // false is a value filter (production only), so it must be sent.
+        'filters.dependencyDev': 'false',
+        'filters.dependencyDead': 'false',
+        'filters.alertCveId': 'CVE-2021-44228',
+        'filters.alertCweId': 'CWE-79',
+        'filters.branch': 'main',
+        'filters.repoFullName': 'my-org/web',
+        'filters.repoLabels': 'prod',
+        'filters.alertAction': 'error,warn',
+        'filters.alertPolicyRule': 'p1:usesEval',
+        'filters.alertCreatedAt.gte': '2026-01-01 00:00:00',
+        'filters.alertCreatedAt.lt': '2026-02-01',
+        'filters.alertUpdatedAt.gt': '2026-03-01 12:00:00',
+        'filters.alertClearedAt.eq': '2026-04-01 00:00:00',
+        'filters.alertClearedAt.lte': '2026-04-02 00:00:00',
+        per_page: '100',
+      })
+      .reply(200, { items: [], endCursor: null })
+
+    const args = {
+      org_slug: 'my-org',
+      kev: true,
+      epss: 'high,critical',
+      priority: 'critical',
+      reachability: 'reachable,maybe_reachable',
+      reachability_analysis: 'full-scan',
+      fix_type: 'upgrade,patch',
+      patch_status: 'patch_available',
+      direct_dependency: true,
+      dev_dependency: false,
+      dead_dependency: false,
+      cve_id: 'CVE-2021-44228',
+      cwe_id: 'CWE-79',
+      branch: 'main',
+      repo_full_name: 'my-org/web',
+      repo_labels: 'prod',
+      action: 'error,warn',
+      policy_rule: 'p1:usesEval',
+      created_at: { gte: '2026-01-01 00:00:00', lt: '2026-02-01' },
+      updated_at: { gt: '2026-03-01 12:00:00' },
+      cleared_at: { eq: '2026-04-01 00:00:00', lte: '2026-04-02 00:00:00' },
+    }
+    const tool = defineAlertsTool()
+    expect(tool.validateInput(args)).toEqual({ valid: true })
+    const result = await tool.handler(args, withToken)
+    expect(result.isError).toBeUndefined()
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
+      items: [],
+      endCursor: null,
+    })
+  })
+
+  test('rejects a date bound that is not a UTC timestamp', () => {
+    const tool = defineAlertsTool()
+    expect(
+      tool.validateInput({
+        org_slug: 'my-org',
+        created_at: { gte: '2026-01-01T00:00:00Z' },
+      }),
+    ).toMatchObject({ valid: false, issues: [{ path: '/created_at/gte' }] })
+    expect(
+      tool.validateInput({ org_slug: 'my-org', created_at: { after: '2026' } }),
+    ).toMatchObject({ valid: false })
+  })
+
+  test('tells agents to page until endCursor is null', () => {
+    expect(defineAlertsTool().description).toMatch(
+      /keep paging until `endCursor` is null\. Do not stop when `items` is empty/u,
+    )
   })
 
   test('returns an isError result on a 5xx, classified upstream_5xx', async () => {

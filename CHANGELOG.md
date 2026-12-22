@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`telemetry`** — record the calling client in each `socket.mcp.tool_call` audit event: a bounded client family (`claude-code`, `cursor`, `codex`, …, `other`, `unknown`) plus the reported name and version (#275, #276) (d75e2ee, 5440050)
 - **`telemetry`** — record which Socket plugin a request came through, from an `X-Socket-Source` header or `?source=` query parameter, as a bounded `source` and `sourceVersion` on the audit event (#279) (507806c)
 - **`telemetry`** — add the bounded client `family` and plugin `source` to the `socket-mcp.tool_call.completed` IPC event, so a host can build per-agent tool metrics (#280) (1de769c)
+- **`telemetry`** — echo a host-set `X-Socket-MCP-Call-Id` on the `socket-mcp.tool_call.completed` IPC event, with the JSON-RPC id and the audited resources, so a host can join each call to its outcome for audit logs (SURF-1601) (#300)
 
 ## [0.8.0](https://github.com/SocketDev/socket-mcp/releases/tag/v0.8.0) - 2026-12-16
 

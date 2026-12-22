@@ -7,6 +7,7 @@ import {
   handlePackageAlerts,
   MAX_MAX_ALERTS,
 } from '../../../lib/tool-package-alerts.mts'
+import type { ToolErrorResult, ToolOkResult } from '../../../lib/server.mts'
 import { classifyToolFailure } from '../../../lib/tool-outcome.mts'
 
 const API = 'https://api.socket.dev'
@@ -93,9 +94,13 @@ function mockAlertTypes(types: string[], status = 200) {
     )
 }
 
-function parseOutput(result: { content: Array<{ text: string }> }) {
+function parseOutput(result: ToolOkResult | ToolErrorResult) {
+  const block = result.content[0]!
+  if (block.type !== 'text') {
+    throw new Error(`Expected a text block, got ${block.type}`)
+  }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the tool's text block is JSON it serialized itself.
-  return JSON.parse(result.content[0]!.text) as {
+  return JSON.parse(block.text) as {
     package: string
     report: string
     totalAlerts: number
