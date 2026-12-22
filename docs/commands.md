@@ -182,7 +182,7 @@ WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing 
 
 | Tool                                                          | Scope                                     |
 | ------------------------------------------------------------- | ----------------------------------------- |
-| `depscore`, `package_files`                                   | `packages:list`                           |
+| `depscore`, `package_compare`, `package_files`                | `packages:list`                           |
 | `alerts`                                                      | `alerts:list`                             |
 | `threat_feed`                                                 | `threat-feed:list`                        |
 | `dependency_search`                                           | `dependencies:list`                       |

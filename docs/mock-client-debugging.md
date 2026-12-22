@@ -58,7 +58,8 @@ Using server script: /path/to/socket-mcp/index.ts
   'fix_suggestions',
   'package_files',
   'package_file_contents',
-  'package_file_grep'
+  'package_file_grep',
+  'package_compare'
 ]
 ```
 

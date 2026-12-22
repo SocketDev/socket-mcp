@@ -392,7 +392,7 @@ describe('per-tool scope checks for OAuth tokens (SURF-2301)', () => {
       result: { tools: Array<{ name: string }> }
     }
     expect(listed.result.tools.map(tool => tool.name)).toContain('alerts')
-    expect(listed.result.tools).toHaveLength(10)
+    expect(listed.result.tools).toHaveLength(11)
   })
 
   test('a threat-feed:list token runs threat_feed over SSE', async () => {

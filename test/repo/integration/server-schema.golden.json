@@ -483,6 +483,34 @@
         "openWorldHint": false
       }
     },
+    "package_compare": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purls": {
+            "minItems": 2,
+            "maxItems": 10,
+            "description": "2-10 package URLs to compare, e.g. [\"pkg:npm/express@4.21.2\", \"pkg:npm/express@5.1.0\"] for two versions or [\"pkg:npm/axios@1.7.9\", \"pkg:npm/got@14.4.5\"] for alternatives. The first is the baseline the others are diffed against. Include versions; a PURL without one lets Socket pick a version.",
+            "type": "array",
+            "items": {
+              "maxLength": 2048,
+              "type": "string"
+            }
+          },
+          "fileDiff": {
+            "description": "Also diff the published file trees (added, removed, changed files). Needs exactly two PURLs with versions. Default: false.",
+            "type": "boolean"
+          }
+        },
+        "required": ["purls"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
     "package_file_contents": {
       "inputSchema": {
         "type": "object",

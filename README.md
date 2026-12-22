@@ -256,6 +256,10 @@ See [fix_suggestions](docs/service.md#fix_suggestions).
 
 Deprecated in favor of the `…/files` resource below. See [package_files](docs/service.md#package_files).
 
+#### package_compare
+
+See [package_compare](docs/service.md#package_compare).
+
 #### package_file_contents
 
 Deprecated in favor of the `…/files/{path}` resource below. See [package_file_contents](docs/service.md#package_file_contents).
