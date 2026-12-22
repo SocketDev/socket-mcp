@@ -30,7 +30,7 @@ export interface FetchBlobConfig {
 const DEFAULT_MAX_BYTES = 1024 * 1024 // 1 MB
 
 // Socket blob hashes are Q-prefixed (raw) or S-prefixed (chunked) base64url.
-export const BLOB_HASH_PATTERN = /^[QS][A-Za-z0-9_-]+$/u
+const BLOB_HASH_PATTERN = /^[QS][A-Za-z0-9_-]+$/u
 
 export class InvalidBlobHashError extends Error {
   constructor() {
