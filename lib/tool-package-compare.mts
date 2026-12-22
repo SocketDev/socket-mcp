@@ -301,9 +301,17 @@ function scoreOf(column: PackageColumn): Record<string, unknown> | undefined {
 }
 
 // Socket scores are 0-1 fractions; show them as 0-100 like depscore does.
-function scoreValue(value: unknown): number | undefined {
-  const number = typeof value === 'number' ? value : Number(value)
-  if (value === null || value === undefined || !Number.isFinite(number)) {
+// Numeric strings count; a blank string, `false` or `null` is a missing
+// score, not a real 0.
+export function scoreValue(value: unknown): number | undefined {
+  if (
+    typeof value !== 'number' &&
+    (typeof value !== 'string' || !value.trim())
+  ) {
+    return undefined
+  }
+  const number = Number(value)
+  if (!Number.isFinite(number)) {
     return undefined
   }
   return number <= 1 ? Math.round(number * 100) : number

@@ -12,6 +12,7 @@ import {
   diffFileEntries,
   formatFileDiff,
   handlePackageCompare,
+  scoreValue,
 } from '../../../lib/tool-package-compare.mts'
 import { classifyToolFailure } from '../../../lib/tool-outcome.mts'
 
@@ -47,8 +48,10 @@ function replyPurl(...documents: Array<Record<string, unknown>>): nock.Scope {
     })
 }
 
-function textOf(result: { content: Array<{ text: string }> }): string {
-  return result.content[0]!.text
+function textOf(result: {
+  content: Array<{ text?: string | undefined }>
+}): string {
+  return result.content[0]!.text ?? ''
 }
 
 beforeEach(() => {
@@ -397,6 +400,38 @@ describe('review fixes', () => {
       diffAlerts(new Map([['usesEval', '']]), new Map([['usesEval', 'low']]))
         .worse,
     ).toEqual([])
+  })
+})
+
+describe('scoreValue', () => {
+  test('keeps a dash for blank, boolean and non-numeric scores', () => {
+    for (const value of ['', '  ', false, true, null, undefined, 'n/a', {}]) {
+      expect(scoreValue(value)).toBeUndefined()
+    }
+  })
+
+  test('accepts numbers and numeric strings, including a real zero', () => {
+    expect(scoreValue(0)).toBe(0)
+    expect(scoreValue(0.85)).toBe(85)
+    expect(scoreValue('0.5')).toBe(50)
+    expect(scoreValue('0')).toBe(0)
+  })
+
+  test('renders a blank score as a dash in the score table', async () => {
+    replyPurl(
+      { ...artifact('a', '1.0.0', { quality: 0.9 }) },
+      {
+        ...artifact('a', '2.0.0', {}),
+        score: { overall: 0.8, quality: '' },
+      },
+    )
+    const text = textOf(
+      await handlePackageCompare(
+        { purls: ['pkg:npm/a@1.0.0', 'pkg:npm/a@2.0.0'] },
+        options,
+      ),
+    )
+    expect(text).toContain('| quality | 90 | - |')
   })
 })
 
