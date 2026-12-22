@@ -11,7 +11,10 @@ import {
   classifyToolFailure,
   classifyToolOutcome,
 } from '../../../lib/tool-outcome.mts'
-import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
+import type {
+  ToolCallResult,
+  ToolHandlerExtra,
+} from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
 const COMPUTATIONS = '/v0/orgs/my-org/fixes/computations'
@@ -42,8 +45,8 @@ function tool(clock = fakeTime()) {
   })
 }
 
-function parse(result: { content: Array<{ text: string }> }) {
-  return JSON.parse(result.content[0]!.text) as Record<string, unknown>
+function parse(result: ToolCallResult) {
+  return JSON.parse(result.content[0]!.text!) as Record<string, unknown>
 }
 
 const START_ARGS = {

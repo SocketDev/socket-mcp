@@ -9,6 +9,9 @@ export interface BlobResult {
   binary: boolean
   truncated: boolean
   text: string
+  // The bytes (at most `maxBytes`) when `binary` is set, so a resource read
+  // can return them as a base64 `blob`. Text blobs carry `text` instead.
+  data?: Uint8Array | undefined
 }
 
 export interface FetchBlobConfig {
@@ -45,6 +48,9 @@ export interface ChunkedFetchResult {
   // Total file size from the manifest, regardless of how many chunks were
   // fetched.
   totalSize: number
+  // True when chunks past the cap were skipped and the manifest gave no
+  // size: the file is bigger than `bytes`, by an unknown amount.
+  partial: boolean
 }
 
 /**
@@ -72,11 +78,13 @@ export async function fetchBlob(
   let buf: Uint8Array
   let contentType: string | undefined
   let originalSize: number
+  let partial = false
 
   if (hash.charCodeAt(0) === 83 /* 'S' */) {
     const chunked = await fetchChunkedBytes(hash, config, maxBytes)
     buf = chunked.bytes
     originalSize = chunked.totalSize
+    partial = chunked.partial
     contentType = undefined
   } else {
     const raw = await fetchRawBytes(hash, config)
@@ -85,9 +93,13 @@ export async function fetchBlob(
     contentType = raw.contentType
   }
 
-  const truncated = originalSize > maxBytes
+  const truncated = originalSize > maxBytes || partial
   const bodyBytes = buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf
-  const decoded = tryDecodeText(bodyBytes)
+  // The cut can split a multi-byte UTF-8 character; back off to the start of
+  // it so a text file over the cap still decodes as text.
+  const decoded = tryDecodeText(
+    truncated ? bodyBytes.subarray(0, utf8Boundary(bodyBytes)) : bodyBytes,
+  )
 
   return {
     bytes: originalSize,
@@ -95,6 +107,8 @@ export async function fetchBlob(
     binary: decoded === undefined,
     truncated,
     text: decoded ?? '',
+    // A cut binary is never served, so only a complete one keeps its bytes.
+    ...(decoded === undefined && !truncated ? { data: bodyBytes } : {}),
   }
 }
 
@@ -178,6 +192,7 @@ export async function fetchChunkedBytes(
   return {
     bytes: concat,
     totalSize: totalSize >= 0 ? totalSize : total,
+    partial: totalSize < 0 && needed < chunks.length,
   }
 }
 
@@ -219,6 +234,23 @@ export async function fetchRawBytes(
     contentType:
       typeof contentTypeHeader === 'string' ? contentTypeHeader : undefined,
   }
+}
+
+// The length of `bytes` without a trailing, incomplete UTF-8 sequence.
+export function utf8Boundary(bytes: Uint8Array): number {
+  let end = bytes.length
+  // Step back over at most three continuation bytes (10xxxxxx).
+  for (
+    let i = 0;
+    i < 3 && end > 0 && (bytes[end - 1]! & 0xc0) === 0x80;
+    i += 1
+  ) {
+    end -= 1
+  }
+  // Drop the lead byte too when its sequence is cut short.
+  const lead = end > 0 ? bytes[end - 1]! : 0
+  const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1
+  return need > bytes.length - end + 1 ? end - 1 : bytes.length
 }
 
 // Type guard so manifest `chunks` narrows without an unsafe cast.

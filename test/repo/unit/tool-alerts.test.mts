@@ -38,7 +38,7 @@ describe('alerts tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       results: [{ id: 1 }],
     })
   })
@@ -77,7 +77,7 @@ describe('alerts tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ results: [] })
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({ results: [] })
   })
 
   test('forwards the prioritization, dependency and date filters', async () => {
@@ -138,7 +138,7 @@ describe('alerts tool handler', () => {
     expect(tool.validateInput(args)).toEqual({ valid: true })
     const result = await tool.handler(args, withToken)
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       items: [],
       endCursor: null,
     })

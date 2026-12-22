@@ -54,7 +54,7 @@ test('advertises skills, events and resources together', async () => {
     [EVENTS_EXTENSION]: {},
     [SKILLS_EXTENSION]: {},
   })
-  expect(capabilities?.resources).toEqual({})
+  expect(capabilities?.resources).toEqual({ listChanged: false })
   expect(capabilities?.tools).toBeDefined()
   await client.close()
 })

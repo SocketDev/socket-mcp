@@ -121,6 +121,27 @@ test('a threat feed events stream needs the threat feed scope instead', () => {
   ).toEqual(['threat-feed:list'])
 })
 
+test('a package resource read needs packages:list, a skill read nothing', () => {
+  const read = (uri: string) => ({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'resources/read',
+    params: { uri },
+  })
+  expect(
+    getRequiredToolScopes(
+      read('socket://package/npm/left-pad@1.3.0/files'),
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual(['packages:list'])
+  expect(
+    getRequiredToolScopes(
+      read('skill://socket/watch-socket-alerts/SKILL.md'),
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual([])
+})
+
 test('getRequiredToolScopes enforces only advertised scopes', () => {
   expect(getRequiredToolScopes(call('alerts'), ['packages:list'])).toEqual([])
   expect(getRequiredToolScopes(call('depscore'), ['packages:list'])).toEqual([

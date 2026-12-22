@@ -23,6 +23,7 @@ import {
   PROMPTS_LIST_CACHE_TTL_MS,
   registerPromptHandlers,
 } from './prompts.mts'
+import { registerResourceHandlers } from './resources.mts'
 import { registerSkillHandlers } from './skills.mts'
 import {
   buildToolAuditEvent,
@@ -63,6 +64,7 @@ import { formatToolValidationFailure } from './tool-validation.mts'
 import type {
   JsonValue,
   ToolAnnotations,
+  ToolContentBlock,
   ToolHandlerExtra,
   ToolInputSchema,
   ToolSpec,
@@ -88,7 +90,7 @@ export interface ToolErrorResult {
 
 export interface ToolOkResult {
   [key: string]: unknown
-  content: Array<{ type: 'text'; text: string }>
+  content: ToolContentBlock[]
 }
 
 // Base URL for the org-scoped Socket REST API (alerts, organizations,
@@ -220,6 +222,7 @@ export function createConfiguredServer(
 
   registerEventHandlers(server, { userAgent })
   registerSkillHandlers(server)
+  registerResourceHandlers(server, { userAgent })
   registerPromptHandlers(server)
 
   server.setRequestHandler('tools/list', () => ({

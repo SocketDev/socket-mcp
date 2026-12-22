@@ -56,7 +56,7 @@ describe('dependency_search tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual(RESPONSE)
+    expect(JSON.parse(result.content[0]!.text!)).toEqual(RESPONSE)
   })
 
   test('forwards limit and offset for paging', async () => {

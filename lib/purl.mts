@@ -15,6 +15,7 @@ export function buildPurl(
   depname: string,
   version: string,
   qualifiers?: Record<string, string> | undefined,
+  options?: { exactVersion?: boolean | undefined } | undefined,
 ): string {
   // `packagist` is the registry name people reach for; the canonical PURL type
   // is `composer`. Alias it so the composer namespace split + lookup apply.
@@ -37,10 +38,12 @@ export function buildPurl(
   // extensions/packages genuinely publish 1.0.0 (e.g. openvsx, chrome), treat
   // it as a real version.
   const placeholderEcosystems = new Set(['npm', 'pypi'])
+  // A resource URI names its version on purpose, so `exactVersion` keeps it.
   const isPlaceholderVersion =
-    version === 'unknown' ||
-    !version ||
-    (version === '1.0.0' && placeholderEcosystems.has(ecoLower))
+    options?.exactVersion !== true &&
+    (version === 'unknown' ||
+      !version ||
+      (version === '1.0.0' && placeholderEcosystems.has(ecoLower)))
   const purlVersion = isPlaceholderVersion ? undefined : version
   const purl = new PackageURL(
     type,

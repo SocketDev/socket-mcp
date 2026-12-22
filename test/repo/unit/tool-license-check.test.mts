@@ -61,7 +61,7 @@ describe('license_check tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       policy: {
         allow: ['permissive'],
         warn: ['copyleft'],
@@ -103,7 +103,7 @@ describe('license_check tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+    expect(JSON.parse(result.content[0]!.text!)).toMatchObject({
       results: [[]],
     })
     expect(nock.isDone()).toBe(true)
@@ -148,7 +148,7 @@ describe('license_check tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+    expect(JSON.parse(result.content[0]!.text!)).toMatchObject({
       results: [[]],
       uncheckedPackages: 1,
       warning: expect.stringMatching(
@@ -210,7 +210,7 @@ describe('license_check tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+    expect(JSON.parse(result.content[0]!.text!)).toMatchObject({
       licenses: metadata,
     })
     expect(nock.isDone()).toBe(true)
@@ -238,7 +238,7 @@ describe('license_check tool handler', () => {
       },
       withToken,
     )
-    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+    expect(JSON.parse(result.content[0]!.text!)).toMatchObject({
       licenses: [],
       licensesOmitted: 1,
     })
@@ -262,7 +262,7 @@ describe('license_check tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    const output = JSON.parse(result.content[0]!.text)
+    const output = JSON.parse(result.content[0]!.text!)
     expect(output.results).toEqual([[LODASH_FINDING], []])
     expect(output.licensesError).toMatch(/license-metadata endpoint 400/u)
     expect(output).not.toHaveProperty('licenses')

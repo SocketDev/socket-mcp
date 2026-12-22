@@ -8,7 +8,8 @@
  *   `dependency-triage`, `package-audit` and `org-alert-response` are playbooks
  *   for this server's tools.
  *   The SDK has no skills support yet, so `skills/list` and `skills/get` are
- *   custom handlers, and each skill's file is served through `resources/read`.
+ *   custom handlers, and each skill's file is served through `resources/read`
+ *   (see `lib/resources.mts`).
  */
 import { createHash } from 'node:crypto'
 
@@ -28,7 +29,7 @@ export const ORG_ALERTS_SKILL_URI = 'skill://socket/org-alert-response/SKILL.md'
 
 const INVALID_PARAMS = -32_602
 // Skills only change when socket-mcp ships, so clients may cache them.
-const CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'public' }
+const CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'public' as const }
 
 const WATCH_DESCRIPTION =
   'Set up an automation that reacts when Socket finds a new alert, or a new CVE with a Socket Certified Patch, in an organization. Use when the user wants to watch, monitor, or get notified about Socket alerts, vulnerabilities, malware, or patches.'
@@ -385,7 +386,8 @@ function findSkill(uri: string) {
 
 /**
  * Advertise the skills extension (plus `resources`, which the spec requires
- * because skill files are resources) and register its handlers.
+ * because skill files are resources) and register its handlers. The
+ * `resources/*` handlers live in `lib/resources.mts`.
  */
 export function registerSkillHandlers(server: Server): void {
   server.registerCapabilities({
@@ -415,18 +417,48 @@ export function registerSkillHandlers(server: Server): void {
       ...CACHE,
     }),
   )
+}
 
-  server.setRequestHandler('resources/list', () => ({
-    resources: SKILLS.map(({ entry }) => ({
-      uri: entry.uri,
-      name: entry.frontmatter.name,
-      description: entry.frontmatter.description,
-      mimeType: 'text/markdown',
-    })),
+/**
+ * Every skill file as a `resources/list` entry. `lib/resources.mts` serves
+ * these alongside the package resource templates.
+ */
+export function listSkillResources() {
+  return SKILLS.map(({ entry }) => ({
+    uri: entry.uri,
+    name: entry.frontmatter.name,
+    title: skillTitle(entry.frontmatter.name),
+    description: entry.frontmatter.description,
+    mimeType: 'text/markdown',
+    size: entry.resources[0]!.size,
+    annotations: { audience: ['assistant' as const] },
   }))
+}
 
-  server.setRequestHandler('resources/read', request => {
-    const { entry, text } = findSkill(request.params.uri)
-    return { contents: [{ uri: entry.uri, mimeType: 'text/markdown', text }] }
-  })
+export const SKILL_RESOURCE_CACHE = CACHE
+
+export function isSkillUri(uri: string): boolean {
+  return uri.startsWith('skill://')
+}
+
+// `resources/read` for a skill file. An unknown skill URI throws -32602.
+export function readSkillResource(uri: string) {
+  const { entry, text } = findSkill(uri)
+  return {
+    contents: [
+      {
+        uri: entry.uri,
+        mimeType: 'text/markdown',
+        text,
+        annotations: { audience: ['assistant' as const] },
+      },
+    ],
+    ...CACHE,
+  }
+}
+
+// `watch-socket-alerts` → `Watch socket alerts`.
+function skillTitle(name: string): string {
+  const words = name.replaceAll('-', ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }

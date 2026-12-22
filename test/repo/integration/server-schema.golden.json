@@ -720,5 +720,44 @@
         }
       ]
     }
+  },
+  "resources": {
+    "skill://socket/apply-socket-patch/SKILL.md": {
+      "name": "apply-socket-patch",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/dependency-triage/SKILL.md": {
+      "name": "dependency-triage",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/org-alert-response/SKILL.md": {
+      "name": "org-alert-response",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/package-audit/SKILL.md": {
+      "name": "package-audit",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/socket-firewall/SKILL.md": {
+      "name": "socket-firewall",
+      "mimeType": "text/markdown"
+    },
+    "skill://socket/watch-socket-alerts/SKILL.md": {
+      "name": "watch-socket-alerts",
+      "mimeType": "text/markdown"
+    }
+  },
+  "resourceTemplates": {
+    "package-file": {
+      "uriTemplate": "socket://package/{ecosystem}/{name}@{version}/files/{path}"
+    },
+    "package-files": {
+      "uriTemplate": "socket://package/{ecosystem}/{name}@{version}/files",
+      "mimeType": "application/json"
+    },
+    "package-report": {
+      "uriTemplate": "socket://package/{ecosystem}/{name}@{version}",
+      "mimeType": "text/plain"
+    }
   }
 }
