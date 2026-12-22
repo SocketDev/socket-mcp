@@ -73,8 +73,11 @@ export const OAUTH_PROTECTED_RESOURCE_METADATA_PATH =
 // `/.well-known/oauth-protected-resource/mcp` first, so the `/mcp` alias of
 // the MCP endpoint gets its suffixed form too. Every path answers with the
 // same document: the canonical resource stays the origin root, because the
-// issuer matches the token audience against exactly that URL. A client that
-// registered `/mcp` accepts it, since the root covers `/mcp` by path prefix.
+// issuer matches the token audience against exactly that URL. That knowingly
+// departs from RFC 9728 §3.3, which wants `resource` to equal `…/mcp` here.
+// The MCP TypeScript SDK accepts the root because it covers `/mcp` by path
+// prefix; a client that insists on an exact match should be pointed at `/`,
+// which the README documents.
 const OAUTH_PROTECTED_RESOURCE_METADATA_PATHS: ReadonlySet<string> = new Set([
   OAUTH_PROTECTED_RESOURCE_METADATA_PATH,
   `${OAUTH_PROTECTED_RESOURCE_METADATA_PATH}/mcp`,

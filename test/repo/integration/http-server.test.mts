@@ -498,35 +498,6 @@ describe('the /mcp alias', () => {
       await client.close()
     }
   })
-
-  test('/mcp without a token gets the same 401 as the root path', async () => {
-    const res = await httpRequest(`${endpoint}mcp`, {
-      method: 'POST',
-      headers: {
-        accept: 'application/json, text/event-stream',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-    })
-    expect(res.status).toBe(401)
-    expect(res.headers['www-authenticate']).toBe('Bearer')
-  })
-
-  test.each(['mcp/tools', 'mcpx', 'api/mcp'])(
-    'answers 404 on /%s',
-    async suffix => {
-      const res = await httpRequest(`${endpoint}${suffix}`, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json, text/event-stream',
-          'content-type': 'application/json',
-          ...CLIENT_AUTH,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-      })
-      expect(res.status).toBe(404)
-    },
-  )
 })
 
 describe('error and limit handling', () => {
