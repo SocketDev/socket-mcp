@@ -188,6 +188,8 @@ WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing 
 | `dependency_search`                                           | `dependencies:list`                       |
 | `license_check`                                               | `packages:list` and `license-policy:read` |
 | `fix_suggestions`                                             | `fixes:list`                              |
+| `scan_summary`                                                | `repo:list` and `full-scans:list`         |
+| `diff_scan`                                                   | `diff-scans:list`                         |
 | `organizations`, `package_file_contents`, `package_file_grep` | None                                      |
 
 Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. Add `fixes:list` to that list to enable the `fix_suggestions` check; tokens issued without it keep working for every other tool. A batch whose calls need a missing scope gets one `403` for the whole batch.

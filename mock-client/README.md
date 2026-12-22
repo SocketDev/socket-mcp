@@ -73,7 +73,7 @@ MCP_URL="http://localhost:3901" pnpm run debug-http
 ## What the debug clients test
 
 - **Connect**: reach the MCP server and report the negotiated protocol era
-- **List tools**: seven tools, starting with `depscore`
+- **List tools**: nine tools, starting with `depscore`
 - **Call depscore**: score a handful of sample npm and PyPI packages
 - **Cleanup**: close the connection
 

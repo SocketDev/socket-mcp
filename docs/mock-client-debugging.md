@@ -53,6 +53,8 @@ Using server script: /path/to/socket-mcp/index.ts
   'organizations',
   'alerts',
   'threat_feed',
+  'scan_summary',
+  'diff_scan',
   'dependency_search',
   'license_check',
   'fix_suggestions',
