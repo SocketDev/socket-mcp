@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox'
 import { PurlError } from '@socketregistry/packageurl-js'
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 
-import { InvalidBlobHashError, isBlobHash } from './blob.mts'
+import { formatBlobSize, InvalidBlobHashError, isBlobHash } from './blob.mts'
 import { logger } from './logger.mts'
 import {
   packageFromPurl,
@@ -182,15 +182,15 @@ export function definePackageFileContentsTool(): ValidatedToolSpec {
             content: [
               {
                 type: 'text',
-                text: `${label} appears to be binary (${blob.bytes} bytes, content-type: ${blob.contentType ?? 'unknown'}). Refusing to return binary contents.`,
+                text: `${label} appears to be binary (${formatBlobSize(blob)}, content-type: ${blob.contentType ?? 'unknown'}). Refusing to return binary contents.`,
               },
             ],
           }
         }
         const truncationNote = blob.truncated
-          ? `\n\n[truncated — file is ${blob.bytes} bytes, returning first 1 MB]`
+          ? `\n\n[truncated — file is ${formatBlobSize(blob)}, returning first 1 MB]`
           : ''
-        const header = `${label} (${blob.bytes} bytes)`
+        const header = `${label} (${formatBlobSize(blob)})`
         return {
           __proto__: null,
           content: [
@@ -265,7 +265,7 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
             content: [
               {
                 type: 'text',
-                text: `${label} appears to be binary (${blob.bytes} bytes, content-type: ${blob.contentType ?? 'unknown'}). Refusing to grep binary contents.`,
+                text: `${label} appears to be binary (${formatBlobSize(blob)}, content-type: ${blob.contentType ?? 'unknown'}). Refusing to grep binary contents.`,
               },
             ],
             isError: true,
@@ -286,7 +286,7 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
         }
         const out = formatPackageFileMatches(lines, matchIndexes, ctx)
         const truncationNote = blob.truncated
-          ? `\n[note: file is ${blob.bytes} bytes; searched only the first 1 MB]`
+          ? `\n[note: file is ${formatBlobSize(blob)}; searched only the first 1 MB]`
           : ''
         const capNote =
           matchIndexes.length >= cap

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
 
@@ -43,7 +44,6 @@ type RpcResponse = {
 
 let httpServer: Server | undefined
 let endpoint = ''
-let hashSeed = 0
 
 beforeEach(async () => {
   // The shared operator key must never answer an anonymous caller.
@@ -131,10 +131,8 @@ function callTool(era: Era, name: string, args: Record<string, unknown>) {
   return rpc(era, 'tools/call', { name, arguments: args }, { name })
 }
 
-// A fresh blob hash per test, so the process-wide blob cache never answers.
-function nextHash(): string {
-  hashSeed += 1
-  return `Qsyntheticresource${Date.now()}x${hashSeed}`
+function hashOf(body: string | Uint8Array): string {
+  return `Q${crypto.hash('sha256', body, 'base64url')}`
 }
 
 function mockListing(
@@ -201,8 +199,8 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
   })
 
   test('reads the listing, a text file and a binary blob', async () => {
-    const textHash = nextHash()
-    const pngHash = nextHash()
+    const textHash = hashOf('module.exports = pad\n')
+    const pngHash = hashOf(PNG)
     mockListing(
       [
         { path: 'package/index.js', size: 22, hash: textHash },
@@ -255,7 +253,7 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
   })
 
   test('answers -32602 for misses and malformed URIs, never empty contents', async () => {
-    const missingHash = nextHash()
+    const missingHash = hashOf('missing')
     mockListing([{ path: 'package/index.js', size: 1, hash: missingHash }])
     nock(API)
       .get(
@@ -302,7 +300,7 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
   })
 
   test('package_files links its listing and wraps the same reader', async () => {
-    const hash = nextHash()
+    const hash = hashOf('abc')
     mockListing([{ path: 'package/index.js', size: 3, hash }], 2)
     nock(BLOB_HOST).get(`/blob/${hash}`).reply(200, 'abc')
 
@@ -432,7 +430,9 @@ describe.each([MODERN, LEGACY] as const)('resources over %s', era => {
         `/v0/purl/file-list/${encodeURIComponent('pkg:npm/left-pad@latest')}`,
       )
       .reply(200, {
-        files: [{ path: 'index.js', size: 1, hash: nextHash(), type: 'file' }],
+        files: [
+          { path: 'index.js', size: 1, hash: hashOf('missing'), type: 'file' },
+        ],
       })
 
     const tool = await callTool(era, 'package_files', {

@@ -21,6 +21,7 @@ import {
 import type { ReadResourceResult } from '@modelcontextprotocol/server'
 
 import { getOrFetchBlob } from './blob-cache.mts'
+import { formatBlobSize } from './blob.mts'
 import type { BlobResult } from './blob.mts'
 import { getSocketInternalUserAgent } from './env.mts'
 import { fetchFileList } from './files.mts'
@@ -549,11 +550,19 @@ export async function readPackageResource(
     // A cut binary is corrupt, so refuse it rather than serve part of it.
     throw new ProtocolError(
       ProtocolErrorCode.InvalidRequest,
-      `${ref.path} is ${blob.bytes} bytes; binary files over 1 MB are not served`,
+      `${ref.path} is ${formatBlobSize(blob)}; binary files over 1 MB are not served`,
     )
   }
   const meta = blob.truncated
-    ? { _meta: { 'dev.socket/truncated': true, 'dev.socket/size': blob.bytes } }
+    ? {
+        _meta: {
+          'dev.socket/truncated': true,
+          'dev.socket/size': blob.bytes,
+          ...(blob.sizeIsLowerBound
+            ? { 'dev.socket/sizeIsLowerBound': true }
+            : {}),
+        },
+      }
     : {}
   const content = blob.binary
     ? { uri, mimeType, blob: Buffer.from(blob.data ?? []).toString('base64') }
