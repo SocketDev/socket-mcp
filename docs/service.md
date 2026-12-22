@@ -126,6 +126,7 @@ The result is one JSON text block per package version:
 
 ### organizations
 
+List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`, `scan_summary`, `diff_scan`) require.
 List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`, `fix_suggestions`) require and that `license_check` accepts.
 
 This tool needs a Socket API token. See [Authentication for organization-scoped tools](#authentication-for-organization-scoped-tools) below.
@@ -259,6 +260,46 @@ The tool needs the `fixes:list` scope. It is not read-only, because a start crea
 
 A finished result lists counts per type and, for up to 50 vulnerabilities (fixable ones first), the `type` (`fixFound`, `partialFixFound`, `noFixAvailable`, `fixNotApplicable` or `errorComputingFix`), the GHSA and CVE IDs, `fixes` (`purl`, `fixedVersion`, `updateType`, `manifestFiles`, `direct`, `dev`), the `unfixable` or `vulnerable` packages with their reasons and any withheld fix, and the error message of a fix that could not be computed. A longer result names the IDs it left out; start a new computation with some of them to see them.
 
+### scan_summary
+
+Summarize the latest full scan of a repository: its branch, commit, pull request, state, `incomplete` flag and report URL, plus alert counts. Without `repo_slug` or `full_scan_id`, it lists the organization's repositories instead (slug, workspace, default branch, head scan), most recently updated first. Needs the `repo:list` and `full-scans:list` scopes.
+
+With `repo_slug` alone, the tool reads the repository's head scan, the one Socket's dashboard shows, or the latest scan on its default branch when it has no head. With `branch`, `pull_request`, `commit_hash` or `scan_type`, it reads the latest scan of the repository matching them; those filters need `repo_slug`. `full_scan_id` names one scan directly and takes no filters.
+
+Alert counts come from the scan's stored result (`GET /v0/orgs/{org_slug}/full-scans/{id}?if_cached=true`), read line by line and never returned raw. They count each artifact's alerts by severity (`critical`, `high`, `middle`, `low`) and action (`error`, `warn`, `monitor`), and leave out alerts the org's policy ignores. They describe that scan as stored, not the live alert list the `alerts` tool reads. The read never queues a build: when Socket has no stored result for the scan (the API answers 404), or the counts would take too long, the summary keeps the metadata, sets `alert_counts` to `null` and says why in `alert_counts_unavailable`.
+
+| Parameter              | Type    | Required | Default | Description                                               |
+| ---------------------- | ------- | -------- | ------- | --------------------------------------------------------- |
+| `org_slug`             | String  | ✅ Yes   | -       | Organization slug (get it from the `organizations` tool)  |
+| `repo_slug`            | String  | No       | -       | Repository slug; omit to list repositories                |
+| `workspace`            | String  | No       | -       | Repository workspace, when a slug exists in several       |
+| `branch`               | String  | No       | -       | Latest scan on this branch                                |
+| `pull_request`         | Integer | No       | -       | Latest scan for this pull request number                  |
+| `commit_hash`          | String  | No       | -       | Latest scan of this commit                                |
+| `scan_type`            | String  | No       | -       | Scan type, e.g. `socket`, `socket_tier1`, `socket_basics` |
+| `full_scan_id`         | String  | No       | -       | Summarize this full scan                                  |
+| `include_alert_counts` | Boolean | No       | `true`  | Set `false` for metadata only                             |
+| `page`                 | Integer | No       | `1`     | Repository list page                                      |
+| `per_page`             | Integer | No       | `30`    | Repositories per page (1–100)                             |
+
+### diff_scan
+
+Read diff scans, which compare two full scans of a repository, such as a pull request against its base. Read-only: it never creates a diff scan. Needs the `diff-scans:list` scope.
+
+Without `diff_scan_id`, the tool lists diff scans (`GET /v0/orgs/{org_slug}/diff-scans`), newest first. Pass the response's `endCursor` as `cursor` for the next page.
+
+With `diff_scan_id`, it reads the stored diff (`GET /v0/orgs/{org_slug}/diff-scans/{id}?if_cached=true&omit_unchanged=true`) and returns the packages `added`, `removed`, `updated` and `replaced`. Each package carries its type, namespace, name, version and alerts (type, severity, action), leaving out alerts the org's policy ignores. Each group lists up to 100 packages and each package up to 20 alerts; `counts` stays exact and `truncated` marks a cut list. It never starts a computation: a diff with no stored result (the API answers 404) returns `status: "not_cached"` instead of an error. A response without its `artifacts` is reported as an error, not as an empty diff.
+
+| Parameter             | Type    | Required | Default | Description                                                  |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------------ |
+| `org_slug`            | String  | ✅ Yes   | -       | Organization slug (get it from the `organizations` tool)     |
+| `diff_scan_id`        | String  | No       | -       | Diff scan to read; omit to list diff scans                   |
+| `repository_id`       | String  | No       | -       | List only this repository's diff scans                       |
+| `before_full_scan_id` | String  | No       | -       | List only diff scans with this base full scan                |
+| `after_full_scan_id`  | String  | No       | -       | List only diff scans with this head full scan                |
+| `per_page`            | Integer | No       | `20`    | Diff scans per page (1–100)                                  |
+| `cursor`              | String  | No       | -       | Pagination cursor - the `endCursor` from a previous response |
+
 ### package_files
 
 List the files published in a package: a tree of file paths, each with its size and blob hash, for any package on a supported ecosystem. Use it to inspect what a dependency ships before installing it. Pass a file's `hash` to `package_file_contents` or `package_file_grep`.
@@ -387,7 +428,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `license_check` returns JSON with the policy it sent and the findings. `fix_suggestions` returns a compact JSON summary of the fix computation. `package_alerts` returns JSON built from the package record. `package_files` returns a file tree with sizes and hashes. `package_compare` returns Markdown tables and change lists. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `license_check` returns JSON with the policy it sent and the findings. `fix_suggestions` returns a compact JSON summary of the fix computation. `package_alerts` returns JSON built from the package record. `scan_summary` and `diff_scan` return a trimmed JSON summary. `package_files` returns a file tree with sizes and hashes. `package_compare` returns Markdown tables and change lists. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 
@@ -509,5 +550,6 @@ The OpenAI plugin portal verifies a domain by reading a token it issues. Set `SO
 
 - A local stdio process exits at startup when no browser session or token environment variable is available. Run `socket-mcp login`; use `SOCKET_API_TOKEN` only as a fallback.
 - HTTP OAuth requires all three values: `SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`, and `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET`. Partial configuration makes startup fail.
+- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, `scan_summary`, `diff_scan`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
 - On HTTP deployments, `organizations`, `alerts`, `threat_feed`, `dependency_search`, `fix_suggestions`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
 - If a client does not show a newly added tool, restart the client. The `tools/list` response is cached for up to one hour.

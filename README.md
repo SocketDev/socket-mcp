@@ -244,6 +244,14 @@ See [alerts](docs/service.md#alerts).
 
 See [threat_feed](docs/service.md#threat_feed).
 
+#### scan_summary
+
+See [scan_summary](docs/service.md#scan_summary).
+
+#### diff_scan
+
+See [diff_scan](docs/service.md#diff_scan).
+
 #### dependency_search
 
 See [dependency_search](docs/service.md#dependency_search).

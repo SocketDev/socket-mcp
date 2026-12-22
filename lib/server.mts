@@ -41,6 +41,7 @@ import { defineAlertsTool } from './tool-alerts.mts'
 import { defineDependencySearchTool } from './tool-dependency-search.mts'
 import { defineLicenseCheckTool } from './tool-license-check.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
+import { defineDiffScanTool } from './tool-diff-scan.mts'
 import { definePackageAlertsTool } from './tool-package-alerts.mts'
 import {
   definePackageFileContentsTool,
@@ -49,6 +50,7 @@ import {
 } from './tool-package-files.mts'
 import { definePackageCompareTool } from './tool-package-compare.mts'
 import { defineOrganizationsTool } from './tool-organizations.mts'
+import { defineScanSummaryTool } from './tool-scan-summary.mts'
 import { defineThreatFeedTool } from './tool-threat-feed.mts'
 import { defineFixSuggestionsTool } from './tool-fix-suggestions.mts'
 import { withToolLogging } from './tool-logging.mts'
@@ -141,6 +143,8 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),
+    defineScanSummaryTool(),
+    defineDiffScanTool(),
     defineDependencySearchTool(),
     defineLicenseCheckTool(),
     defineFixSuggestionsTool(),

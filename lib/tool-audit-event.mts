@@ -276,6 +276,8 @@ export function extractToolAuditResources(
     if (
       tool === 'alerts' ||
       tool === 'threat_feed' ||
+      tool === 'scan_summary' ||
+      tool === 'diff_scan' ||
       tool === 'license_check' ||
       tool === 'fix_suggestions'
     ) {
