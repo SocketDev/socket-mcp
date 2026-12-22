@@ -63,7 +63,7 @@ The API response determines which package records appear. Compare the result wit
 
 ### organizations
 
-List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`) require.
+List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`, `fix_suggestions`) require and that `license_check` accepts.
 
 This tool needs a Socket API token. See [Authentication for organization-scoped tools](#authentication-for-organization-scoped-tools) below.
 
@@ -84,39 +84,117 @@ The response is the Socket API's JSON, keyed by organization id. The `slug` is w
 
 ### alerts
 
-List the latest security alerts for one Socket organization: supply-chain, vulnerability, quality, license, and maintenance issues across the org's monitored packages. Backed by `GET /v0/orgs/{org_slug}/alerts`. Results are paginated; pass the previous response's `endCursor` as `cursor` to fetch the next page.
+List the latest security alerts for one Socket organization: supply-chain, vulnerability, quality, license, and maintenance issues across the org's monitored packages. Backed by `GET /v0/orgs/{org_slug}/alerts`. Results are paginated: pass the previous response's `endCursor` as `cursor` and keep paging until `endCursor` is `null`. A page can be empty while later pages still have alerts, so an empty `items` is not the end.
 
-| Parameter       | Type    | Required | Default | Description                                                                           |
-| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------- |
-| `org_slug`      | String  | ✅ Yes   | -       | Organization slug (get it from the `organizations` tool)                              |
-| `severity`      | String  | No       | -       | Comma-separated subset of `low,medium,high,critical`                                  |
-| `status`        | String  | No       | -       | `open` or `cleared`                                                                   |
-| `category`      | String  | No       | -       | Comma-separated subset of `supplyChainRisk,maintenance,quality,license,vulnerability` |
-| `artifact_type` | String  | No       | -       | Comma-separated ecosystems: `npm,pypi,gem,maven,golang,nuget,cargo,chrome,openvsx`    |
-| `artifact_name` | String  | No       | -       | Restrict to a single package name                                                     |
-| `alert_type`    | String  | No       | -       | Comma-separated Socket alert types (e.g. `usesEval,unmaintained`)                     |
-| `repo_slug`     | String  | No       | -       | Comma-separated repository slugs                                                      |
-| `per_page`      | Integer | No       | `100`   | Results per page (1–5000)                                                             |
-| `cursor`        | String  | No       | -       | Pagination cursor - the `endCursor` from a previous response                          |
+| Parameter               | Type    | Required | Default | Description                                                                                                                                           |
+| ----------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org_slug`              | String  | ✅ Yes   | -       | Organization slug (get it from the `organizations` tool)                                                                                              |
+| `severity`              | String  | No       | -       | Comma-separated subset of `low,medium,high,critical`                                                                                                  |
+| `status`                | String  | No       | -       | `open` or `cleared`                                                                                                                                   |
+| `category`              | String  | No       | -       | Comma-separated subset of `supplyChainRisk,maintenance,quality,license,vulnerability`                                                                 |
+| `artifact_type`         | String  | No       | -       | Comma-separated ecosystems: `npm,pypi,gem,maven,golang,nuget,cargo,chrome,openvsx`                                                                    |
+| `artifact_name`         | String  | No       | -       | Restrict to a single package name                                                                                                                     |
+| `alert_type`            | String  | No       | -       | Comma-separated Socket alert types (e.g. `usesEval,unmaintained`)                                                                                     |
+| `repo_slug`             | String  | No       | -       | Comma-separated repository slugs                                                                                                                      |
+| `repo_full_name`        | String  | No       | -       | Comma-separated repository full names (e.g. `my-org/web`)                                                                                             |
+| `repo_labels`           | String  | No       | -       | Comma-separated repository labels                                                                                                                     |
+| `branch`                | String  | No       | -       | Comma-separated branch names                                                                                                                          |
+| `kev`                   | Boolean | No       | -       | `true`: only alerts whose CVE is in the Known Exploited Vulnerabilities catalog; `false`: only alerts without that flag, including alerts with no CVE |
+| `epss`                  | String  | No       | -       | Comma-separated EPSS levels: subset of `low,medium,high,critical`                                                                                     |
+| `priority`              | String  | No       | -       | Comma-separated Socket alert priorities: subset of `low,medium,high,critical`                                                                         |
+| `reachability`          | String  | No       | -       | Comma-separated CVE reachability results, e.g. `reachable,maybe_reachable,direct_dependency,unreachable`                                              |
+| `reachability_analysis` | String  | No       | -       | Comma-separated reachability analysis types: `full-scan,precomputed`                                                                                  |
+| `fix_type`              | String  | No       | -       | Comma-separated fix types: subset of `upgrade,cve,patch,remove`                                                                                       |
+| `patch_status`          | String  | No       | -       | Comma-separated patch statuses: subset of `patch_unavailable,patch_available,patch_applied`                                                           |
+| `direct_dependency`     | Boolean | No       | -       | `true`: only direct dependencies; `false`: only transitive ones                                                                                       |
+| `dev_dependency`        | Boolean | No       | -       | `true`: only development dependencies; `false`: only production ones                                                                                  |
+| `dead_dependency`       | Boolean | No       | -       | `true`: only dead (unused) dependencies; `false`: only live ones                                                                                      |
+| `cve_id`                | String  | No       | -       | Comma-separated CVE IDs                                                                                                                               |
+| `cwe_id`                | String  | No       | -       | Comma-separated CWE IDs                                                                                                                               |
+| `action`                | String  | No       | -       | Comma-separated policy actions: subset of `error,warn,monitor,ignore`                                                                                 |
+| `policy_rule`           | String  | No       | -       | Comma-separated policy rules as `<policy id>:<rule id>`                                                                                               |
+| `created_at`            | Object  | No       | -       | Time range with any of `eq`, `lt`, `lte`, `gt`, `gte`; each a UTC `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD`                                               |
+| `updated_at`            | Object  | No       | -       | Same shape as `created_at`, on when the alert was last updated                                                                                        |
+| `cleared_at`            | Object  | No       | -       | Same shape as `created_at`, on when the alert was cleared. Pair it with `status: "cleared"`: without a status the API returns open alerts only        |
+| `per_page`              | Integer | No       | `100`   | Results per page (1–100)                                                                                                                              |
+| `cursor`                | String  | No       | -       | Pagination cursor - the `endCursor` from a previous response                                                                                          |
 
 ### threat_feed
 
 Look up items in a Socket organization's threat feed: packages recently flagged as malware, typosquats, obfuscated code, and similar. Backed by `GET /v0/orgs/{org_slug}/threat-feed`. Pass the response's `endCursor` as `cursor` to fetch the next page. Stop when `endCursor` is `null`.
 
-| Parameter           | Type    | Required | Default      | Description                                                                                                        |
-| ------------------- | ------- | -------- | ------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `org_slug`          | String  | ✅ Yes   | -            | Organization slug (get it from the `organizations` tool)                                                           |
-| `filter`            | String  | No       | `mal`        | Threat category: `mal` (malware), `vuln`, `typ` (typosquat), `obf` (obfuscated), `mjo`, `kes`, `spy`, etc.         |
-| `ecosystem`         | String  | No       | -            | Ecosystem: `npm`, `pypi`, `gem`, `maven`, `golang`, `nuget`, `cargo`, `chrome`, `openvsx`, `vscode`, `huggingface` |
-| `name`              | String  | No       | -            | Filter by package name                                                                                             |
-| `version`           | String  | No       | -            | Filter by package version                                                                                          |
-| `is_human_reviewed` | Boolean | No       | `false`      | Only return human-reviewed items                                                                                   |
-| `sort`              | String  | No       | `updated_at` | Sort field: `id`, `created_at`, `updated_at`                                                                       |
-| `direction`         | String  | No       | `desc`       | Sort direction: `asc`, `desc`                                                                                      |
-| `updated_after`     | String  | No       | -            | ISO timestamp; only items updated after this                                                                       |
-| `created_after`     | String  | No       | -            | ISO timestamp; only items created after this                                                                       |
-| `per_page`          | Integer | No       | `30`         | Results per page (1–100)                                                                                           |
-| `cursor`            | String  | No       | -            | Pagination cursor - the `endCursor` from a previous response                                                       |
+| Parameter           | Type    | Required | Default      | Description                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | ------- | -------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `org_slug`          | String  | ✅ Yes   | -            | Organization slug (get it from the `organizations` tool)                                                                                                                                                                                                                                                                                                           |
+| `filter`            | String  | No       | `mal`        | Threat category: `mal` (malware, including possible malware), `vuln` (vulnerability), `typo` (typosquat, including possible typosquat), `anom` (anomaly), `spy` (telemetry), `obf` (obfuscated code), `dual` (dual-use tool), `joke` (protestware or joke package), `tp` (all confirmed true positives), `fp` (false positive), `u` (unreviewed), `c` (classified) |
+| `ecosystem`         | String  | No       | -            | Ecosystem: `npm`, `pypi`, `gem`, `maven`, `golang`, `nuget`, `cargo`, `chrome`, `openvsx`, `vscode`, `huggingface`                                                                                                                                                                                                                                                 |
+| `name`              | String  | No       | -            | Filter by package name                                                                                                                                                                                                                                                                                                                                             |
+| `version`           | String  | No       | -            | Filter by package version                                                                                                                                                                                                                                                                                                                                          |
+| `is_human_reviewed` | Boolean | No       | `false`      | Only return human-reviewed items                                                                                                                                                                                                                                                                                                                                   |
+| `sort`              | String  | No       | `updated_at` | Sort field: `id`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                                                       |
+| `direction`         | String  | No       | `desc`       | Sort direction: `asc`, `desc`                                                                                                                                                                                                                                                                                                                                      |
+| `updated_after`     | String  | No       | -            | ISO timestamp; only items updated after this                                                                                                                                                                                                                                                                                                                       |
+| `created_after`     | String  | No       | -            | ISO timestamp; only items created after this                                                                                                                                                                                                                                                                                                                       |
+| `per_page`          | Integer | No       | `30`         | Results per page (1–100)                                                                                                                                                                                                                                                                                                                                           |
+| `cursor`            | String  | No       | -            | Pagination cursor - the `endCursor` from a previous response                                                                                                                                                                                                                                                                                                       |
+
+### dependency_search
+
+Find where your organization uses specific packages: the "am I affected?" check after a `threat_feed` hit, a malware report, or a vulnerability disclosure. Backed by `POST /v0/dependencies/search` (1 quota unit per call). Searches the organization the caller's token belongs to, so it takes no `org_slug`. Needs the `dependencies:list` scope.
+
+Each row names a package (`type`, `namespace`, `name`, `version`, `release`) and where it is used (`repository`, `branch`, `workspace`). `direct` is `true` when the repository depends on the package directly and `false` when it comes in through another package. `purlFilters.valid` and `purlFilters.invalid` list the PURLs the API could and could not parse. If none parse, the tool returns an error instead of rows, because the API would otherwise list every dependency. Paging counts packages, and a package used in several repositories returns one row per repository: while `end` is `false`, call again with `offset` raised by the response's `limit`.
+
+| Parameter | Type     | Required | Default | Description                                                                                                          |
+| --------- | -------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `purls`   | String[] | ✅ Yes   | -       | 1–100 package URLs starting with `pkg:`, e.g. `pkg:npm/lodash@4.17.21`. Leave the version off to match every version |
+| `limit`   | Integer  | No       | `50`    | Packages per page (1–100)                                                                                            |
+| `offset`  | Integer  | No       | `0`     | Packages to skip                                                                                                     |
+
+### license_check
+
+Check packages against a license policy: "can I use this dependency, license-wise?" Backed by `POST /v0/license-policy` (Beta). Pass the packages as `purls` and the policy as `allow` and `warn` lists. Each entry is an SPDX license ID such as `MIT`, a license class such as `permissive` or `copyleft`, or a PURL with globs such as `pkg:npm/lodash?version_glob=4.*`. License data matching neither list is a violation. Pass `org_slug` to start from that organization's license policy (`GET /v0/orgs/{org_slug}/settings/license-policy/view`); `allow` and `warn` then add to the org's lists.
+
+Each call costs 100 quota units however many packages it checks. Put every package in one call instead of calling once per package.
+
+| Parameter               | Type     | Required | Default | Description                                                                                                 |
+| ----------------------- | -------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `purls`                 | String[] | ✅ Yes   | -       | Package URLs to check (1–1000), e.g. `pkg:npm/lodash@4.17.21`                                               |
+| `allow`                 | String[] | No\*     | -       | License IDs, license classes, or PURL globs to allow                                                        |
+| `warn`                  | String[] | No\*     | -       | License IDs, license classes, or PURL globs to warn on                                                      |
+| `org_slug`              | String   | No\*     | -       | Start from this organization's license policy (get it from the `organizations` tool)                        |
+| `toplevel_only`         | Boolean  | No       | -       | Only check top-level license data: registry metadata, LICENSE files, and manifests nearest the package root |
+| `apply_to_unidentified` | Boolean  | No       | -       | Also report license data that could not be identified as a known license                                    |
+| `resolve_licenses`      | Boolean  | No       | `false` | Look up each finding's license name and classes through `POST /v0/license-metadata` (1 extra quota unit)    |
+
+\* Pass at least one `allow` or `warn` entry, or an `org_slug`. The API ignores an empty policy, so the tool refuses one, including an org whose stored policy is empty. With `org_slug`, `toplevel_only` and `apply_to_unidentified` override the org's options only when set.
+
+The result is JSON with the `policy` that was sent and `results`: one row per package, in no set order. Each row lists that package's findings, each with a `level` (`violation`, `warning`, or `monitor`), the license (`spdxAtomOrExtraData`), a `violationExplanation`, and the package file it was found in (`purl`, `filepathOrProvenance`). An empty row means the package has no findings. The API sends no row for a package it could not resolve; when rows are fewer than `purls`, the result adds `uncheckedPackages` and a `warning`. Rows do not say which input they answer, so the result cannot name the unchecked packages. With `resolve_licenses`, `licenses` holds the metadata for up to 100 distinct licenses; `licensesOmitted` counts any beyond that. The lookup fails as a whole when any finding is not a recognized license; `licensesError` then says why and the findings still stand.
+
+`license_check` needs the `packages:list` and `license-policy:read` scopes.
+
+### fix_suggestions
+
+Find the package upgrades that fix known vulnerabilities in a project Socket has scanned. The tool starts a fix computation (`POST /v0/orgs/{org_slug}/fixes/computations`), reads its status (`GET /v0/orgs/{org_slug}/fixes/computations/{computation_id}`) until it finishes or `wait_seconds` runs out, and returns one entry per vulnerability.
+
+Starting a computation costs 10 Socket API quota units. An organization can have at most 10 computations pending or running; past that the start answers `429` and the tool says to wait or resume one. A start whose inputs match a pending or running computation joins it. If the result is not ready in time, the tool returns the `computation_id`; call the tool again with only `org_slug` and `computation_id` to resume. Resuming reads the status only and costs no quota.
+
+The tool needs the `fixes:list` scope. It is not read-only, because a start creates a computation on Socket's side and spends quota, but it never changes the project.
+
+| Parameter                                 | Type     | Required  | Default | Description                                                                                       |
+| ----------------------------------------- | -------- | --------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `org_slug`                                | String   | ✅ Yes    | -       | Organization slug (get it from the `organizations` tool)                                          |
+| `repo_slug`                               | String   | One of    | -       | Repository; uses the latest scan on its default branch. Exactly one of the three targets          |
+| `full_scan_id`                            | String   | One of    | -       | Full scan ID                                                                                      |
+| `tar_hash`                                | String   | One of    | -       | Hash of an uploaded manifest tarball                                                              |
+| `vulnerability_ids`                       | String[] | To start  | -       | GHSA or CVE IDs (up to 100), or `["*"]` for every vulnerability                                   |
+| `allow_major_updates`                     | Boolean  | No        | `false` | Allow fixes that need a major version upgrade                                                     |
+| `minimum_release_age`                     | String   | No        | -       | A number and `s`, `m`, `h`, `d` or `w`, e.g. `1h`, `2d`, `1w`                                     |
+| `include_details`                         | Boolean  | No        | -       | Include advisory details (title, severity, KEV, EPSS, CWEs, a shortened description)              |
+| `include_responsible_direct_dependencies` | Boolean  | No        | -       | Include the direct dependencies that pull in each vulnerable package and the versions that fix it |
+| `computation_id`                          | String   | To resume | -       | Resume a computation; pass no target, IDs or options with it                                      |
+| `wait_seconds`                            | Integer  | No        | `20`    | Seconds to wait for the result (0–25)                                                             |
+
+A finished result lists counts per type and, for up to 50 vulnerabilities (fixable ones first), the `type` (`fixFound`, `partialFixFound`, `noFixAvailable`, `fixNotApplicable` or `errorComputingFix`), the GHSA and CVE IDs, `fixes` (`purl`, `fixedVersion`, `updateType`, `manifestFiles`, `direct`, `dev`), the `unfixable` or `vulnerable` packages with their reasons and any withheld fix, and the error message of a fix that could not be computed. A longer result names the IDs it left out; start a new computation with some of them to see them.
 
 ### package_files
 
@@ -207,7 +285,7 @@ In local stdio mode with `SOCKET_API_TOKEN` set, ask your assistant something li
 
    The server calls `GET /v0/orgs/example-org/alerts` with the same token and returns the matching alerts plus pagination metadata. To page forward, pass the response's `endCursor` back as `cursor`.
 
-The same token scopes every org-scoped tool, so `threat_feed` and `package_files` work the moment `organizations` confirms which slug the token belongs to.
+The same token scopes every org-scoped tool, so `threat_feed`, `fix_suggestions` and `package_files` work the moment `organizations` confirms which slug the token belongs to.
 
 ### Adjusting tool usage via client rules
 
@@ -233,7 +311,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `license_check` returns JSON with the policy it sent and the findings. `fix_suggestions` returns a compact JSON summary of the fix computation. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 
@@ -355,5 +433,5 @@ The OpenAI plugin portal verifies a domain by reading a token it issues. Set `SO
 
 - A local stdio process exits at startup when no browser session or token environment variable is available. Run `socket-mcp login`; use `SOCKET_API_TOKEN` only as a fallback.
 - HTTP OAuth requires all three values: `SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`, and `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET`. Partial configuration makes startup fail.
-- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
+- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, `dependency_search`, `fix_suggestions`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
 - If a client does not show a newly added tool, restart the client. The `tools/list` response is cached for up to one hour.

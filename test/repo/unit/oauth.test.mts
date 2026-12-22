@@ -458,7 +458,7 @@ describe('authorizeToolCalls', () => {
     }
   })
 
-  test('answers 403 insufficient_scope naming the scope the tool needs', () => {
+  test('answers 403 insufficient_scope naming the scope the tool needs plus the held ones', () => {
     const captured = makeMockResponse()
     expect(
       authorizeToolCalls(
@@ -475,8 +475,55 @@ describe('authorizeToolCalls', () => {
       error_description: 'Missing required scopes: alerts:list',
     })
     expect(captured.getHeaders()['WWW-Authenticate']).toBe(
-      `Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list", resource_metadata="${resourceMetadataUrl}", scope="alerts:list"`,
+      `Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list", resource_metadata="${resourceMetadataUrl}", scope="alerts:list threat-feed:list"`,
     )
+  })
+
+  test('steps a baseline token up to fixes:list without dropping its scopes', () => {
+    const stepUpConfig = () =>
+      makeConfig({ requiredScopes: [...allScopes, 'fixes:list'] })
+    const baseline = authInfo([...allScopes])
+    for (const name of ['depscore', 'alerts', 'threat_feed', 'package_files']) {
+      const captured = makeMockResponse()
+      expect(
+        authorizeToolCalls(
+          captured.res,
+          baseline,
+          call(name),
+          resourceBaseUrl,
+          stepUpConfig(),
+        ),
+      ).toBe(true)
+    }
+    const captured = makeMockResponse()
+    expect(
+      authorizeToolCalls(
+        captured.res,
+        baseline,
+        call('fix_suggestions'),
+        resourceBaseUrl,
+        stepUpConfig(),
+      ),
+    ).toBe(false)
+    expect(captured.getStatus()).toBe(403)
+    // A client that re-authorizes with exactly this scope keeps every tool.
+    expect(captured.getHeaders()['WWW-Authenticate']).toBe(
+      `Bearer error="insufficient_scope", error_description="Missing required scopes: fixes:list", resource_metadata="${resourceMetadataUrl}", scope="packages:list alerts:list threat-feed:list fixes:list"`,
+    )
+  })
+
+  test('lets fix_suggestions through while the resource does not advertise fixes:list', () => {
+    const captured = makeMockResponse()
+    expect(
+      authorizeToolCalls(
+        captured.res,
+        authInfo([...allScopes]),
+        call('fix_suggestions'),
+        resourceBaseUrl,
+        config(),
+      ),
+    ).toBe(true)
+    expect(captured.getStatus()).toBe(0)
   })
 
   test('lets a tool through when the token holds its scope', () => {
@@ -505,8 +552,8 @@ describe('authorizeToolCalls', () => {
       ),
     ).toBe(false)
     expect(captured.getStatus()).toBe(403)
-    // RFC 6750: scope is everything the request needs, the description only
-    // what is missing.
+    // RFC 6750: scope is what the request needs plus what the token holds, the
+    // description only what is missing.
     expect(captured.getHeaders()['WWW-Authenticate']).toBe(
       `Bearer error="insufficient_scope", error_description="Missing required scopes: packages:list, alerts:list", resource_metadata="${resourceMetadataUrl}", scope="packages:list alerts:list threat-feed:list"`,
     )

@@ -13,7 +13,11 @@ import {
   EVENTS_EXTENSION,
   MAX_PAGES,
   PATCH_AVAILABLE_EVENT,
+  socketThreatSource,
+  STORM_LIST_MAX,
+  STORM_THRESHOLD,
   streamAlerts,
+  THREAT_CREATED_EVENT,
 } from '../../../lib/events.mts'
 import type { Alert, AlertQuery } from '../../../lib/events.mts'
 import {
@@ -84,6 +88,8 @@ const alert = (id: string, createdAt: string) => ({
 
 beforeEach(() => {
   nock.disableNetConnect()
+  // Debug mode allows the fast polls and fake-event files these tests use.
+  process.env['SOCKET_MCP_EVENTS_DEBUG'] = '1'
   process.env['SOCKET_MCP_EVENTS_POLL_MS'] = '20'
   setStaticApiKey('tok')
 })
@@ -91,13 +97,15 @@ beforeEach(() => {
 afterEach(() => {
   nock.cleanAll()
   nock.enableNetConnect()
+  delete process.env['SOCKET_MCP_EVENTS_DEBUG']
   delete process.env['SOCKET_MCP_EVENTS_POLL_MS']
   delete process.env['SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE']
+  delete process.env['SOCKET_MCP_EVENTS_FAKE_THREATS_FILE']
   delete process.env['SOCKET_MCP_EVENTS_HEARTBEAT_MS']
   setStaticApiKey('')
 })
 
-test('advertises the events extension and lists socket.alert.created', async () => {
+test('advertises the events extension and lists its three events', async () => {
   const { client } = await connect()
   expect(client.getServerCapabilities()?.extensions).toMatchObject({
     [EVENTS_EXTENSION]: {},
@@ -110,6 +118,7 @@ test('advertises the events extension and lists socket.alert.created', async () 
   expect(events.map(e => e['name'])).toEqual([
     ALERT_CREATED_EVENT,
     PATCH_AVAILABLE_EVENT,
+    THREAT_CREATED_EVENT,
   ])
   expect(events[0]).toMatchObject({
     name: ALERT_CREATED_EVENT,
@@ -267,7 +276,8 @@ test('events/stream heartbeats between slow polls', async () => {
   })
   controller.abort()
   await done
-  expect(notes[0]?.params).toMatchObject({ heartbeatMs: 20 })
+  // The grant is the SEP-3415 default; heartbeats still run every 20 ms.
+  expect(notes[0]?.params).toMatchObject({ heartbeatMs: 30_000 })
   expect(nock.isDone()).toBe(true)
   await client.close()
 })
@@ -486,11 +496,19 @@ test('a poll over the page cap finishes before the cursor moves', async () => {
     expect(q['startAfterCursor']).toBe(i === 0 ? undefined : `c${i}`)
   })
   expect(queries[MAX_PAGES + 1]?.['startAfterCursor']).toBeUndefined()
+  // The first tick's MAX_PAGES alerts are a storm, sent as one batch event.
   const ids = notes
     .filter(n => n.method === 'notifications/events/event')
-    .map(n => n.params['eventId'])
-  expect(ids).toContain('my-org:last-page')
-  expect(ids).toContain('my-org:later')
+    .flatMap(n => {
+      const data = n.params['data'] as {
+        alert: Alert
+        batch?: { items: Array<{ alert: Alert }> }
+      }
+      return [data.alert, ...(data.batch?.items ?? []).map(i => i.alert)]
+    })
+    .map(a => a.id)
+  expect(ids).toContain('last-page')
+  expect(ids).toContain('later')
   expect(ids).toHaveLength(MAX_PAGES + 2)
   await client.close()
 })
@@ -656,6 +674,12 @@ async function runStream(
   return { notes, queries }
 }
 
+// The JSON inside a v2 cursor.
+const decode = (cursor: unknown) =>
+  JSON.parse(
+    Buffer.from(String(cursor).slice(3), 'base64url').toString('utf8'),
+  ) as Record<string, unknown>
+
 const eventIds = (notes: Note[]) =>
   notes
     .filter(n => n.method === 'notifications/events/event')
@@ -682,13 +706,13 @@ test('an alert created at or after the start instant fires, one before does not'
 })
 
 test('a resume honors maxAgeMs and reports truncated history', async () => {
-  const hourAgo = new Date(Date.now() - 3_600_000).toISOString()
+  const halfHourAgo = new Date(Date.now() - 30 * 60_000).toISOString()
   const minuteOld = [alert('minute-old', MINUTE_AGO())]
   const limited = await runStream(
     {
       name: ALERT_CREATED_EVENT,
       arguments: { org_slug: 'o' },
-      cursor: hourAgo,
+      cursor: halfHourAgo,
       maxAgeMs: 1000,
     },
     minuteOld,
@@ -704,7 +728,7 @@ test('a resume honors maxAgeMs and reports truncated history', async () => {
     {
       name: ALERT_CREATED_EVENT,
       arguments: { org_slug: 'o' },
-      cursor: hourAgo,
+      cursor: halfHourAgo,
     },
     minuteOld,
   )
@@ -837,7 +861,10 @@ test('a resume inside the overlap still skips alerts that predate the watch', as
     [alert('predates', before), alert('new', after)],
   )
   expect(eventIds(created.notes)).toEqual(['o:new'])
-  expect(created.notes[0]?.params['cursor']).toBe(cursor)
+  expect(decode(created.notes[0]?.params['cursor'])).toMatchObject({
+    hw: watchStart,
+    ws: watchStart,
+  })
   const patched = await runStream(
     { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor },
     [
@@ -956,4 +983,417 @@ test('a malformed alerts response retries the same window, then delivers', async
   expect(windows).toHaveLength(2)
   expect(windows[1]).toBe(windows[0])
   await client.close()
+})
+
+test('a resume from a cursor older than an hour is truncated, even without maxAgeMs', async () => {
+  const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString()
+  const { notes, queries } = await runStream(
+    {
+      name: ALERT_CREATED_EVENT,
+      arguments: { org_slug: 'o' },
+      cursor: `${twoHoursAgo}|${twoHoursAgo}`,
+    },
+    [
+      alert('too-old', new Date(Date.now() - 90 * 60_000).toISOString()),
+      alert('recent', MINUTE_AGO()),
+    ],
+  )
+  expect(notes[0]?.params).toMatchObject({ truncated: true })
+  expect(eventIds(notes)).toEqual(['o:recent'])
+  const since = Date.parse(queries[0]?.createdSince ?? '')
+  expect(since).toBeGreaterThanOrEqual(Date.now() - 3_600_000 - 3000)
+})
+
+test('replaying from any delivered cursor sends no duplicates', async () => {
+  const at = (s: number) => new Date(Date.now() - s * 1000).toISOString()
+  // A watch that started a minute ago; a, b and c arrived since, inside the
+  // overlap window, b and c in the same second.
+  const watchStart = at(60)
+  const watch = `${watchStart}|${watchStart}`
+  const delivered = [alert('a', at(30)), alert('b', at(20)), alert('c', at(20))]
+  const original = await runStream(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: watch },
+    delivered,
+  )
+  const events = original.notes.filter(
+    n => n.method === 'notifications/events/event',
+  )
+  expect(events.map(n => n.params['eventId'])).toEqual(['o:a', 'o:b', 'o:c'])
+  // Resuming from each event's cursor, and from the heartbeat after them,
+  // replays only what came after it.
+  const fresh = alert('d', at(10))
+  const cursors = [
+    ...events.map(n => n.params['cursor'] as string),
+    original.notes.at(-1)?.params['cursor'] as string,
+  ]
+  const expected = [['o:b', 'o:c', 'o:d'], ['o:c', 'o:d'], ['o:d'], ['o:d']]
+  for (const [index, cursor] of cursors.entries()) {
+    const resumed = await runStream(
+      { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor },
+      [...delivered, fresh],
+    )
+    expect(eventIds(resumed.notes)).toEqual(expected[index])
+  }
+})
+
+test('the heartbeat grant follows the client suggestion within 1 to 30 seconds', async () => {
+  const grant = async (heartbeatMs?: number) => {
+    const { notes } = await runStream(
+      {
+        name: ALERT_CREATED_EVENT,
+        arguments: { org_slug: 'o' },
+        cursor: null,
+        ...(heartbeatMs === undefined ? {} : { heartbeatMs }),
+      },
+      [],
+    )
+    return notes[0]?.params['heartbeatMs']
+  }
+  expect(await grant()).toBe(30_000)
+  expect(await grant(5000)).toBe(5000)
+  expect(await grant(120_000)).toBe(30_000)
+  expect(await grant(10)).toBe(1000)
+})
+
+test('a storm in one poll sends one event that lists the batch', async () => {
+  const count = STORM_LIST_MAX + 5
+  const storm = Array.from({ length: count }, (_, index) =>
+    alert(`s${String(index).padStart(3, '0')}`, soonIso()),
+  )
+  const { notes } = await runStream(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    storm,
+  )
+  const events = notes.filter(n => n.method === 'notifications/events/event')
+  expect(events).toHaveLength(1)
+  const data = events[0]?.params['data'] as Record<string, unknown>
+  expect(data).toMatchObject({
+    alert: { id: 's000' },
+    batch: { count, omitted: count - STORM_LIST_MAX },
+  })
+  const batch = data['batch'] as { items: Array<{ alert: { id: string } }> }
+  expect(batch.items).toHaveLength(STORM_LIST_MAX - 1)
+  expect(batch.items[0]?.alert.id).toBe('s001')
+
+  // At the threshold, each alert is still its own event.
+  const calm = await runStream(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    storm.slice(0, STORM_THRESHOLD),
+  )
+  expect(eventIds(calm.notes)).toHaveLength(STORM_THRESHOLD)
+})
+
+test('socket.threat_feed.item_created polls the threat feed and fires each new item once', async () => {
+  const item = (id: number, createdAt: string) => ({
+    id,
+    purl: 'pkg:npm/evil@1.0.0',
+    threatType: 'malware',
+    createdAt,
+  })
+  const queries: Array<Record<string, string>> = []
+  const scope = nock(API)
+    .matchHeader('authorization', 'Bearer tok')
+    .get('/v0/orgs/my-org/threat-feed')
+    .query(q => {
+      queries.push(q as Record<string, string>)
+      return true
+    })
+    .times(3)
+    .reply(200, {
+      results: [item(1, MINUTE_AGO()), item(7, soonIso())],
+      endCursor: null,
+    })
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(
+    client,
+    { org_slug: 'my-org', filter: 'mal', ecosystem: 'npm' },
+    THREAT_CREATED_EVENT,
+  )
+  await vi.waitFor(() => expect(scope.isDone()).toBe(true), { timeout: 5000 })
+  controller.abort()
+  await done
+  for (const q of queries) {
+    expect(q).toMatchObject({
+      sort: 'created_at',
+      direction: 'asc',
+      filter: 'mal',
+      ecosystem: 'npm',
+      per_page: '100',
+    })
+    expect(q['created_after']).toMatch(/^\d+$/u)
+  }
+  const events = notes.filter(n => n.method === 'notifications/events/event')
+  expect(events).toHaveLength(1)
+  expect(events[0]?.params).toMatchObject({
+    eventId: 'my-org:threat:7',
+    name: THREAT_CREATED_EVENT,
+    data: { org_slug: 'my-org', item: { id: '7' } },
+  })
+  await client.close()
+})
+
+test('event arguments are checked per event', async () => {
+  const { client } = await connect()
+  const reject = async (name: string, args: Record<string, unknown>) =>
+    expect(
+      await client
+        .request(
+          {
+            method: 'events/stream',
+            params: { name, arguments: args, cursor: null },
+          },
+          anything,
+        )
+        .catch((error: unknown) => error),
+    ).toMatchObject({ code: -32_602 })
+  await reject(THREAT_CREATED_EVENT, { org_slug: 'o', severity: 'high' })
+  await reject(ALERT_CREATED_EVENT, { org_slug: 'o', filter: 'mal' })
+  await reject(THREAT_CREATED_EVENT, { org_slug: 'o', ecosystem: 'cobol' })
+  await client.close()
+})
+
+test('outside debug mode, fake-event files are ignored and polls stay at 60 seconds', async () => {
+  delete process.env['SOCKET_MCP_EVENTS_DEBUG']
+  const dir = mkdtempSync(path.join(tmpdir(), 'mcp-events-'))
+  const file = path.join(dir, 'alerts.ndjson')
+  writeFileSync(file, '')
+  process.env['SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE'] = file
+  let calls = 0
+  nock(API)
+    .get('/v0/orgs/my-org/alerts')
+    .query(true)
+    .times(5)
+    .reply(200, () => {
+      calls += 1
+      return { items: [] }
+    })
+  const { client, notes } = await connect()
+  const { controller, done } = openStream(client, { org_slug: 'my-org' })
+  await vi.waitFor(() => expect(notes.length).toBeGreaterThan(0))
+  appendFileSync(
+    file,
+    `${JSON.stringify({ id: 'fake', severity: 'critical', createdAt: soonIso() })}\n`,
+  )
+  // With SOCKET_MCP_EVENTS_POLL_MS=20 honored, this would be about 10 polls.
+  await new Promise(resolve => setTimeout(resolve, 200))
+  controller.abort()
+  await done
+  expect(calls).toBe(1)
+  expect(eventIds(notes)).toEqual([])
+  await client.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+// A stub context that records notifications; `stop` decides when to cancel.
+function recordingCtx(
+  controller: AbortController,
+  notes: Note[],
+  stop: (note: Note) => boolean = () => false,
+): ServerContext {
+  return {
+    mcpReq: {
+      id: 1,
+      signal: controller.signal,
+      notify: async (note: Note) => {
+        notes.push(note)
+        if (stop(note)) {
+          controller.abort()
+        }
+      },
+    },
+  } as unknown as ServerContext
+}
+
+test('an item at the edge of the next poll window is not sent twice', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-09T10:00:00.000Z'))
+  const edge = alert('edge', '2026-12-09T10:00:00.300Z')
+  // Each poll moves the clock to the next poll's start; the fourth cancels.
+  const next = [
+    '2026-12-09T10:05:00.800Z',
+    '2026-12-09T10:06:00.000Z',
+    '2026-12-09T10:07:00.000Z',
+  ]
+  const controller = new AbortController()
+  const notes: Note[] = []
+  let calls = 0
+  try {
+    await streamAlerts(
+      { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+      recordingCtx(controller, notes),
+      {
+        pollMs: 0,
+        heartbeatMs: 1,
+        poll: async query => {
+          calls += 1
+          const time = next[calls - 1]
+          if (time) {
+            vi.setSystemTime(new Date(time))
+          } else {
+            controller.abort()
+          }
+          // Like the API, the window starts at the whole second.
+          const since =
+            Math.floor(Date.parse(query.createdSince ?? '') / 1000) * 1000
+          return { alerts: Date.parse(edge.createdAt) >= since ? [edge] : [] }
+        },
+      },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(calls).toBe(4)
+  expect(eventIds(notes)).toEqual(['o:edge'])
+})
+
+test('a paged poll sends its events after the last page, so a cursor never skips an unread page', async () => {
+  const soon = (s: number) => new Date(Date.now() + s * 1000).toISOString()
+  const controller = new AbortController()
+  const notes: Note[] = []
+  let calls = 0
+  let eventsAfterFirstPage = -1
+  await streamAlerts(
+    { name: ALERT_CREATED_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    recordingCtx(
+      controller,
+      notes,
+      note => calls > 1 && note.method === 'notifications/events/heartbeat',
+    ),
+    {
+      pollMs: 60_000,
+      heartbeatMs: 60_000,
+      poll: async () => {
+        calls += 1
+        if (calls === 1) {
+          return { alerts: [alert('late', soon(120))], next: 'p2' }
+        }
+        eventsAfterFirstPage = eventIds(notes).length
+        // The later page holds an older alert, and a newer copy of the first.
+        return {
+          alerts: [
+            alert('early', soon(60)),
+            {
+              ...alert('late', soon(120)),
+              severity: 'high',
+              updatedAt: soon(180),
+            },
+          ],
+        }
+      },
+    },
+  )
+  expect(eventsAfterFirstPage).toBe(0)
+  // The cursor sent between pages records nothing delivered yet.
+  const between = notes.find(n => n.method === 'notifications/events/heartbeat')
+  expect(decode(between?.params['cursor'])).not.toHaveProperty('t')
+  expect(eventIds(notes)).toEqual(['o:early', 'o:late'])
+  const late = notes.filter(n => n.method === 'notifications/events/event')[1]
+  expect(late?.params['data']).toMatchObject({ alert: { severity: 'high' } })
+})
+
+test('patch events are never batched, since one can repeat after a resume', async () => {
+  const storm = Array.from({ length: STORM_THRESHOLD + 2 }, (_, index) => ({
+    ...patchable(`p${String(index).padStart(2, '0')}`, `u${index}`),
+    updatedAt: soonIso(),
+  }))
+  const { notes } = await runStream(
+    { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor: null },
+    storm,
+  )
+  expect(eventIds(notes)).toHaveLength(storm.length)
+})
+
+test('a batch has its own eventId, so dropping a repeated lead never drops the batch', async () => {
+  const watchStart = new Date(Date.now() - 60_000).toISOString()
+  const items = Array.from({ length: STORM_THRESHOLD + 1 }, (_, index) =>
+    alert(`r${String(index).padStart(2, '0')}`, soonIso()),
+  )
+  const { notes } = await runStream(
+    {
+      name: ALERT_CREATED_EVENT,
+      arguments: { org_slug: 'o' },
+      cursor: `${watchStart}|${watchStart}`,
+    },
+    items,
+  )
+  // A v0.9.0 cursor has no mark, so r00 may be a repeat for the client: the
+  // batch's id is not r00's.
+  const ids = eventIds(notes)
+  expect(ids).toHaveLength(1)
+  expect(ids[0]).toMatch(/^o:batch:[0-9a-f]{32}$/u)
+  // A batch with one item swapped gets another id; the same batch, the same.
+  const run = async (list: Alert[]) =>
+    eventIds(
+      (
+        await runStream(
+          {
+            name: ALERT_CREATED_EVENT,
+            arguments: { org_slug: 'o' },
+            cursor: null,
+          },
+          list,
+        )
+      ).notes,
+    )[0]
+  // Same time as r04, so both ends of the batch stay the same.
+  const swapped = items.with(4, { ...items[4]!, id: 'r04a' })
+  expect(await run(items)).toBe(await run(items))
+  expect(await run(swapped)).not.toBe(await run(items))
+})
+
+test('an inherited property name is an unknown event, not bad arguments', async () => {
+  const { client } = await connect()
+  const error = await client
+    .request(
+      {
+        method: 'events/stream',
+        params: {
+          name: 'constructor',
+          arguments: { org_slug: 'o' },
+          cursor: null,
+        },
+      },
+      anything,
+    )
+    .catch((caught: unknown) => caught)
+  expect(error).toMatchObject({ code: -32_023 })
+  await client.close()
+})
+
+test('a patch resume replays the overlap, so a patch that landed late still fires', async () => {
+  const at = (s: number) => new Date(Date.now() - s * 1000).toISOString()
+  const watchStart = at(120)
+  // The stream had delivered "delivered" (updated 20 s ago) before it closed.
+  const cursor = `v2.${Buffer.from(
+    JSON.stringify({
+      hw: at(10),
+      ws: watchStart,
+      t: Date.parse(at(20)),
+      id: 'delivered',
+    }),
+  ).toString('base64url')}`
+  const { notes } = await runStream(
+    { name: PATCH_AVAILABLE_EVENT, arguments: { org_slug: 'o' }, cursor },
+    [
+      { ...patchable('delivered', 'p0'), updatedAt: at(20) },
+      // Gained its patch 30 s ago, but the API only returned it now.
+      { ...patchable('late', 'p1'), updatedAt: at(30) },
+    ],
+  )
+  expect(eventIds(notes)).toEqual(['o:late', 'o:delivered'])
+})
+
+test('a threat feed that repeats its page cursor fails the poll instead of looping', async () => {
+  nock(API)
+    .get('/v0/orgs/o/threat-feed')
+    .query(true)
+    .reply(200, { results: [], endCursor: 'same' })
+  await expect(
+    socketThreatSource(
+      { org_slug: 'o', createdSince: new Date().toISOString() },
+      'tok',
+      '',
+      { cursor: 'same' },
+    ),
+  ).rejects.toThrow('repeated its page cursor')
 })

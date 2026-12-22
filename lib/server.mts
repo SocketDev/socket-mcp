@@ -19,6 +19,10 @@ import { registerEventHandlers } from './events.mts'
 import { readClientSource } from './client-source.mts'
 import type { ClientSource } from './client-source.mts'
 import { isOauthEnabled } from './oauth-config.mts'
+import {
+  PROMPTS_LIST_CACHE_TTL_MS,
+  registerPromptHandlers,
+} from './prompts.mts'
 import { registerResourceHandlers } from './resources.mts'
 import { registerSkillHandlers } from './skills.mts'
 import {
@@ -34,6 +38,8 @@ import type {
 } from './tool-audit-event.mts'
 import { tokenIdentity } from './tool-audit.mts'
 import { defineAlertsTool } from './tool-alerts.mts'
+import { defineDependencySearchTool } from './tool-dependency-search.mts'
+import { defineLicenseCheckTool } from './tool-license-check.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
 import {
   definePackageFileContentsTool,
@@ -42,6 +48,7 @@ import {
 } from './tool-package-files.mts'
 import { defineOrganizationsTool } from './tool-organizations.mts'
 import { defineThreatFeedTool } from './tool-threat-feed.mts'
+import { defineFixSuggestionsTool } from './tool-fix-suggestions.mts'
 import { withToolLogging } from './tool-logging.mts'
 import type { ToolHandler } from './tool-logging.mts'
 import { emitToolAuditEvent } from './tool-audit-sink.mts'
@@ -131,6 +138,9 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),
+    defineDependencySearchTool(),
+    defineLicenseCheckTool(),
+    defineFixSuggestionsTool(),
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),
@@ -202,6 +212,10 @@ export function createConfiguredServer(
           ttlMs: TOOLS_LIST_CACHE_TTL_MS,
           cacheScope: 'public',
         },
+        'prompts/list': {
+          ttlMs: PROMPTS_LIST_CACHE_TTL_MS,
+          cacheScope: 'public',
+        },
       },
     },
   )
@@ -209,6 +223,7 @@ export function createConfiguredServer(
   registerEventHandlers(server, { userAgent })
   registerSkillHandlers(server)
   registerResourceHandlers(server, { userAgent })
+  registerPromptHandlers(server)
 
   server.setRequestHandler('tools/list', () => ({
     __proto__: null,
@@ -302,7 +317,7 @@ export function createConfiguredServer(
         }
         const result = await handler(
           args,
-          toToolHandlerExtra(accessToken, userAgent),
+          toToolHandlerExtra(accessToken, userAgent, ctx.mcpReq.signal),
         )
         handlerResult = result
         outcome = classifyToolOutcome(result)
@@ -591,12 +606,14 @@ export function toPlainSchemaSpec(spec: ValidatedToolSpec): ValidatedToolSpec {
 }
 
 // The per-call context a tool handler receives: the token `tools/call`
-// resolved for this caller and the MCP user agent.
+// resolved for this caller, the MCP user agent, and the request's cancel
+// signal.
 export function toToolHandlerExtra(
   accessToken: string,
   userAgent = buildMcpUserAgent(),
+  signal?: AbortSignal | undefined,
 ): ToolHandlerExtra {
-  return { accessToken, userAgent }
+  return { accessToken, userAgent, ...(signal ? { signal } : {}) }
 }
 
 /**
