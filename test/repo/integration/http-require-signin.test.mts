@@ -11,6 +11,11 @@
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
 
+import {
+  discoverOAuthProtectedResourceMetadata,
+  selectResourceURL,
+} from '@modelcontextprotocol/client'
+import type { OAuthClientProvider } from '@modelcontextprotocol/client'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { httpRequest } from '@socketsecurity/lib-stable/http-request/request'
@@ -78,8 +83,9 @@ async function startOAuthServer(): Promise<void> {
 async function post(
   body: unknown,
   headers?: Record<string, string> | undefined,
+  path = '',
 ): Promise<HttpResponse> {
-  return await httpRequest(endpoint, {
+  return await httpRequest(`${endpoint}${path}`, {
     method: 'POST',
     headers: {
       accept: 'application/json, text/event-stream',
@@ -353,6 +359,111 @@ describe('signed-in requests on the hosted transport', () => {
       })
       // Neither the GET nor the POST interceptor was used.
       expect(upstream.pendingMocks()).toHaveLength(2)
+    },
+  )
+})
+
+describe('the /mcp alias on the hosted transport', () => {
+  test.each([
+    '.well-known/oauth-protected-resource',
+    '.well-known/oauth-protected-resource/mcp',
+    '.well-known/oauth-protected-resource/mcp/',
+  ])('%s serves the one canonical metadata document', async path => {
+    await startOAuthServer()
+    const res = await httpRequest(`${endpoint}${path}`)
+    expect(res.status).toBe(200)
+    expect(res.json()).toEqual({
+      resource: endpoint,
+      authorization_servers: [ISSUER],
+      scopes_supported: RESOURCE_SCOPES.split(' '),
+      bearer_methods_supported: ['header'],
+      resource_name: 'Socket MCP Server',
+    })
+  })
+
+  test('the SDK client discovers the path-suffixed metadata for /mcp and accepts the root resource', async () => {
+    await startOAuthServer()
+    const serverUrl = new URL(`${endpoint}mcp`)
+    const fetched: string[] = []
+    const recordingFetch: typeof fetch = async (input, init) => {
+      fetched.push(String(input))
+      return await fetch(input, init)
+    }
+
+    const metadata = await discoverOAuthProtectedResourceMetadata(
+      serverUrl,
+      undefined,
+      recordingFetch,
+    )
+
+    // RFC 9728 §3.1: a client registered at `/mcp` asks for the suffixed
+    // document first. It is answered directly, with no root fallback.
+    expect(fetched).toEqual([
+      `${endpoint}.well-known/oauth-protected-resource/mcp`,
+    ])
+    expect(metadata.resource).toBe(endpoint)
+    // The root covers `/mcp` by path prefix, so the client requests the
+    // root as its RFC 8707 resource: the exact value the issuer matches.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double / fixture cast: selectResourceURL reads only the optional validateResourceURL hook.
+    const provider = {} as unknown as OAuthClientProvider
+    const resource = await selectResourceURL(serverUrl, provider, metadata)
+    expect(resource?.href).toBe(endpoint)
+  })
+
+  test.each(['mcp', 'mcp/'])(
+    'an anonymous initialize on /%s is challenged with the root metadata URL',
+    async path => {
+      await startOAuthServer()
+      const res = await post(
+        initializeBody(LEGACY_PROTOCOL_VERSION),
+        undefined,
+        path,
+      )
+      expect(res.status).toBe(401)
+      expect(res.headers['www-authenticate']).toBe(expectedChallenge())
+    },
+  )
+
+  test.each(['mcp', 'mcp/'])(
+    'a token issued for the root resource is served on /%s',
+    async path => {
+      await startOAuthServer()
+      nock(ISSUER).post('/introspect').twice().reply(200, {
+        active: true,
+        aud: endpoint,
+        client_id: 'chat-client',
+        scope: RESOURCE_SCOPES,
+      })
+      const upstream = nock('https://api.socket.dev')
+        .post('/v0/purl')
+        .query(true)
+        .matchHeader('authorization', 'Bearer caller-token')
+        .reply(
+          200,
+          `${JSON.stringify({
+            type: 'npm',
+            name: 'express',
+            version: '4.18.2',
+            score: { overall: 0.8 },
+          })}\n`,
+        )
+      const auth = { authorization: 'Bearer caller-token' }
+
+      const init = await post(
+        initializeBody(LEGACY_PROTOCOL_VERSION),
+        auth,
+        path,
+      )
+      expect(init.status).toBe(200)
+
+      const call = await post(
+        toolCallBody('depscore', DEPSCORE_ARGS),
+        auth,
+        path,
+      )
+      expect(call.status).toBe(200)
+      expect(call.text()).toContain('pkg:npm/express@4.18.2')
+      expect(upstream.isDone()).toBe(true)
     },
   )
 })

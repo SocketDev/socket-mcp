@@ -50,6 +50,12 @@ import { VERSION } from './version.mts'
 // is far above any legitimate MCP JSON-RPC frame.
 const MAX_POST_BODY_BYTES = 4 * 1024 * 1024
 
+// The paths the MCP endpoint answers on. `/` is canonical; `/mcp` is the path
+// many clients register by habit, so it is served too rather than answered
+// with a 404. Both share one handler, one auth pipeline and one canonical
+// OAuth resource (the origin root).
+const MCP_ENDPOINT_PATHS: ReadonlySet<string> = new Set(['/', '/mcp', '/mcp/'])
+
 // Thrown by readPostBody when the body exceeds MAX_POST_BODY_BYTES, so the
 // caller can answer 413 instead of a generic 500.
 export class PayloadTooLargeError extends Error {
@@ -362,7 +368,7 @@ export async function routeRequest(
     return
   }
 
-  if (url.pathname !== '/') {
+  if (!MCP_ENDPOINT_PATHS.has(url.pathname)) {
     res.writeHead(404)
     res.end('Not found')
     return

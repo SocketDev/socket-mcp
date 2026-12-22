@@ -68,6 +68,24 @@ export type AuthenticatedRequest = IncomingMessage & { auth?: AuthInfo }
 export const OAUTH_PROTECTED_RESOURCE_METADATA_PATH =
   '/.well-known/oauth-protected-resource'
 
+// The paths that serve the protected-resource metadata. RFC 9728 §3.1 has a
+// client that registered `https://host/mcp` probe the path-suffixed
+// `/.well-known/oauth-protected-resource/mcp` first, so the `/mcp` alias of
+// the MCP endpoint gets its suffixed form too. Every path answers with the
+// same document: the canonical resource stays the origin root, because the
+// issuer matches the token audience against exactly that URL. A client that
+// registered `/mcp` accepts it, since the root covers `/mcp` by path prefix.
+const OAUTH_PROTECTED_RESOURCE_METADATA_PATHS: ReadonlySet<string> = new Set([
+  OAUTH_PROTECTED_RESOURCE_METADATA_PATH,
+  `${OAUTH_PROTECTED_RESOURCE_METADATA_PATH}/mcp`,
+  `${OAUTH_PROTECTED_RESOURCE_METADATA_PATH}/mcp/`,
+])
+
+// Whether `pathname` serves the protected-resource metadata document.
+export function isProtectedResourceMetadataPath(pathname: string): boolean {
+  return OAUTH_PROTECTED_RESOURCE_METADATA_PATHS.has(pathname)
+}
+
 // Run the bearer-token validation pipeline for incoming MCP requests:
 // presence check → format check → introspection → audience → expiry. Each
 // failure step emits the matching RFC 6750 / RFC 7662 error. Scope checks run
