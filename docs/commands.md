@@ -173,21 +173,24 @@ WWW-Authenticate: Bearer error="invalid_token", error_description="Invalid or ex
   resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="packages:list"
 ```
 
-Scopes are checked per tool call, not per request. A valid token with only some of the scopes can still run `initialize`, `tools/list`, and the tools whose scopes it holds. A `tools/call` for a tool whose scope the token lacks answers HTTP `403` before any response starts. The challenge's `scope` lists every scope that tool needs, so the client can step up:
+Scopes are checked per tool call, not per request. A valid token with only some of the scopes can still run `initialize`, `tools/list`, and the tools whose scopes it holds. A `tools/call` for a tool whose scope the token lacks answers HTTP `403` before any response starts. The challenge's `scope` lists every scope that tool needs plus the advertised scopes the token already holds, so a client that asks for exactly that set keeps what it had. For a token holding `packages:list threat-feed:list`:
 
 ```text
 WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing required scopes: alerts:list",
-  resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="alerts:list"
+  resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="packages:list alerts:list threat-feed:list"
 ```
 
-| Tool                                                          | Scope              |
-| ------------------------------------------------------------- | ------------------ |
-| `depscore`, `package_compare`, `package_files`                | `packages:list`    |
-| `alerts`                                                      | `alerts:list`      |
-| `threat_feed`                                                 | `threat-feed:list` |
-| `organizations`, `package_file_contents`, `package_file_grep` | None               |
+| Tool                                                          | Scope                                     |
+| ------------------------------------------------------------- | ----------------------------------------- |
+| `depscore`, `package_compare`, `package_files`                | `packages:list`                           |
+| `alerts`                                                      | `alerts:list`                             |
+| `threat_feed`                                                 | `threat-feed:list`                        |
+| `dependency_search`                                           | `dependencies:list`                       |
+| `license_check`                                               | `packages:list` and `license-policy:read` |
+| `fix_suggestions`                                             | `fixes:list`                              |
+| `organizations`, `package_file_contents`, `package_file_grep` | None                                      |
 
-Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. A batch whose calls need a missing scope gets one `403` for the whole batch.
+Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. Add `fixes:list` to that list to enable the `fix_suggestions` check; tokens issued without it keep working for every other tool. A batch whose calls need a missing scope gets one `403` for the whole batch.
 
 > [!IMPORTANT]
 > **Audience validation.** Every OAuth access token must include an `aud` claim naming this MCP resource. Tokens with a missing or different audience receive `401`. Authorize again with the resource URL from `GET /.well-known/oauth-protected-resource`; refreshing an older unbound grant will not add its audience. Custom authorization servers must include the resource in `aud` on introspection.

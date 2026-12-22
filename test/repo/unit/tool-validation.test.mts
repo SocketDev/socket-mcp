@@ -44,6 +44,30 @@ const validArguments: Record<string, Record<string, unknown>> = {
     per_page: 30,
     cursor: 'next-page',
   },
+  dependency_search: {
+    purls: ['pkg:npm/fictional-package@1.0.0'],
+    limit: 50,
+    offset: 0,
+  },
+  license_check: {
+    purls: ['pkg:npm/fictional-package@1.0.0'],
+    allow: ['permissive'],
+    warn: ['copyleft'],
+    org_slug: 'fictional-org',
+    toplevel_only: true,
+    apply_to_unidentified: false,
+    resolve_licenses: true,
+  },
+  fix_suggestions: {
+    org_slug: 'fictional-org',
+    repo_slug: 'fictional-repo',
+    vulnerability_ids: ['GHSA-aaaa-bbbb-cccc', 'CVE-2024-12345'],
+    allow_major_updates: false,
+    minimum_release_age: '2d',
+    include_details: true,
+    include_responsible_direct_dependencies: true,
+    wait_seconds: 10,
+  },
   package_files: {
     ecosystem: 'npm',
     depname: 'fictional-package',
@@ -90,7 +114,7 @@ function expectInvalid(toolName: string, argumentsValue: unknown): string {
 }
 
 describe('tool argument validation', () => {
-  test('accepts a valid argument object for all eight tools', () => {
+  test('accepts a valid argument object for every tool', () => {
     for (const toolName of toolNames) {
       expect(validate(toolName, validArguments[toolName])).toEqual({
         valid: true,
@@ -128,6 +152,9 @@ describe('tool argument validation', () => {
       'depscore',
       'alerts',
       'threat_feed',
+      'dependency_search',
+      'license_check',
+      'fix_suggestions',
       'package_files',
       'package_file_contents',
       'package_file_grep',
@@ -173,7 +200,7 @@ describe('tool argument validation', () => {
         direction: 'sideways',
       }),
     ).toMatchObject({ valid: false })
-    for (const perPage of [0, 1.5, 5001]) {
+    for (const perPage of [0, 1.5, 101, 5000]) {
       expect(
         validate('alerts', {
           org_slug: 'fictional-org',
@@ -182,7 +209,7 @@ describe('tool argument validation', () => {
       ).toMatchObject({ valid: false })
     }
     expect(
-      validate('alerts', { org_slug: 'fictional-org', per_page: 5000 }),
+      validate('alerts', { org_slug: 'fictional-org', per_page: 100 }),
     ).toMatchObject({ valid: true })
     for (const perPage of [0, 1.5, 101]) {
       expect(
@@ -198,14 +225,6 @@ describe('tool argument validation', () => {
         per_page: 100,
       }),
     ).toMatchObject({ valid: true })
-    for (const perPage of [0, 1.5, 5001]) {
-      expect(
-        validate('alerts', {
-          org_slug: 'fictional-org',
-          per_page: perPage,
-        }),
-      ).toMatchObject({ valid: false })
-    }
     for (const [contextLines, maxMatches] of [
       [-1, 1],
       [1.5, 1],
@@ -237,6 +256,15 @@ describe('tool argument validation', () => {
         }),
       ).toMatchObject({ valid: true })
     }
+  })
+
+  test('dependency_search takes only pkg: PURLs', () => {
+    // The API would drop a bare name and search without a filter.
+    expectInvalid('dependency_search', { purls: ['lodash'] })
+    expectInvalid('dependency_search', { purls: [] })
+    expect(
+      validate('dependency_search', { purls: [' pkg:npm/lodash'] }),
+    ).toEqual({ valid: true })
   })
 
   test('rejects unknown top-level and nested package fields', () => {

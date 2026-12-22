@@ -23,6 +23,10 @@ const PROTECTED_RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource'
 const AUTHORIZATION_SERVER_METADATA_PATH =
   '/.well-known/oauth-authorization-server'
 const REQUIRED_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
+// Requested only when the resource advertises them, so a sign-in works both
+// before and after the hosted resource starts advertising a newer tool's
+// scope. A grant without one still works; only that tool's calls fail.
+const OPTIONAL_SCOPES = ['dependencies:list', 'license-policy:read']
 const REQUEST_TIMEOUT_MS = 20_000
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000
 const RESPONSE_LIMIT_BYTES = 256 * 1024
@@ -37,6 +41,9 @@ interface LocalOAuthMetadata {
   registrationEndpoint: string
   tokenEndpoint: string
   revocationEndpoint: string | undefined
+  // The scopes to request: every required scope plus the optional scopes the
+  // resource advertises.
+  scopes: string[]
 }
 
 interface LocalOAuthCredentials {
@@ -117,6 +124,18 @@ function configuredOAuthTarget(): { issuer: string; resource: string } {
     resourceUrl.hostname = `mcp.${resourceUrl.hostname.slice(4)}`
   }
   return { issuer: issuerUrl.origin, resource: resourceUrl.href }
+}
+
+// A granted or saved scope set holds every required scope and nothing this
+// client does not know.
+function isAcceptedScopeSet(scopes: readonly string[]): boolean {
+  return (
+    REQUIRED_SCOPES.every(scope => scopes.includes(scope)) &&
+    scopes.every(
+      scope =>
+        REQUIRED_SCOPES.includes(scope) || OPTIONAL_SCOPES.includes(scope),
+    )
+  )
 }
 
 function metadataUrl(base: string, pathname: string): string {
@@ -258,6 +277,10 @@ async function discoverOAuthMetadata(
       metadata['revocation_endpoint'] === undefined
         ? undefined
         : trustedEndpoint(metadata['revocation_endpoint'], target.issuer),
+    scopes: [
+      ...REQUIRED_SCOPES,
+      ...OPTIONAL_SCOPES.filter(scope => supportedScopes.includes(scope)),
+    ],
   }
 }
 
@@ -313,10 +336,8 @@ function validCredentials(value: unknown): value is LocalOAuthCredentials {
     !Number.isFinite(credentials['expiresAt']) ||
     credentials['expiresAt'] <= 0 ||
     !Array.isArray(scopes) ||
-    scopes.some(
-      scope => typeof scope !== 'string' || !REQUIRED_SCOPES.includes(scope),
-    ) ||
-    REQUIRED_SCOPES.some(scope => !scopes.includes(scope)) ||
+    scopes.some(scope => typeof scope !== 'string') ||
+    !isAcceptedScopeSet(scopes) ||
     (credentials['refreshToken'] !== undefined &&
       (typeof credentials['refreshToken'] !== 'string' ||
         !credentials['refreshToken']))
@@ -453,7 +474,9 @@ async function withCredentialLock<T>(action: () => Promise<T>): Promise<T> {
 
 function parseTokenResponse(
   response: { status: number; body: Record<string, unknown> },
-  fallbackScopes: string[],
+  // The scopes requested at sign-in, or granted to the refreshed session.
+  // The response may grant fewer, down to the required ones, never more.
+  requestedScopes: string[],
   metadata: Pick<LocalOAuthMetadata, 'tokenEndpoint' | 'revocationEndpoint'> & {
     issuer: string
     resource: string
@@ -485,10 +508,10 @@ function parseTokenResponse(
   const scopes =
     typeof body['scope'] === 'string'
       ? body['scope'].split(/\s+/u).filter(Boolean)
-      : fallbackScopes
+      : requestedScopes
   if (
-    REQUIRED_SCOPES.some(scope => !scopes.includes(scope)) ||
-    scopes.some(scope => !REQUIRED_SCOPES.includes(scope))
+    !isAcceptedScopeSet(scopes) ||
+    scopes.some(scope => !requestedScopes.includes(scope))
   ) {
     throw oauthError(
       'The authorization server did not grant the required read-only permissions.',
@@ -652,7 +675,7 @@ export async function loginWithBrowserOAuth(): Promise<void> {
       response_type: 'code',
       client_id: clientId,
       redirect_uri: redirectUri,
-      scope: REQUIRED_SCOPES.join(' '),
+      scope: metadata.scopes.join(' '),
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
@@ -676,7 +699,7 @@ export async function loginWithBrowserOAuth(): Promise<void> {
         resource: metadata.resource,
       }),
     })
-    const credentials = parseTokenResponse(tokenResponse, REQUIRED_SCOPES, {
+    const credentials = parseTokenResponse(tokenResponse, metadata.scopes, {
       ...metadata,
       clientId,
     })
