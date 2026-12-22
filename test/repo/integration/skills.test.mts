@@ -6,7 +6,9 @@ import { expect, test } from 'vitest'
 
 import { EVENTS_EXTENSION } from '../../../lib/events.mts'
 import { createConfiguredServer } from '../../../lib/server.mts'
+import { SOCKET_FIREWALL_SKILL } from '../../../lib/skill-socket-firewall.mts'
 import {
+  FIREWALL_SKILL_URI,
   PATCH_SKILL_URI,
   SKILLS_EXTENSION,
   WATCH_SKILL_URI,
@@ -55,6 +57,7 @@ test('skills/list manifests match the bytes resources/read serves', async () => 
   expect(skills.map(skill => skill['uri'])).toEqual([
     WATCH_SKILL_URI,
     PATCH_SKILL_URI,
+    FIREWALL_SKILL_URI,
   ])
   expect(list['ttlMs']).toBeGreaterThan(0)
 
@@ -64,6 +67,10 @@ test('skills/list manifests match the bytes resources/read serves', async () => 
     const read = await client.readResource({ uri: skill['uri'] })
     const text = (read.contents[0] as { text: string }).text
     expect(text.startsWith(`---\nname: ${name}\n`)).toBe(true)
+    if (skill['uri'] === FIREWALL_SKILL_URI) {
+      // Served byte for byte as synced from sauce.
+      expect(text).toBe(SOCKET_FIREWALL_SKILL)
+    }
     expect(skill['resources']).toEqual([
       {
         uri: skill['uri'],
@@ -74,17 +81,24 @@ test('skills/list manifests match the bytes resources/read serves', async () => 
   }
 
   const { resources } = await client.listResources()
-  expect(resources.map(r => r.uri)).toEqual([WATCH_SKILL_URI, PATCH_SKILL_URI])
+  expect(resources.map(r => r.uri)).toEqual([
+    WATCH_SKILL_URI,
+    PATCH_SKILL_URI,
+    FIREWALL_SKILL_URI,
+  ])
   await client.close()
 })
 
 test('skills/get returns the skill and rejects unknown uris', async () => {
   const client = await connect()
-  const got = await client.request(
-    { method: 'skills/get', params: { uri: WATCH_SKILL_URI } },
+  const firewall = await client.request(
+    { method: 'skills/get', params: { uri: FIREWALL_SKILL_URI } },
     anything,
   )
-  expect((got['skill'] as Record<string, unknown>)['uri']).toBe(WATCH_SKILL_URI)
+  expect(firewall['skill']).toMatchObject({
+    uri: FIREWALL_SKILL_URI,
+    frontmatter: { name: 'socket-firewall' },
+  })
   await expect(
     client.request(
       { method: 'skills/get', params: { uri: 'skill://socket/nope/SKILL.md' } },

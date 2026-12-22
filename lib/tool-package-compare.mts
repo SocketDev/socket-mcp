@@ -11,13 +11,12 @@
 import { Type } from '@sinclair/typebox'
 
 import { PackageURL } from '@socketregistry/packageurl-js'
-import { ResponseError, SocketSdk } from '@socketsecurity/sdk'
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 import { isObject } from '@socketsecurity/lib-stable/objects/predicates'
 
 import { deduplicateArtifacts } from './artifacts.mts'
-import { extractFileList, formatSize } from './files.mts'
-import type { FileListEntry, RawFileListResponse } from './files.mts'
+import { fetchFileList, formatSize } from './files.mts'
+import type { FileListEntry } from './files.mts'
 import { logger } from './logger.mts'
 import { errorResult } from './server.mts'
 import type { ToolErrorResult, ToolOkResult } from './server.mts'
@@ -31,11 +30,7 @@ import {
   SOCKET_PURL_ALERTS_URL,
 } from './tool-depscore.mts'
 import type { DepscoreRequest } from './tool-depscore.mts'
-import {
-  markToolOutcome,
-  markUpstreamHttpOutcome,
-  UpstreamHttpError,
-} from './tool-outcome.mts'
+import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { defineToolSchema } from './tool-validation.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
@@ -635,18 +630,9 @@ async function diffFileLists(
   userAgent: string | undefined,
 ): Promise<string> {
   try {
-    const sdk = new SocketSdk(accessToken, {
-      authScheme: 'bearer',
-      // The batch request's host, so a debug or proxy setup sends both calls
-      // to the same API.
-      baseUrl: new URL('/v0/', SOCKET_PURL_ALERTS_URL).toString(),
-      // One attempt: the agent decides whether to retry.
-      retries: 0,
-      userAgent: resolveMcpUserAgent(userAgent),
-    })
     const [before, after] = await Promise.all([
-      fetchFiles(sdk, beforePurl),
-      fetchFiles(sdk, afterPurl),
+      fetchFiles(beforePurl, accessToken, userAgent),
+      fetchFiles(afterPurl, accessToken, userAgent),
     ])
     return formatFileDiff(diffFileEntries(before, after))
   } catch (e) {
@@ -656,31 +642,21 @@ async function diffFileLists(
 }
 
 // `/v0/purl/file-list/{purl}` is undocumented, so a failure here degrades the
-// file diff instead of failing the comparison.
+// file diff instead of failing the comparison. The fetch is the same raw
+// client package_files uses: the SDK's getPurlFileList rejects lists over
+// 10 MiB (SURF-2462).
 async function fetchFiles(
-  sdk: SocketSdk,
   purl: string,
+  accessToken: string,
+  userAgent: string | undefined,
 ): Promise<FileListEntry[]> {
-  let result
-  try {
-    result = await sdk.getPurlFileList(purl)
-  } catch (e) {
-    // The SDK throws on a 5xx and keeps the response on the cause.
-    if (e instanceof Error && e.cause instanceof ResponseError) {
-      throw new UpstreamHttpError(
-        e.cause.response.status,
-        `file list for ${purl} failed [${e.cause.response.status}]`,
-      )
-    }
-    throw e
-  }
-  if (!result.success) {
-    throw new UpstreamHttpError(
-      result.status,
-      `file list for ${purl} failed [${result.status}]: ${result.error}`,
-    )
-  }
-  return extractFileList(result.data as RawFileListResponse, {
+  const result = await fetchFileList(purl, {
+    // The batch request's host, so a debug or proxy setup sends both calls
+    // to the same API.
+    baseUrl: new URL(SOCKET_PURL_ALERTS_URL).origin,
     includeHashes: true,
+    authToken: accessToken,
+    userAgent: resolveMcpUserAgent(userAgent),
   })
+  return result.files
 }
