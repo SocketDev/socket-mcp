@@ -628,7 +628,8 @@
             "type": "string"
           },
           "pattern": {
-            "description": "JavaScript regular expression. Plain literal strings work too. Anchors and character classes are supported.",
+            "maxLength": 1000,
+            "description": "JavaScript regular expression, up to 1000 characters. Plain literal strings work too. Anchors and character classes are supported.",
             "type": "string"
           },
           "caseInsensitive": {

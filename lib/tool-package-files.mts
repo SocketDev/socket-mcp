@@ -11,8 +11,15 @@ import {
   readPackageBlob,
   readPackageFileList,
 } from './package-resources.mts'
+import {
+  GREP_MAX_LINE_LENGTH,
+  GREP_MAX_PATTERN_LENGTH,
+  GREP_TIMEOUT_MS,
+  runGrepInWorker,
+} from './package-file-grep-worker.mts'
+import type { GrepWorkerResult } from './package-file-grep-worker.mts'
 import { buildPurl } from './purl.mts'
-import type { ValidatedToolSpec } from './tool-types.mts'
+import type { ToolCallResult, ValidatedToolSpec } from './tool-types.mts'
 import { markToolOutcome, markUpstreamHttpOutcome } from './tool-outcome.mts'
 import { defineToolSchema } from './tool-validation.mts'
 
@@ -96,8 +103,8 @@ const packageFileGrepSchema = defineToolSchema(
           'Blob hash exactly as shown by `package_files` (the token printed after each file size)',
       }),
       pattern: Type.String({
-        description:
-          'JavaScript regular expression. Plain literal strings work too. Anchors and character classes are supported.',
+        maxLength: GREP_MAX_PATTERN_LENGTH,
+        description: `JavaScript regular expression, up to ${GREP_MAX_PATTERN_LENGTH} characters. Plain literal strings work too. Anchors and character classes are supported.`,
       }),
       caseInsensitive: Type.Optional(
         Type.Boolean({
@@ -223,8 +230,7 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
   return {
     name: 'package_file_grep',
     title: 'Package File Grep Tool',
-    description:
-      'Search a single file from a package for lines matching a JavaScript regular expression. Pass the `hash` printed next to each entry in `package_files` output. The file is fetched from Socket once per session and cached, so repeated greps on the same hash skip the network. Returns matching lines with line numbers (grep -n style); binary files are refused. Useful for locating a specific symbol, import, or string inside a dependency without dumping the whole file.',
+    description: `Search a single file from a package for lines matching a JavaScript regular expression. Pass the \`hash\` printed next to each entry in \`package_files\` output. The file is fetched from Socket once per session and cached, so repeated greps on the same hash skip the network. Returns matching lines with line numbers (grep -n style); binary files are refused. Useful for locating a specific symbol, import, or string inside a dependency without dumping the whole file. Limits: the pattern is at most ${GREP_MAX_PATTERN_LENGTH} characters, only the first ${GREP_MAX_LINE_LENGTH} characters of each line are searched, and a search that runs longer than ${GREP_TIMEOUT_MS} ms is stopped and returns an error; simplify the pattern (avoid nested quantifiers such as \`(a+)+\`) and retry.`,
     ...packageFileGrepSchema,
     annotations: {
       readOnlyHint: true,
@@ -240,9 +246,26 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
       const cap = maxMatches ?? 100
       const ctx = contextLines ?? 0
       logger.info({ tool: 'package_file_grep' }, 'tool invoked')
-      let re: RegExp
+      const flags = caseInsensitive ? 'i' : ''
+      if (pattern.length > GREP_MAX_PATTERN_LENGTH) {
+        return markToolOutcome(
+          {
+            __proto__: null,
+            content: [
+              {
+                type: 'text',
+                text: `Pattern is ${pattern.length} characters; the limit is ${GREP_MAX_PATTERN_LENGTH}.`,
+              },
+            ],
+            isError: true,
+          },
+          'invalid',
+        )
+      }
       try {
-        re = new RegExp(pattern, caseInsensitive ? 'i' : '')
+        // Compile here only to reject a bad pattern before the fetch; the
+        // match itself runs in a worker.
+        void new RegExp(pattern, flags)
       } catch (e) {
         const errorMsg = `Invalid regular expression: ${errorMessage(e)}`
         return markToolOutcome(
@@ -271,20 +294,43 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
             isError: true,
           }
         }
-        const lines = blob.text.split(/\r?\n/)
-        const matchIndexes = findPackageFileMatches(lines, re, cap)
+        const search = await runGrepInWorker({
+          cap,
+          flags,
+          pattern,
+          text: blob.text,
+        })
+        if (search.kind !== 'matches') {
+          const failure: ToolCallResult = {
+            __proto__: null,
+            content: [{ type: 'text', text: grepFailureText(search) }],
+            isError: true,
+          }
+          // A timeout is the caller's pattern, not a server fault.
+          return search.kind === 'timeout'
+            ? markToolOutcome(failure, 'invalid')
+            : failure
+        }
+        const { clipped, matchIndexes } = search
+        const lineNote = clipped
+          ? `\n[note: searched only the first ${GREP_MAX_LINE_LENGTH} characters of long lines]`
+          : ''
         if (matchIndexes.length === 0) {
           return {
             __proto__: null,
             content: [
               {
                 type: 'text',
-                text: `${label}: no matches for /${pattern}/${caseInsensitive ? 'i' : ''}`,
+                text: `${label}: no matches for /${pattern}/${caseInsensitive ? 'i' : ''}${lineNote}${blob.truncated ? '\n[note: searched only the first 1 MB]' : ''}`,
               },
             ],
           }
         }
-        const out = formatPackageFileMatches(lines, matchIndexes, ctx)
+        const out = formatPackageFileMatches(
+          blob.text.split(/\r?\n/),
+          matchIndexes,
+          ctx,
+        )
         const truncationNote = blob.truncated
           ? `\n[note: file is ${blob.bytes} bytes; searched only the first 1 MB]`
           : ''
@@ -298,7 +344,7 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
           content: [
             {
               type: 'text',
-              text: `${header}\n${out.join('\n')}${truncationNote}${capNote}`,
+              text: `${header}\n${out.join('\n')}${lineNote}${truncationNote}${capNote}`,
             },
           ],
         }
@@ -429,21 +475,17 @@ function invalidBlobHashResult(
   )
 }
 
-export function findPackageFileMatches(
-  lines: string[],
-  pattern: RegExp,
-  cap: number,
-): number[] {
-  const matches: number[] = []
-  for (let index = 0; index < lines.length; index += 1) {
-    if (pattern.test(lines[index]!)) {
-      matches.push(index)
-      if (matches.length >= cap) {
-        break
-      }
-    }
+function grepFailureText(
+  search: Exclude<GrepWorkerResult, { kind: 'matches' }>,
+): string {
+  switch (search.kind) {
+    case 'busy':
+      return 'Too many package_file_grep searches are running. Retry shortly.'
+    case 'timeout':
+      return `Search stopped after ${GREP_TIMEOUT_MS} ms. Simplify the pattern (avoid nested quantifiers such as (a+)+) and retry.`
+    case 'error':
+      return `Search failed: ${search.message}`
   }
-  return matches
 }
 
 export function formatPackageFileMatches(
@@ -451,6 +493,7 @@ export function formatPackageFileMatches(
   matchIndexes: number[],
   contextLines: number,
 ): string[] {
+  const matches = new Set(matchIndexes)
   const lineWidth = String(lines.length).length
   const formatLine = (index: number, separator: ':' | '-'): string =>
     `${String(index + 1).padStart(lineWidth, ' ')}${separator} ${lines[index]}`
@@ -468,7 +511,7 @@ export function formatPackageFileMatches(
       index <= end;
       index += 1
     ) {
-      output.push(formatLine(index, index === matchIndex ? ':' : '-'))
+      output.push(formatLine(index, matches.has(index) ? ':' : '-'))
     }
     lastPrinted = end
   }

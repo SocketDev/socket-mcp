@@ -356,6 +356,8 @@ Search a single file from a package for lines matching a JavaScript regular expr
 | `maxMatches`      | Integer | No       | `100`   | Cap on matching lines returned (1–500)                  |
 | `path`            | String  | No       | -       | File path, for display only; does not affect the lookup |
 
+Use up to 1,000 characters per pattern. The search checks the first 10,000 characters of each line. It stops after one second. If it times out, try a simpler pattern.
+
 ### Authentication for organization-scoped tools
 
 Sign in with Socket OAuth to use the hosted server.

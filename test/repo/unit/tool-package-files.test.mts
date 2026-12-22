@@ -1,8 +1,17 @@
+import crypto from 'node:crypto'
+
 import nock from 'nock'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { normalizePath } from '@socketsecurity/lib-stable/paths/normalize'
 
+import * as grepWorker from '../../../lib/package-file-grep-worker.mts'
+import {
+  GREP_MAX_LINE_LENGTH,
+  GREP_MAX_PATTERN_LENGTH,
+  GREP_TIMEOUT_MS,
+  runGrepInWorker,
+} from '../../../lib/package-file-grep-worker.mts'
 import {
   buildPurlForFiles,
   definePackageFileContentsTool,
@@ -327,6 +336,70 @@ describe('package_file_grep tool handler', () => {
     expect(result.content[0]!.text).toMatch(/Invalid regular expression/)
   })
 
+  test('rejects a pattern over the length cap before fetching', async () => {
+    const result = await definePackageFileGrepTool().handler(
+      { hash: uniqueHash(), pattern: 'a'.repeat(GREP_MAX_PATTERN_LENGTH + 1) },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(/the limit is 1000/)
+  })
+
+  test('marks adjacent matches as hits even when their context overlaps', async () => {
+    const text = 'a\nhit\nhit\nb'
+    const hash = `Q${crypto.hash('sha256', text, 'base64url')}`
+    nock(BLOB_HOST).get(`/blob/${hash}`).reply(200, text)
+    const result = await definePackageFileGrepTool().handler(
+      { hash, pattern: 'hit', contextLines: 1 },
+      withToken,
+    )
+    expect(result.content[0]!.text).toContain('1- a\n2: hit\n3: hit\n4- b')
+  })
+
+  test('searches only the first GREP_MAX_LINE_LENGTH characters of a line', async () => {
+    const longLine = `${'x'.repeat(GREP_MAX_LINE_LENGTH)}needle`
+    const text = `needle\n${longLine}`
+    const hash = `Q${crypto.hash('sha256', text, 'base64url')}`
+    nock(BLOB_HOST)
+      .get(`/blob/${hash}`)
+      .reply(200, text, { 'content-type': 'text/plain' })
+
+    const result = await definePackageFileGrepTool().handler(
+      { hash, pattern: 'needle' },
+      withToken,
+    )
+    expect(result.content[0]!.text).toMatch(/1 match for \/needle\//)
+    expect(result.content[0]!.text).toContain('first 10000 characters')
+    const missed = await definePackageFileGrepTool().handler(
+      { hash, pattern: 'xneedle' },
+      withToken,
+    )
+    expect(missed.content[0]!.text).toContain('no matches')
+    expect(missed.content[0]!.text).toContain('first 10000 characters')
+  })
+
+  test('reports a timed out search as invalid input', async () => {
+    const hash = `Q${crypto.hash('sha256', 'text', 'base64url')}`
+    nock(BLOB_HOST)
+      .get(`/blob/${hash}`)
+      .reply(200, 'text', { 'content-type': 'text/plain' })
+    const search = vi
+      .spyOn(grepWorker, 'runGrepInWorker')
+      .mockResolvedValueOnce({ kind: 'timeout' })
+    try {
+      const result = await definePackageFileGrepTool().handler(
+        { hash, pattern: 'text' },
+        withToken,
+      )
+      expect(classifyToolOutcome(result)).toBe('invalid')
+      expect(result.content[0]!.text).toContain(
+        `Search stopped after ${GREP_TIMEOUT_MS} ms`,
+      )
+    } finally {
+      search.mockRestore()
+    }
+  })
+
   test('surfaces a blob fetch failure as an isError result', async () => {
     const hash = uniqueHash()
     nock(BLOB_HOST).get(`/blob/${hash}`).reply(502, 'upstream is down')
@@ -353,5 +426,38 @@ describe('package_file_grep tool handler', () => {
     )
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(/appears to be binary/)
+  })
+})
+
+describe('runGrepInWorker', () => {
+  test('stops a pending worker at its deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const search = runGrepInWorker({
+        cap: 100,
+        flags: '',
+        pattern: 'text',
+        text: 'text',
+        timeoutMs: 50,
+      })
+      vi.advanceTimersByTime(50)
+      await expect(search).resolves.toEqual({ kind: 'timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('returns matching line indexes', async () => {
+    const result = await runGrepInWorker({
+      cap: 100,
+      flags: 'i',
+      pattern: '^b',
+      text: 'a\r\nB\nb',
+    })
+    expect(result).toEqual({
+      kind: 'matches',
+      clipped: false,
+      matchIndexes: [1, 2],
+    })
   })
 })
