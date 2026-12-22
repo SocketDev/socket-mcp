@@ -38,7 +38,7 @@ const threatFeedSchema = defineToolSchema(
       filter: Type.Optional(
         Type.String({
           description:
-            'Threat category filter (default `mal`). Common values: `mal` (malware), `vuln`, `typ` (typosquat), `obf` (obfuscated), `mjo`, `kes`, `spy`, `ano`, `ucf`, `ptp`, `ual`',
+            'Threat category filter (default `mal`). Supported values: `mal` (malware, including possible malware), `vuln` (vulnerability), `typo` (typosquat, including possible typosquat), `anom` (anomaly), `spy` (telemetry), `obf` (obfuscated code), `dual` (dual-use tool), `joke` (protestware or joke package), `tp` (all confirmed true positives), `fp` (false positive), `u` (unreviewed), `c` (classified)',
         }),
       ),
       ecosystem: Type.Optional(

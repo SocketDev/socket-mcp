@@ -285,7 +285,7 @@ const ORG_ALERTS_BODY = `# Respond to organization alerts
    (malware, typosquats) before vulnerabilities.
 4. For a suspected malicious package, call \`threat_feed\` with \`org_slug\`,
    \`name\`, and \`ecosystem\` (and \`version\` if known). \`filter\` defaults
-   to \`mal\` (malware); \`typ\` is typosquat and \`obf\` is obfuscated code. A
+   to \`mal\` (malware); \`typo\` is typosquat and \`obf\` is obfuscated code. A
    match confirms Socket flagged it. Pass \`is_human_reviewed: true\` to keep
    only reviewed items.
 5. Recommend one action per package: remove a malicious one, upgrade or
