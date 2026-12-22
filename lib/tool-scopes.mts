@@ -15,6 +15,9 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 //   shared-key fallback.
 // - dependency_search calls `/v0/dependencies/search`, which needs
 //   `dependencies:list`.
+// - license_check calls `/v0/license-policy`, which needs `packages:list` and
+//   `license-policy:read`, and, given an org, the org's license-policy view,
+//   which needs `license-policy:read`.
 // - organizations calls `/v0/organizations`, which takes any valid token.
 // - package_file_contents and package_file_grep read public blobs: the
 //   dispatcher still requires a caller token, but no scope.
@@ -23,6 +26,7 @@ export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
     ['alerts', ['alerts:list']],
     ['dependency_search', ['dependencies:list']],
     ['depscore', ['packages:list']],
+    ['license_check', ['packages:list', 'license-policy:read']],
     ['organizations', []],
     ['package_file_contents', []],
     ['package_file_grep', []],

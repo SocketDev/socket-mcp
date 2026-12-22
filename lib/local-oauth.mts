@@ -26,7 +26,7 @@ const REQUIRED_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
 // Requested only when the resource advertises them, so a sign-in works both
 // before and after the hosted resource starts advertising a newer tool's
 // scope. A grant without one still works; only that tool's calls fail.
-const OPTIONAL_SCOPES = ['dependencies:list']
+const OPTIONAL_SCOPES = ['dependencies:list', 'license-policy:read']
 const REQUEST_TIMEOUT_MS = 20_000
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000
 const RESPONSE_LIMIT_BYTES = 256 * 1024
@@ -474,7 +474,9 @@ async function withCredentialLock<T>(action: () => Promise<T>): Promise<T> {
 
 function parseTokenResponse(
   response: { status: number; body: Record<string, unknown> },
-  fallbackScopes: string[],
+  // The scopes requested at sign-in, or granted to the refreshed session.
+  // The response may grant fewer, down to the required ones, never more.
+  requestedScopes: string[],
   metadata: Pick<LocalOAuthMetadata, 'tokenEndpoint' | 'revocationEndpoint'> & {
     issuer: string
     resource: string
@@ -506,8 +508,11 @@ function parseTokenResponse(
   const scopes =
     typeof body['scope'] === 'string'
       ? body['scope'].split(/\s+/u).filter(Boolean)
-      : fallbackScopes
-  if (!isAcceptedScopeSet(scopes)) {
+      : requestedScopes
+  if (
+    !isAcceptedScopeSet(scopes) ||
+    scopes.some(scope => !requestedScopes.includes(scope))
+  ) {
     throw oauthError(
       'The authorization server did not grant the required read-only permissions.',
     )

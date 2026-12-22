@@ -102,6 +102,7 @@ describe('buildToolSpecs', () => {
       'alerts',
       'threat_feed',
       'dependency_search',
+      'license_check',
       'package_files',
       'package_file_contents',
       'package_file_grep',

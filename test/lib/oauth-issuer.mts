@@ -21,7 +21,13 @@ async function readBody(request: import('node:http').IncomingMessage) {
 }
 
 export async function createTestIssuer(
-  options: { tokenEndpoint?: string; scopes?: string[] } = {},
+  options: {
+    tokenEndpoint?: string
+    scopes?: string[]
+    // The scope string the token endpoint grants, when it differs from the
+    // advertised scopes.
+    tokenScope?: string
+  } = {},
 ) {
   const scopes = options.scopes ?? [
     'packages:list',
@@ -72,7 +78,7 @@ export async function createTestIssuer(
         refresh_token: 'loopback-refresh-token',
         token_type: 'Bearer',
         expires_in: 3600,
-        scope: scopes.join(' '),
+        scope: options.tokenScope ?? scopes.join(' '),
       })
       return
     }

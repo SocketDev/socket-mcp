@@ -321,6 +321,13 @@ describe('tool audit resource extraction', () => {
     ).toEqual([{ kind: 'organization', orgSlug: 'fictional-org' }])
     expect(
       extractToolAuditResources(
+        'license_check',
+        { purls: ['pkg:npm/fixture@1.2.3'], org_slug: 'fictional-org' },
+        { inputValidated: true },
+      ).resources,
+    ).toEqual([{ kind: 'organization', orgSlug: 'fictional-org' }])
+    expect(
+      extractToolAuditResources(
         'depscore',
         {
           packages: [

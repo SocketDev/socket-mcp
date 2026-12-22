@@ -41,7 +41,11 @@ afterEach(async () => {
 })
 
 async function startFakeIssuer(
-  options: { tokenEndpoint?: string; scopes?: string[] } = {},
+  options: {
+    tokenEndpoint?: string
+    scopes?: string[]
+    tokenScope?: string
+  } = {},
 ): Promise<string> {
   const issuer = await createTestIssuer(options)
   server = issuer.server
@@ -90,12 +94,13 @@ test('login uses the explicit loopback issuer override', async () => {
   )
 })
 
-test('login requests dependencies:list once the resource advertises it', async () => {
+test('login requests the optional scopes once the resource advertises them', async () => {
   const scopes = [
     'packages:list',
     'alerts:list',
     'threat-feed:list',
     'dependencies:list',
+    'license-policy:read',
   ]
   const baseUrl = await startFakeIssuer({ scopes })
   dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'socket-mcp-oauth-'))
@@ -114,6 +119,23 @@ test('login requests dependencies:list once the resource advertises it', async (
   expect(await resolveLocalOAuthSession()).toMatchObject({
     accessToken: 'loopback-access-token',
   })
+})
+
+test('login refuses a grant wider than the scopes it requested', async () => {
+  // The resource does not advertise license-policy:read, so login does not
+  // ask for it, and a token granting it anyway is refused.
+  const baseUrl = await startFakeIssuer({
+    tokenScope:
+      'packages:list alerts:list threat-feed:list license-policy:read',
+  })
+  dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'socket-mcp-oauth-'))
+  vi.stubEnv('SOCKET_MCP_OAUTH_BASE_URL', baseUrl)
+  vi.stubEnv('XDG_DATA_HOME', dataHome)
+  mockSpawn.mockImplementation(completeBrowserAuthorization)
+
+  await expect(loginWithBrowserOAuth()).rejects.toThrow(
+    /did not grant the required read-only permissions/u,
+  )
 })
 
 test('a saved OAuth session is rejected after switching issuers', async () => {
