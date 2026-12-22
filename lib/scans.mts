@@ -25,7 +25,7 @@ export interface ScanApiConfig {
 
 export type DiffScanResult =
   | { status: 'ready'; data: unknown }
-  | { status: 'processing'; id: string }
+  | { status: 'not_cached'; id: string }
 
 // List an organization's diff scans (`GET /v0/orgs/{org}/diff-scans`). The
 // SDK's `listOrgDiffScans()` sends no filters, so this goes through `getApi`.
@@ -42,26 +42,41 @@ export async function fetchDiffScanList(
   return result.data
 }
 
-// Read one diff scan (`GET /v0/orgs/{org}/diff-scans/{id}`). `cached=true`
-// serves the stored result, or answers 202 at once and builds it in the
-// background; without it the API can hold the request for minutes, past any
-// tool deadline. The SDK's `getDiffScanById()` polls a 202 for up to five
-// minutes, so this goes through `getApi` and hands the 202 back to the agent.
-// Cached results ignore `omit_license_details`; callers drop license fields.
+// Read one diff scan's stored result (`GET /v0/orgs/{org}/diff-scans/{id}`).
+// `if_cached=true` keeps the read read-only: a diff with no stored result
+// answers 404 instead of queueing a background job (`cached=true`) or holding
+// the request for minutes while it computes (neither flag). The SDK's
+// `getDiffScanById()` sends `cached=true` and polls, so this goes through
+// `getApi`. Stored results always carry license details; callers drop them.
 export async function fetchDiffScan(
   config: ScanApiConfig,
   orgSlug: string,
   diffScanId: string,
 ): Promise<DiffScanResult> {
-  const result = await getJson(
-    config,
-    `orgs/${encodeURIComponent(orgSlug)}/diff-scans/${encodeURIComponent(diffScanId)}?cached=true&omit_unchanged=true&omit_license_details=true`,
-    'diff-scan endpoint',
-  )
-  if (result.status === 202) {
-    return { status: 'processing', id: diffScanId }
+  let result
+  try {
+    result = await getJson(
+      config,
+      `orgs/${encodeURIComponent(orgSlug)}/diff-scans/${encodeURIComponent(diffScanId)}?if_cached=true&omit_unchanged=true`,
+      'diff-scan endpoint',
+    )
+  } catch (e) {
+    if (isNotCached(e)) {
+      return { status: 'not_cached', id: diffScanId }
+    }
+    throw e
   }
   return { status: 'ready', data: result.data }
+}
+
+// The 404 an `if_cached=true` read answers when no result is stored, as
+// opposed to a 404 for an unknown id.
+export function isNotCached(error: unknown): boolean {
+  return (
+    error instanceof UpstreamHttpError &&
+    error.status === 404 &&
+    /results are not cached/iu.test(error.message)
+  )
 }
 
 // The latest full scan matching the filters, or undefined when none does
@@ -203,8 +218,8 @@ function definedValues<T extends Record<string, unknown>>(
   ) as { [K in keyof T]?: Exclude<T[K], undefined> }
 }
 
-// GET a JSON path through the SDK's `getApi`, which keeps the real status
-// (a 202 included) instead of polling it.
+// GET a JSON path through the SDK's `getApi`, which takes any query string
+// and keeps the real status.
 async function getJson(
   config: ScanApiConfig,
   path: string,

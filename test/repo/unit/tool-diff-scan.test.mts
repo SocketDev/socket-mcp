@@ -16,10 +16,10 @@ import type {
 
 const API = 'https://api.socket.dev'
 const withToken: ToolHandlerExtra = { accessToken: 'tok' }
+// Stored results only: `if_cached` never queues a computation.
 const DIFF_QUERY = {
-  cached: 'true',
+  if_cached: 'true',
   omit_unchanged: 'true',
-  omit_license_details: 'true',
 }
 
 function run(args: Record<string, unknown>) {
@@ -219,22 +219,55 @@ describe('diff_scan tool handler', () => {
     ).toHaveLength(100)
   })
 
-  test('reports a diff still being computed as processing, not an error', async () => {
+  test('reports a diff with no stored result as not_cached, not an error', async () => {
     nock(API)
       .get('/v0/orgs/my-org/diff-scans/diff-1')
       .query(DIFF_QUERY)
-      .reply(202, { status: 'processing', id: 'diff-1' })
+      .reply(404, { error: { message: 'Diff scan results are not cached' } })
 
     const result = await run({ org_slug: 'my-org', diff_scan_id: 'diff-1' })
     expect(result.isError).toBeUndefined()
     expect(classifyToolOutcome(result)).toBe('success')
     expect(parse(result)).toEqual({
-      status: 'processing',
+      status: 'not_cached',
       id: 'diff-1',
       message:
-        'Socket is still computing this diff. Call diff_scan again in a few seconds.',
+        'Socket has no stored result for this diff scan, and this read-only tool does not start one.',
     })
   })
+
+  test('keeps an unknown diff scan id a 404 error', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/diff-scans/diff-1')
+      .query(DIFF_QUERY)
+      .reply(404, { error: { message: 'Diff scan not found' } })
+
+    const result = await run({ org_slug: 'my-org', diff_scan_id: 'diff-1' })
+    expect(result.isError).toBe(true)
+    expect(classifyToolFailure(result)).toMatchObject({
+      cause: 'upstream_4xx',
+      status: 404,
+    })
+  })
+
+  test.each([
+    ['no diff_scan', { id: 'diff-1' }],
+    ['no artifacts', { diff_scan: { id: 'diff-1' } }],
+  ])(
+    'reports a 200 with %s as an error, not an empty diff',
+    async (_name, body) => {
+      nock(API)
+        .get('/v0/orgs/my-org/diff-scans/diff-1')
+        .query(DIFF_QUERY)
+        .reply(200, body)
+
+      const result = await run({ org_slug: 'my-org', diff_scan_id: 'diff-1' })
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toBe(
+        'Error fetching diff scans for my-org: Diff scan response is missing its artifacts.',
+      )
+    },
+  )
 
   test('rejects list arguments alongside diff_scan_id', async () => {
     const result = await run({

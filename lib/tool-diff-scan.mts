@@ -106,7 +106,7 @@ export function defineDiffScanTool(): ValidatedToolSpec {
     name: 'diff_scan',
     title: 'Diff Scan Tool',
     description:
-      'Read Socket diff scans, which compare two full scans of a repository (for example a pull request against its base), with the `diff_scan` tool. Requires `org_slug` — call the `organizations` tool first if you don\'t have it. Without `diff_scan_id` it lists diff scans, filtered by `repository_id`, `before_full_scan_id` or `after_full_scan_id`, newest first; pass the previous response\'s `endCursor` as `cursor` for the next page. With `diff_scan_id` it returns the packages added, removed, updated and replaced, each with its alerts (alerts ignored by policy are left out), up to 100 per group with exact counts. A diff Socket has not finished computing returns `status: "processing"`; call again shortly. Read-only: it never creates diff scans.',
+      'Read Socket diff scans, which compare two full scans of a repository (for example a pull request against its base), with the `diff_scan` tool. Requires `org_slug` — call the `organizations` tool first if you don\'t have it. Without `diff_scan_id` it lists diff scans, filtered by `repository_id`, `before_full_scan_id` or `after_full_scan_id`, newest first; pass the previous response\'s `endCursor` as `cursor` for the next page. With `diff_scan_id` it returns the packages added, removed, updated and replaced, each with its alerts (alerts ignored by policy are left out), up to 100 per group with exact counts. It reads only stored results: a diff with none returns `status: "not_cached"`. Read-only: it never creates or computes diff scans.',
     ...diffScanSchema,
     annotations: {
       readOnlyHint: true,
@@ -221,17 +221,21 @@ async function readDiffScan(
   diffScanId: string,
 ): Promise<Record<string, unknown>> {
   const result = await fetchDiffScan(config, orgSlug, diffScanId)
-  if (result.status === 'processing') {
+  if (result.status === 'not_cached') {
     return {
-      status: 'processing',
+      status: 'not_cached',
       id: result.id,
       message:
-        'Socket is still computing this diff. Call diff_scan again in a few seconds.',
+        'Socket has no stored result for this diff scan, and this read-only tool does not start one.',
     }
   }
-  const body = isPlainObject(result.data) ? result.data : {}
-  const diff = isPlainObject(body['diff_scan']) ? body['diff_scan'] : {}
-  const artifacts = isPlainObject(diff['artifacts']) ? diff['artifacts'] : {}
+  // A 200 without artifacts is not an empty diff: say so rather than report
+  // zero changes.
+  const diff = isPlainObject(result.data) ? result.data['diff_scan'] : undefined
+  if (!isPlainObject(diff) || !isPlainObject(diff['artifacts'])) {
+    throw new Error('Diff scan response is missing its artifacts.')
+  }
+  const artifacts = diff['artifacts']
   const counts: Record<string, number> = {}
   const groups: Record<string, unknown[]> = {}
   let truncated = false

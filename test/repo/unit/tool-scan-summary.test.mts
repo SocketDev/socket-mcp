@@ -148,7 +148,7 @@ describe('scan_summary tool handler', () => {
       .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
       .reply(200, METADATA)
       .get('/v0/orgs/my-org/full-scans/scan-1')
-      .query({ cached: 'true', include_license_details: 'false' })
+      .query({ if_cached: 'true', include_license_details: 'false' })
       .reply(200, ndjson(ARTIFACTS))
 
     const result = await run({ org_slug: 'my-org', repo_slug: 'web' })
@@ -298,20 +298,20 @@ describe('scan_summary tool handler', () => {
     })
   })
 
-  test('returns metadata without counts while the scan result builds', async () => {
+  test('returns metadata without counts when the scan result is not stored', async () => {
     nock(API)
       .get('/v0/orgs/my-org/full-scans/scan-1/metadata')
       .reply(200, METADATA)
       .get('/v0/orgs/my-org/full-scans/scan-1')
-      .query(true)
-      .reply(202, { status: 'processing', id: 'scan-1' })
+      .query({ if_cached: 'true', include_license_details: 'false' })
+      .reply(404, { error: { message: 'Full scan results are not cached' } })
 
     const result = await run({ org_slug: 'my-org', full_scan_id: 'scan-1' })
     expect(result.isError).toBeUndefined()
     expect(parse(result)).toEqual({
       scan: SCAN_SUMMARY,
       alert_counts: null,
-      alert_counts_unavailable: 'scan result is still being processed',
+      alert_counts_unavailable: 'Socket has not stored this scan’s result',
     })
   })
 

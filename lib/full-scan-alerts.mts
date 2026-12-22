@@ -1,10 +1,10 @@
 /**
  * @file Alert counts for the `scan_summary` tool, read from a full scan's
  *   NDJSON result. Raw HTTP: the SDK's `streamFullScan()` takes no query
- *   parameters, so it can neither ask for the stored result (`cached=true`,
- *   which answers 202 at once for a scan not built yet instead of holding the
- *   request for minutes) nor leave out license details. It also reports a 202
- *   as a 200. The body can be very large: it is read line by line and never
+ *   parameters, so it can neither ask for the stored result only
+ *   (`if_cached=true`, which answers 404 for a scan not built yet instead of
+ *   queueing a build or holding the request for minutes) nor leave out license
+ *   details. The body can be very large: it is read line by line and never
  *   returned.
  */
 
@@ -13,6 +13,7 @@ import { createInterface } from 'node:readline'
 import { httpRequest } from '@socketsecurity/lib/http-request/request'
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 
+import { isNotCached } from './scans.mts'
 import type { ScanApiConfig } from './scans.mts'
 import { UpstreamHttpError } from './tool-outcome.mts'
 
@@ -37,8 +38,9 @@ const MAX_STREAM_CHARS = 256 * 1024 * 1024
 /**
  * Count the alerts on a full scan by reading its NDJSON result line by line
  * (`GET /v0/orgs/{org}/full-scans/{id}`), without buffering the body. Asks for
- * the stored result (`cached=true`) without license details; a scan whose
- * result is not stored yet answers 202, reported as unavailable. Alerts whose
+ * the stored result only (`if_cached=true`), without license details: a scan
+ * whose result is not stored answers 404, reported as unavailable, and the
+ * read never queues a build. Alerts whose
  * action is `ignore` (muted by the org's policy) are left out.
  */
 export async function fetchFullScanAlertCounts(
@@ -50,7 +52,7 @@ export async function fetchFullScanAlertCounts(
     `/v0/orgs/${encodeURIComponent(orgSlug)}/full-scans/${encodeURIComponent(scanId)}`,
     config.baseUrl,
   )
-  url.searchParams.set('cached', 'true')
+  url.searchParams.set('if_cached', 'true')
   url.searchParams.set('include_license_details', 'false')
   const response = await httpRequest(url.toString(), {
     headers: {
@@ -65,14 +67,15 @@ export async function fetchFullScanAlertCounts(
     throw new Error('full-scan endpoint returned no response stream')
   }
   try {
-    if (response.status === 202) {
-      return { ok: false, reason: 'scan result is still being processed' }
-    }
     if (!response.ok) {
-      throw new UpstreamHttpError(
+      const error = new UpstreamHttpError(
         response.status,
         `full-scan endpoint ${response.status}: ${await readText(stream)}`,
       )
+      if (isNotCached(error)) {
+        return { ok: false, reason: 'Socket has not stored this scan’s result' }
+      }
+      throw error
     }
     const counts: AlertCounts = {
       artifacts: 0,
