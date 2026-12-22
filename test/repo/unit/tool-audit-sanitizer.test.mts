@@ -328,6 +328,13 @@ describe('tool audit resource extraction', () => {
     ).toEqual([{ kind: 'organization', orgSlug: 'fictional-org' }])
     expect(
       extractToolAuditResources(
+        'fix_suggestions',
+        { org_slug: 'fictional-org', repo_slug: 'fictional-repo' },
+        { inputValidated: true },
+      ).resources,
+    ).toEqual([{ kind: 'organization', orgSlug: 'fictional-org' }])
+    expect(
+      extractToolAuditResources(
         'depscore',
         {
           packages: [

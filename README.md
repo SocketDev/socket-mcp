@@ -248,6 +248,10 @@ See [dependency_search](docs/service.md#dependency_search).
 
 See [license_check](docs/service.md#license_check).
 
+#### fix_suggestions
+
+See [fix_suggestions](docs/service.md#fix_suggestions).
+
 #### package_files
 
 See [package_files](docs/service.md#package_files).

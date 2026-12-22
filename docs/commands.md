@@ -187,9 +187,10 @@ WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing 
 | `threat_feed`                                                 | `threat-feed:list`                        |
 | `dependency_search`                                           | `dependencies:list`                       |
 | `license_check`                                               | `packages:list` and `license-policy:read` |
+| `fix_suggestions`                                             | `fixes:list`                              |
 | `organizations`, `package_file_contents`, `package_file_grep` | None                                      |
 
-Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. A batch whose calls need a missing scope gets one `403` for the whole batch.
+Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. Add `fixes:list` to that list to enable the `fix_suggestions` check; tokens issued without it keep working for every other tool. A batch whose calls need a missing scope gets one `403` for the whole batch.
 
 > [!IMPORTANT]
 > **Audience validation.** Every OAuth access token must include an `aud` claim naming this MCP resource. Tokens with a missing or different audience receive `401`. Authorize again with the resource URL from `GET /.well-known/oauth-protected-resource`; refreshing an older unbound grant will not add its audience. Custom authorization servers must include the resource in `aud` on introspection.
