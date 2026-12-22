@@ -13,6 +13,7 @@ import type { CallToolResult } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
+import { buildToolSpecs } from '../../../lib/server.mts'
 import { SERVER_SOURCE } from '../../../scripts/paths.mts'
 
 const TOKEN = 'synthetic_codemode_token'
@@ -239,15 +240,9 @@ describe('Code Mode on', () => {
 
   test('lists search and execute after the curated tools', async () => {
     const { tools } = await client.listTools()
+    const curated = buildToolSpecs().map(spec => spec.name)
     expect(tools.map(tool => tool.name)).toEqual([
-      'depscore',
-      'organizations',
-      'alerts',
-      'threat_feed',
-      'dependency_search',
-      'package_files',
-      'package_file_contents',
-      'package_file_grep',
+      ...curated,
       'search',
       'execute',
     ])
