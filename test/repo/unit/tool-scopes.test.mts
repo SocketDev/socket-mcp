@@ -13,6 +13,7 @@ const RESOURCE_SCOPES = [
   'threat-feed:list',
   'dependencies:list',
   'license-policy:read',
+  'fixes:list',
 ]
 
 function call(name: unknown) {
@@ -42,6 +43,7 @@ test('the tool scope map matches the Socket API endpoints', () => {
     dependency_search: ['dependencies:list'],
     depscore: ['packages:list'],
     license_check: ['packages:list', 'license-policy:read'],
+    fix_suggestions: ['fixes:list'],
     organizations: [],
     package_file_contents: [],
     package_file_grep: [],
@@ -78,6 +80,7 @@ test('getRequiredToolScopes unions a batch in the resource order', () => {
     getRequiredToolScopes(
       [
         call('dependency_search'),
+        call('fix_suggestions'),
         call('license_check'),
         call('threat_feed'),
         call('alerts'),

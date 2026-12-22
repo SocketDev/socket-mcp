@@ -47,6 +47,7 @@ import {
 } from './tool-package-files.mts'
 import { defineOrganizationsTool } from './tool-organizations.mts'
 import { defineThreatFeedTool } from './tool-threat-feed.mts'
+import { defineFixSuggestionsTool } from './tool-fix-suggestions.mts'
 import { withToolLogging } from './tool-logging.mts'
 import type { ToolHandler } from './tool-logging.mts'
 import { emitToolAuditEvent } from './tool-audit-sink.mts'
@@ -137,6 +138,7 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     defineThreatFeedTool(),
     defineDependencySearchTool(),
     defineLicenseCheckTool(),
+    defineFixSuggestionsTool(),
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),
@@ -312,7 +314,7 @@ export function createConfiguredServer(
         }
         const result = await handler(
           args,
-          toToolHandlerExtra(accessToken, userAgent),
+          toToolHandlerExtra(accessToken, userAgent, ctx.mcpReq.signal),
         )
         handlerResult = result
         outcome = classifyToolOutcome(result)
@@ -601,12 +603,14 @@ export function toPlainSchemaSpec(spec: ValidatedToolSpec): ValidatedToolSpec {
 }
 
 // The per-call context a tool handler receives: the token `tools/call`
-// resolved for this caller and the MCP user agent.
+// resolved for this caller, the MCP user agent, and the request's cancel
+// signal.
 export function toToolHandlerExtra(
   accessToken: string,
   userAgent = buildMcpUserAgent(),
+  signal?: AbortSignal | undefined,
 ): ToolHandlerExtra {
-  return { accessToken, userAgent }
+  return { accessToken, userAgent, ...(signal ? { signal } : {}) }
 }
 
 /**
