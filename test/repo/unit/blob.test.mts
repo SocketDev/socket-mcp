@@ -195,9 +195,9 @@ describe('fetchBlob', () => {
     )
   })
 
-  test('encodes hash and strips trailing slash from baseUrl', async () => {
-    const scope = nock(HOST).get('/blob/Qa%2Fb%2Bc').reply(200, 'x')
-    await fetchBlob('Qa/b+c', { baseUrl: `${HOST}/` })
+  test('strips trailing slash from baseUrl', async () => {
+    const scope = nock(HOST).get('/blob/Qabc').reply(200, 'x')
+    await fetchBlob('Qabc', { baseUrl: `${HOST}/` })
     expect(scope.isDone()).toBe(true)
   })
 })
@@ -210,6 +210,34 @@ describe('fetchBlob input and manifest guards', () => {
       'fetchBlob requires a non-empty blob hash',
     )
     expect(nock.pendingMocks()).toEqual([])
+  })
+
+  test.each([
+    ['a lone UTF-16 surrogate', '\uD800'],
+    ['a hash that is not Q- or S-prefixed base64url', 'Qa/b+c'],
+    ['a truncated prefix', 'Q'],
+  ] as const)('rejects %s without throwing URIError', async (_label, hash) => {
+    await expect(fetchBlob(hash, { baseUrl: HOST })).rejects.toThrow(
+      /invalid blob hash/i,
+    )
+    expect(nock.pendingMocks()).toEqual([])
+  })
+
+  test('accepts Q- and S-prefixed base64url hashes used in fixtures', async () => {
+    nock(HOST).get('/blob/Qabc').reply(200, 'ok')
+    nock(HOST)
+      .get('/blob/Qxt09IczWTqd76A0fOmQ9RuiScBju_IEMV3495LjEG9k')
+      .reply(200, JSON.stringify({ chunks: ['Qchunk0'], size: 2 }))
+    nock(HOST).get('/blob/Qchunk0').reply(200, 'ok')
+
+    await expect(fetchBlob('Qabc', { baseUrl: HOST })).resolves.toMatchObject({
+      text: 'ok',
+    })
+    await expect(
+      fetchBlob('Sxt09IczWTqd76A0fOmQ9RuiScBju_IEMV3495LjEG9k', {
+        baseUrl: HOST,
+      }),
+    ).resolves.toMatchObject({ text: 'ok' })
   })
 
   test('surfaces a transport failure with the URL that failed', async () => {

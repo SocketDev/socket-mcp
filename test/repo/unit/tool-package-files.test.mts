@@ -9,6 +9,7 @@ import {
   definePackageFileGrepTool,
   definePackageFilesTool,
 } from '../../../lib/tool-package-files.mts'
+import { classifyToolOutcome } from '../../../lib/tool-outcome.mts'
 import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
@@ -117,6 +118,20 @@ describe('package_files tool handler', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(/Error fetching file list/)
   })
+
+  test.each(['pkg:npm', ''] as const)(
+    'classifies ecosystem %j as invalid instead of throwing',
+    async ecosystem => {
+      const result = await definePackageFilesTool().handler(
+        { ecosystem, depname: 'lodash', version: '4.17.21' },
+        withToken,
+      )
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toMatch(/Invalid package/)
+      expect(classifyToolOutcome(result)).toBe('invalid')
+      expect(nock.pendingMocks()).toEqual([])
+    },
+  )
 })
 
 describe('package_file_contents tool handler', () => {
@@ -160,6 +175,23 @@ describe('package_file_contents tool handler', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(/Error fetching blob/)
   })
+
+  test.each([
+    ['a lone UTF-16 surrogate', '\uD800'],
+    ['a malformed hash', 'not-a-hash'],
+  ] as const)(
+    'classifies %s as invalid instead of throwing',
+    async (_label, hash) => {
+      const result = await definePackageFileContentsTool().handler(
+        { hash },
+        withToken,
+      )
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toMatch(/invalid blob hash/i)
+      expect(classifyToolOutcome(result)).toBe('invalid')
+      expect(nock.pendingMocks()).toEqual([])
+    },
+  )
 })
 
 describe('package_file_contents truncation', () => {

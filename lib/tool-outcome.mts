@@ -34,6 +34,17 @@ export class UpstreamHttpError extends Error {
   }
 }
 
+// The Socket SDK rejects a malformed caller token before any request is sent.
+// Tools classify that as denied, the same outcome as an upstream 401 or 403.
+export class InvalidSdkTokenError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'Invalid Socket API token', {
+      cause,
+    })
+    this.name = 'InvalidSdkTokenError'
+  }
+}
+
 const exceptionalOutcomes = new WeakMap<object, 'denied' | 'invalid'>()
 const toolFailures = new WeakMap<object, ToolFailure>()
 
@@ -143,6 +154,9 @@ export function markUpstreamHttpOutcome<Result extends object>(
   result: Result,
   error: unknown,
 ): Result {
+  if (error instanceof InvalidSdkTokenError) {
+    return markToolOutcome(result, 'denied')
+  }
   toolFailures.set(result, {
     cause: classifyUpstreamFailure(error),
     error,

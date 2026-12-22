@@ -1,7 +1,9 @@
 import { Type } from '@sinclair/typebox'
 
+import { PurlError } from '@socketregistry/packageurl-js'
 import { errorMessage } from '@socketsecurity/lib/errors/message'
 
+import { InvalidBlobHashError, isBlobHash } from './blob.mts'
 import { logger } from './logger.mts'
 import {
   packageFromPurl,
@@ -170,6 +172,9 @@ export function definePackageFileContentsTool(): ValidatedToolSpec {
       const label = path ?? hash
       logger.info({ tool: 'package_file_contents' }, 'tool invoked')
       try {
+        if (!isBlobHash(hash)) {
+          return invalidBlobHashResult(hash)
+        }
         const blob = await readPackageBlob(hash)
         if (blob.binary) {
           return {
@@ -196,6 +201,9 @@ export function definePackageFileContentsTool(): ValidatedToolSpec {
           ],
         }
       } catch (e) {
+        if (e instanceof URIError || e instanceof InvalidBlobHashError) {
+          return invalidBlobHashResult(hash)
+        }
         const errorMsg = `Error fetching blob ${hash}: ${errorMessage(e)}`
         logger.error({ tool: 'package_file_contents' }, 'tool failed')
         return markUpstreamHttpOutcome(
@@ -247,6 +255,9 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
         )
       }
       try {
+        if (!isBlobHash(hash)) {
+          return invalidBlobHashResult(hash, 'grepping')
+        }
         const blob = await readPackageBlob(hash)
         if (blob.binary) {
           return {
@@ -292,6 +303,9 @@ export function definePackageFileGrepTool(): ValidatedToolSpec {
           ],
         }
       } catch (e) {
+        if (e instanceof URIError || e instanceof InvalidBlobHashError) {
+          return invalidBlobHashResult(hash, 'grepping')
+        }
         const errorMsg = `Error grepping blob ${hash}: ${errorMessage(e)}`
         logger.error({ tool: 'package_file_grep' }, 'tool failed')
         return markUpstreamHttpOutcome(
@@ -323,15 +337,16 @@ export function definePackageFilesTool(): ValidatedToolSpec {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- MCP SDK hands tool args over as an untyped record; the tool's inputSchema constrains the shape and the handler validates fields at runtime.
       const args = rawArgs as unknown as PackageFilesArgs
       const { ecosystem, depname, version, artifactId, platform } = args
-      const purlWithQualifiers = buildPurlForFiles(
-        ecosystem ?? 'npm',
-        depname,
-        version,
-        artifactId,
-        platform,
-      )
       logger.info({ tool: 'package_files' }, 'tool invoked')
+      let purlWithQualifiers = ''
       try {
+        purlWithQualifiers = buildPurlForFiles(
+          ecosystem ?? 'npm',
+          depname,
+          version,
+          artifactId,
+          platform,
+        )
         const result = await readPackageFileList(purlWithQualifiers, {
           accessToken: extra.accessToken,
           userAgent: extra.userAgent,
@@ -361,6 +376,25 @@ export function definePackageFilesTool(): ValidatedToolSpec {
           ],
         }
       } catch (e) {
+        if (e instanceof PurlError || e instanceof URIError) {
+          const reason =
+            e instanceof PurlError
+              ? e.message
+              : 'Invalid Unicode or percent encoding in the package identifier.'
+          return markToolOutcome(
+            {
+              __proto__: null,
+              content: [
+                {
+                  type: 'text',
+                  text: `Invalid package identifier. ${reason}`,
+                },
+              ],
+              isError: true,
+            },
+            'invalid',
+          )
+        }
         const errorMsg = `Error fetching file list for ${purlWithQualifiers}: ${errorMessage(e)}`
         logger.error({ tool: 'package_files' }, 'tool failed')
         return markUpstreamHttpOutcome(
@@ -374,6 +408,25 @@ export function definePackageFilesTool(): ValidatedToolSpec {
       }
     },
   }
+}
+
+function invalidBlobHashResult(
+  hash: string,
+  action: 'fetching' | 'grepping' = 'fetching',
+) {
+  return markToolOutcome(
+    {
+      __proto__: null,
+      content: [
+        {
+          type: 'text' as const,
+          text: `Error ${action} blob ${hash}: invalid blob hash`,
+        },
+      ],
+      isError: true,
+    },
+    'invalid',
+  )
 }
 
 export function findPackageFileMatches(
