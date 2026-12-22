@@ -13,7 +13,8 @@ import { UpstreamHttpError } from './tool-outcome.mts'
 // Each entry names the Socket API scope the tool's upstream endpoint enforces
 // on the token the tool forwards:
 // - depscore and package_files call `/v0/orgs/{org_slug}/purl` (or the legacy
-//   `/v0/purl`) and `/v0/purl/file-list`, which need `packages:list`. Every tool sends the caller's own token; there is no
+//   `/v0/purl`) and `/v0/purl/file-list`, and package_compare calls `/v0/purl`
+//   and `/v0/purl/file-list`; all need `packages:list`. Every tool sends the caller's own token; there is no
 //   shared-key fallback.
 // - dependency_search calls `/v0/dependencies/search`, which needs
 //   `dependencies:list`.
@@ -44,6 +45,7 @@ export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
     ['fix_suggestions', ['fixes:list']],
     ['organizations', []],
     ['package_file_contents', []],
+    ['package_compare', ['packages:list']],
     ['package_file_grep', []],
     ['package_files', ['packages:list']],
     ['scan_summary', ['repo:list', 'full-scans:list']],
@@ -120,7 +122,7 @@ export function getRequiredToolScopes(
 // A suffix for a tool's error message when Socket refused the call with 403.
 // On a deployment that does not enforce a tool's scopes (or before it
 // advertises new ones), the token reaches Socket without them, and the agent
-// should know which scopes to sign in again for.
+// should know which scopes the token is missing.
 export function scopeHint(error: unknown, toolName: string): string {
   const scopes = TOOL_REQUIRED_SCOPES.get(toolName) ?? []
   if (

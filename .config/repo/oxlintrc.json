@@ -89,12 +89,14 @@
       //   to purl-api.socket.dev/batch instead, and that proxy drops `poll`
       //   and `timeoutSec`, so there is no SDK method for this call yet
       //   (SURF-2462). Its alert-types lookup already uses the SDK.
+      //   package_compare reuses that call.
       // - full-scan-alerts.mts: scan_summary counts alerts from the NDJSON
       //   GET /v0/orgs/{org}/full-scans/{id}; the SDK's streamFullScan() takes
-      //   no query parameters (cached, include_license_details).
+      //   no query parameters (if_cached, include_license_details).
       // - files.mts: package_files' GET /v0/purl/file-list/{purl}. SDK
       //   4.5.0's getPurlFileList caps the response at 10 MiB with no option
       //   to raise it, which rejects lists that work today (SURF-2462).
+      //   package_compare's fileDiff uses the same fetch.
       // - blob.mts: package_files reads file contents from the blob host,
       //   which is not the Socket API. SDK 4.5.0's fetchBlob ignores chunk
       //   offsets when the manifest omits `size` (SURF-2462).

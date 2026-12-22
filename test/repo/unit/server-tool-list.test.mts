@@ -66,6 +66,7 @@ describe('the shipped tool set', () => {
       package_files: true,
       package_file_contents: true,
       package_file_grep: true,
+      package_compare: true,
     })
     expect(entries.map(entry => entry.name)).toEqual([
       'depscore',
@@ -80,6 +81,7 @@ describe('the shipped tool set', () => {
       'package_files',
       'package_file_contents',
       'package_file_grep',
+      'package_compare',
     ])
     for (let i = 0, { length } = entries; i < length; i += 1) {
       const entry = entries[i]!

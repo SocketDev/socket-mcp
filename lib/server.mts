@@ -47,6 +47,7 @@ import {
   definePackageFileGrepTool,
   definePackageFilesTool,
 } from './tool-package-files.mts'
+import { definePackageCompareTool } from './tool-package-compare.mts'
 import { defineOrganizationsTool } from './tool-organizations.mts'
 import { defineScanSummaryTool } from './tool-scan-summary.mts'
 import { defineThreatFeedTool } from './tool-threat-feed.mts'
@@ -148,6 +149,7 @@ export function buildToolSpecs(): ValidatedToolSpec[] {
     definePackageFilesTool(),
     definePackageFileContentsTool(),
     definePackageFileGrepTool(),
+    definePackageCompareTool(),
   ].map(toPlainSchemaSpec)
 }
 
