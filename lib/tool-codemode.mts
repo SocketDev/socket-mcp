@@ -11,11 +11,11 @@
 import { Type } from '@sinclair/typebox'
 
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
-import { SocketSdk } from '@socketsecurity/sdk'
-import type { SocketSdkHttpResponse } from '@socketsecurity/sdk'
+import type { SocketSdk, SocketSdkHttpResponse } from '@socketsecurity/sdk'
 
 import { runInSandbox } from './codemode-sandbox.mts'
 import { SOCKET_API_BASE_URL } from './server.mts'
+import { createToolSdk } from './socket-sdk.mts'
 import type {
   ToolCallResult,
   ToolHandlerExtra,
@@ -194,14 +194,11 @@ function loadOpenApiSpec(extra: ToolHandlerExtra): Promise<unknown> {
 
 function createApiClient(
   extra: ToolHandlerExtra,
-  options: {
-    readonly signal?: AbortSignal | undefined
-  },
+  options: { readonly signal: AbortSignal },
 ): SocketSdk {
-  return new SocketSdk(extra.accessToken, {
-    authScheme: 'bearer',
-    baseUrl: `${apiV0Base()}/`,
-    retries: 0,
+  return createToolSdk({
+    authToken: extra.accessToken,
+    baseUrl: SOCKET_API_BASE_URL,
     signal: options.signal,
     userAgent: resolveMcpUserAgent(extra.userAgent),
   })
