@@ -136,7 +136,7 @@ Windsurf does not support `http` type MCP servers. Use the stdio configuration i
 {
   "mcpServers": {
     "socket-mcp": {
-      "serverUrl": "https://mcp.socket.dev/mcp"
+      "serverUrl": "https://mcp.socket.dev/"
     }
   }
 }
