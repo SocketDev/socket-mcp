@@ -141,6 +141,19 @@ describe('fetchBlob', () => {
     expect(nock.isDone()).toBe(true)
   })
 
+  test('chunked: honors chunk offsets when the manifest omits size', async () => {
+    nock(HOST)
+      .get('/blob/Qsample')
+      .reply(200, { chunks: ['Qa', 'Qb'], offset: [0, 4] })
+    nock(HOST).get('/blob/Qa').reply(200, 'good')
+    const lateChunk = nock(HOST).get('/blob/Qb').reply(503, 'unavailable')
+
+    const result = await fetchBlob('Ssample', { baseUrl: HOST, maxBytes: 4 })
+
+    expect(result.text).toBe('good')
+    expect(lateChunk.isDone()).toBe(false)
+  })
+
   test('chunked: throws when manifest is not valid JSON', async () => {
     nock(HOST).get('/blob/Qbroken').reply(200, 'definitely not json')
     await expect(fetchBlob('Sbroken', { baseUrl: HOST })).rejects.toThrow(

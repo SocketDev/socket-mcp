@@ -1,10 +1,12 @@
 /**
- * @file MCP Skills (`io.modelcontextprotocol/skills`, Beta) for the local
- *   stdio and `--http` server. Two skills, each a single `SKILL.md`:
- *   `watch-socket-alerts` turns this server's events into an automation, and
- *   `apply-socket-patch` applies a Socket Certified Patch. The SDK has no
- *   skills support yet, so `skills/list` and `skills/get` are custom handlers,
- *   and each skill's file is served through `resources/read`.
+ * @file MCP Skills (`io.modelcontextprotocol/skills`, Beta) for the local stdio
+ *   and `--http` server. Three skills, each a single `SKILL.md`:
+ *   `watch-socket-alerts` turns this server's events into an automation,
+ *   `apply-socket-patch` applies a Socket Certified Patch, and
+ *   `socket-firewall` runs package managers through Socket Firewall (served as
+ *   SocketDev/sauce has it, synced into `skills/` and pinned in `skills.lock`).
+ *   The SDK has no skills support yet, so `skills/list` and `skills/get` are
+ *   custom handlers, and each skill's file is served through `resources/read`.
  */
 import { createHash } from 'node:crypto'
 
@@ -12,9 +14,12 @@ import { ProtocolError } from '@modelcontextprotocol/server'
 import type { Server, StandardSchemaV1 } from '@modelcontextprotocol/server'
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 
+import { SOCKET_FIREWALL_SKILL } from './skill-socket-firewall.mts'
+
 export const SKILLS_EXTENSION = 'io.modelcontextprotocol/skills'
 export const WATCH_SKILL_URI = 'skill://socket/watch-socket-alerts/SKILL.md'
 export const PATCH_SKILL_URI = 'skill://socket/apply-socket-patch/SKILL.md'
+export const FIREWALL_SKILL_URI = 'skill://socket/socket-firewall/SKILL.md'
 
 const INVALID_PARAMS = -32_602
 // Skills only change when socket-mcp ships, so clients may cache them.
@@ -109,7 +114,9 @@ const PATCH_BODY = `# Apply a Socket Certified Patch
 
 A Socket Certified Patch removes a CVE from a dependency without changing its
 version. Run every command from the project root. If \`socket-patch\` isn't
-installed, use \`npx @socketsecurity/socket-patch\`.
+installed, use \`npx @socketsecurity/socket-patch\`. If the project runs package
+managers through Socket Firewall (the \`socket-firewall\` skill), prefix \`npx\`
+and install commands with \`sfw\`.
 
 ## Access
 
@@ -174,8 +181,15 @@ Commit what the CLI reports, together: \`.socket/vendor/\`, the lockfile,
 `
 
 function defineSkill(name: string, description: string, body: string) {
+  return skillEntry(
+    name,
+    description,
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`,
+  )
+}
+
+function skillEntry(name: string, description: string, text: string) {
   const uri = `skill://socket/${name}/SKILL.md`
-  const text = `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`
   return {
     text,
     entry: {
@@ -192,9 +206,21 @@ function defineSkill(name: string, description: string, body: string) {
   }
 }
 
+// An upstream SKILL.md is served byte for byte; only its description is read
+// out of the frontmatter for the skills/list manifest.
+function upstreamSkill(name: string, text: string) {
+  const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? ''
+  const description = /^description: (.+)$/m.exec(frontmatter)?.[1]
+  if (!description) {
+    throw new Error(`No description in the ${name} SKILL.md frontmatter`)
+  }
+  return skillEntry(name, description, text)
+}
+
 const SKILLS = [
   defineSkill('watch-socket-alerts', WATCH_DESCRIPTION, WATCH_BODY),
   defineSkill('apply-socket-patch', PATCH_DESCRIPTION, PATCH_BODY),
+  upstreamSkill('socket-firewall', SOCKET_FIREWALL_SKILL),
 ]
 
 function uriParams(): StandardSchemaV1<unknown, { uri: string }> {
