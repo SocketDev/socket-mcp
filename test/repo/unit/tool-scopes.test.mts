@@ -7,7 +7,14 @@ import {
   TOOL_REQUIRED_SCOPES,
 } from '../../../lib/tool-scopes.mts'
 
-const RESOURCE_SCOPES = ['packages:list', 'alerts:list', 'threat-feed:list']
+const RESOURCE_SCOPES = [
+  'packages:list',
+  'alerts:list',
+  'threat-feed:list',
+  'dependencies:list',
+  'license-policy:read',
+  'fixes:list',
+]
 
 function call(name: unknown) {
   return { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } }
@@ -22,7 +29,7 @@ test('every registered tool declares its scopes', () => {
   )
 })
 
-test('every declared scope is one the hosted resource advertises', () => {
+test('every declared scope is one the resource fixture advertises', () => {
   for (const scopes of TOOL_REQUIRED_SCOPES.values()) {
     for (const scope of scopes) {
       expect(RESOURCE_SCOPES).toContain(scope)
@@ -33,7 +40,10 @@ test('every declared scope is one the hosted resource advertises', () => {
 test('the tool scope map matches the Socket API endpoints', () => {
   expect(Object.fromEntries(TOOL_REQUIRED_SCOPES)).toEqual({
     alerts: ['alerts:list'],
+    dependency_search: ['dependencies:list'],
     depscore: ['packages:list'],
+    license_check: ['packages:list', 'license-policy:read'],
+    fix_suggestions: ['fixes:list'],
     organizations: [],
     package_file_contents: [],
     package_file_grep: [],
@@ -68,7 +78,15 @@ test('getToolCallNames skips anything that is not a named tools/call', () => {
 test('getRequiredToolScopes unions a batch in the resource order', () => {
   expect(
     getRequiredToolScopes(
-      [call('threat_feed'), call('alerts'), call('depscore'), call('alerts')],
+      [
+        call('dependency_search'),
+        call('fix_suggestions'),
+        call('license_check'),
+        call('threat_feed'),
+        call('alerts'),
+        call('depscore'),
+        call('alerts'),
+      ],
       RESOURCE_SCOPES,
     ),
   ).toEqual(RESOURCE_SCOPES)
@@ -89,10 +107,54 @@ test('an events stream needs the alerts scope it polls with', () => {
   ).toEqual(['alerts:list'])
 })
 
+test('a threat feed events stream needs the threat feed scope instead', () => {
+  expect(
+    getRequiredToolScopes(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'events/stream',
+        params: { name: 'socket.threat_feed.item_created' },
+      },
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual(['threat-feed:list'])
+})
+
+test('a package resource read needs packages:list, a skill read nothing', () => {
+  const read = (uri: string) => ({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'resources/read',
+    params: { uri },
+  })
+  expect(
+    getRequiredToolScopes(
+      read('socket://package/npm/left-pad@1.3.0/files'),
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual(['packages:list'])
+  expect(
+    getRequiredToolScopes(
+      read('skill://socket/watch-socket-alerts/SKILL.md'),
+      RESOURCE_SCOPES,
+    ),
+  ).toEqual([])
+})
+
 test('getRequiredToolScopes enforces only advertised scopes', () => {
   expect(getRequiredToolScopes(call('alerts'), ['packages:list'])).toEqual([])
   expect(getRequiredToolScopes(call('depscore'), ['packages:list'])).toEqual([
     'packages:list',
   ])
   expect(getRequiredToolScopes(call('alerts'), [])).toEqual([])
+  // Until a deployment advertises license-policy:read, license_check is held
+  // only to packages:list, so existing tokens are not challenged for it.
+  expect(
+    getRequiredToolScopes(call('license_check'), [
+      'packages:list',
+      'alerts:list',
+      'threat-feed:list',
+    ]),
+  ).toEqual(['packages:list'])
 })

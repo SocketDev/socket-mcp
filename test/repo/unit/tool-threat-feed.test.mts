@@ -34,7 +34,7 @@ describe('threat_feed tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({
       results: [{ id: 'a' }],
       endCursor: 'c2',
     })
@@ -47,7 +47,7 @@ describe('threat_feed tool handler', () => {
         created_after: '2026-02-01T00:00:00Z',
         direction: 'asc',
         ecosystem: 'pypi',
-        filter: 'typ',
+        filter: 'typo',
         is_human_reviewed: 'true',
         name: 'reqeusts',
         startAfterCursor: 'cursor-2',
@@ -67,7 +67,7 @@ describe('threat_feed tool handler', () => {
         cursor: 'cursor-2',
         direction: 'asc',
         ecosystem: 'pypi',
-        filter: 'typ',
+        filter: 'typo',
         is_human_reviewed: true,
         name: 'reqeusts',
         per_page: 50,
@@ -78,7 +78,7 @@ describe('threat_feed tool handler', () => {
       withToken,
     )
     expect(result.isError).toBeUndefined()
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ results: [] })
+    expect(JSON.parse(result.content[0]!.text!)).toEqual({ results: [] })
   })
 
   test('sends is_human_reviewed=false and no cursor when none is given', async () => {
