@@ -195,7 +195,7 @@ export function formatPackageAlerts(
     ...(omitted > 0
       ? {
           omittedAlerts: omitted,
-          note: `${omitted} less severe alert(s) left out; call again with a higher max_alerts (up to ${MAX_MAX_ALERTS}) to see them.`,
+          note: `Showing ${shown.length} of ${alerts.length} alerts, most severe first. The limit is ${MAX_MAX_ALERTS} per request.`,
         }
       : {}),
     ...(artifactCount > 1 ? { artifacts: artifactCount } : {}),

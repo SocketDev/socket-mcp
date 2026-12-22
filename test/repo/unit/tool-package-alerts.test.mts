@@ -221,7 +221,9 @@ describe('handlePackageAlerts', () => {
     expect(output.totalAlerts).toBe(3)
     expect(output.returnedAlerts).toBe(2)
     expect(output.omittedAlerts).toBe(1)
-    expect(output.note).toContain('max_alerts')
+    expect(output.note).toBe(
+      'Showing 2 of 3 alerts, most severe first. The limit is 1000 per request.',
+    )
     // Only the returned alerts' types are described.
     expect(Object.keys(output.alertTypes)).toEqual(['malware', 'usesEval'])
   })

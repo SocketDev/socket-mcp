@@ -97,7 +97,7 @@ The result is one JSON text block per package version:
   "totalAlerts": 62,
   "returnedAlerts": 50,
   "omittedAlerts": 12,
-  "note": "12 less severe alert(s) left out; call again with a higher max_alerts (up to 1000) to see them.",
+  "note": "Showing 50 of 62 alerts, most severe first. The limit is 1000 per request.",
   "alerts": [
     {
       "key": "<alert key>",
