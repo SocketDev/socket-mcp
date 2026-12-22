@@ -139,7 +139,7 @@ export async function listTokenOrgSlugs(
         slugs.add(slug)
       }
     }
-    return [...slugs]
+    return [...slugs].sort()
   } catch {
     return undefined
   }

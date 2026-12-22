@@ -18,6 +18,7 @@ import {
   buildLegacyPurlUrl,
   buildOrgPurlUrl,
   formatOrgSlugs,
+  listTokenOrgSlugs,
   resolveDepscoreTarget,
   withPoll,
 } from '../../../lib/depscore-target.mts'
@@ -1414,6 +1415,32 @@ describe('org-scoped endpoint', () => {
     expect(result.content[0]!.text).not.toContain('org_slug')
   })
 
+  test('lists token organization slugs in sorted order', async () => {
+    nock(API)
+      .get('/v0/organizations')
+      .reply(200, {
+        organizations: {
+          'org-2': {
+            id: 'org-2',
+            name: 'Zeta',
+            slug: 'zeta',
+            plan: 'enterprise',
+          },
+          'org-0': {
+            id: 'org-0',
+            name: 'Alpha',
+            slug: 'alpha',
+            plan: 'enterprise',
+          },
+          'org-1': { id: 'org-1', name: 'Mu', slug: 'mu', plan: 'enterprise' },
+        },
+      })
+
+    await expect(
+      listTokenOrgSlugs('tok', 'https://api.socket.dev/v0/', 'socket-mcp-test'),
+    ).resolves.toEqual(['alpha', 'mu', 'zeta'])
+  })
+
   test('keeps the legacy route for a token with several organizations, and names them', async () => {
     orgLookup(['org-a', 'org-b'])
     const legacy = nock(API)
@@ -1429,6 +1456,22 @@ describe('org-scoped endpoint', () => {
     expect(result.isError).toBeUndefined()
     expect(result.content[0]!.text).toContain(
       "Note: This token belongs to 2 organizations (org-a, org-b); pass org_slug to apply a specific organization's security policy.",
+    )
+  })
+
+  test('names several organizations in sorted order regardless of API response order', async () => {
+    orgLookup(['zeta', 'alpha', 'mu'])
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, SCORED_EXPRESS, { 'content-type': 'application/x-ndjson' })
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok' },
+    )
+    expect(result.content[0]!.text).toContain(
+      'This token belongs to 3 organizations (alpha, mu, zeta)',
     )
   })
 
