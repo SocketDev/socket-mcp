@@ -397,6 +397,109 @@ describe('2025-era compatibility', () => {
   })
 })
 
+describe('the /mcp alias', () => {
+  test.each(['mcp', 'mcp/'])(
+    'serves a stateless tools/list on /%s',
+    async suffix => {
+      const res = await httpRequest(`${endpoint}${suffix}`, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+          'mcp-method': 'tools/list',
+          'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
+          ...CLIENT_AUTH,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/list',
+          params: { _meta: MODERN_META },
+        }),
+      })
+      expect(res.status).toBe(200)
+      const message = res.json<WireToolsListMessage>()
+      expect(message.result.tools.map(t => t.name)).toContain('depscore')
+    },
+  )
+
+  test.each(['mcp', 'mcp/'])(
+    'answers a legacy initialize handshake on /%s',
+    async suffix => {
+      const res = await httpRequest(`${endpoint}${suffix}`, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+          ...CLIENT_AUTH,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: LEGACY_PROTOCOL_VERSION,
+            capabilities: {},
+            clientInfo: { name: 'contract', version: '0.0.0' },
+          },
+        }),
+      })
+      expect(res.status).toBe(200)
+      expect(parseSseData(res.text())).toMatchObject({
+        id: 1,
+        result: { protocolVersion: LEGACY_PROTOCOL_VERSION },
+      })
+    },
+  )
+
+  test.each(['GET', 'DELETE'])(
+    'hands %s on /mcp to the MCP handler, which answers its native 405',
+    async method => {
+      const res = await httpRequest(`${endpoint}mcp`, {
+        method,
+        headers: { accept: 'text/event-stream', ...CLIENT_AUTH },
+      })
+      expect(res.status).toBe(405)
+      expect(res.json()).toMatchObject({
+        error: { code: -32_000, message: 'Method not allowed.' },
+      })
+    },
+  )
+
+  test('a modern SDK client registered at /mcp lists tools', async () => {
+    const client = new Client(
+      { name: 'alias', version: '0.0.0' },
+      { versionNegotiation: { mode: { pin: MODERN_PROTOCOL_VERSION } } },
+    )
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`${endpoint}mcp`),
+      { requestInit: { headers: CLIENT_AUTH } },
+    )
+    try {
+      await client.connect(transport)
+      const listed = await client.listTools()
+      expect(listed.tools.map(t => t.name)).toContain('depscore')
+    } finally {
+      await client.close()
+    }
+  })
+
+  test('a 2025-era SDK client registered at /mcp/ completes the handshake', async () => {
+    const client = new Client({ name: 'alias-legacy', version: '0.0.0' })
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`${endpoint}mcp/`),
+      { requestInit: { headers: CLIENT_AUTH } },
+    )
+    try {
+      await client.connect(transport)
+      const listed = await client.listTools()
+      expect(listed.tools.map(t => t.name)).toContain('depscore')
+    } finally {
+      await client.close()
+    }
+  })
+})
+
 describe('error and limit handling', () => {
   test('answers malformed JSON with 400 and JSON-RPC -32700', async () => {
     const res = await postJson('not json at all')

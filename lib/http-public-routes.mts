@@ -22,8 +22,8 @@ import { logger } from './logger.mts'
 import {
   buildProtectedResourceMetadata,
   isOauthEnabled,
+  isProtectedResourceMetadataPath,
   loadOAuthMetadata,
-  OAUTH_PROTECTED_RESOURCE_METADATA_PATH,
 } from './oauth.mts'
 import { VERSION } from './version.mts'
 
@@ -78,19 +78,17 @@ export function dispatchUnvalidatedRoute(
 }
 
 /**
- * Answer the RFC 9728 protected-resource metadata probe, and report whether
- * the response was written. Returns false on a deployment with OAuth off, or
- * for any other path, leaving the caller to continue routing.
+ * Answer the RFC 9728 protected-resource metadata probe, at the root path or
+ * its `/mcp` path-suffixed form, and report whether the response was written.
+ * Returns false on a deployment with OAuth off, or for any other path, leaving
+ * the caller to continue routing.
  */
 export async function writeOauthMetadata(
   res: ServerResponse,
   pathname: string,
   baseUrl: URL,
 ): Promise<boolean> {
-  if (
-    !isOauthEnabled() ||
-    pathname !== OAUTH_PROTECTED_RESOURCE_METADATA_PATH
-  ) {
+  if (!isOauthEnabled() || !isProtectedResourceMetadataPath(pathname)) {
     return false
   }
   // Discovery rejects when the issuer is unreachable or serves no usable

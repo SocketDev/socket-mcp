@@ -6,7 +6,7 @@
  */
 
 import nock from 'nock'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import {
   bodyReq,
@@ -225,5 +225,102 @@ describe('routeRequest with OAuth enabled', () => {
       vi.unstubAllEnvs()
       vi.resetModules()
     }
+  })
+})
+
+describe('routeRequest /mcp aliases with OAuth enabled', () => {
+  const issuer = 'https://issuer.example.test'
+
+  async function loadOAuthServer() {
+    // The hosted deploy sits behind a proxy, so the published resource comes
+    // from the forwarded scheme and host.
+    vi.stubEnv('TRUST_PROXY', 'true')
+    vi.stubEnv('SOCKET_OAUTH_ISSUER', issuer)
+    vi.stubEnv('SOCKET_OAUTH_INTROSPECTION_CLIENT_ID', 'introspection-client')
+    vi.stubEnv(
+      'SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET',
+      'introspection-secret',
+    )
+    vi.resetModules()
+    nock.disableNetConnect()
+    const oauth = await import('../../../lib/oauth.mts')
+    const server = await import('../../../lib/http-server.mts')
+    expect(oauth.setOauthEnabled()).toEqual({ issuer })
+    nock(issuer)
+      .persist()
+      .get('/.well-known/oauth-authorization-server')
+      .reply(200, {
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        introspection_endpoint: `${issuer}/introspect`,
+      })
+    return { oauth, server }
+  }
+
+  afterEach(() => {
+    nock.cleanAll()
+    nock.enableNetConnect()
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+
+  test.each([
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/mcp',
+    '/.well-known/oauth-protected-resource/mcp/',
+  ])(
+    '%s publishes the canonical document naming the origin root',
+    async url => {
+      const { server } = await loadOAuthServer()
+      const { captured, res } = makeRes()
+      const { calls, handler } = recordingMcpHandler()
+      await server.routeRequest(
+        handler,
+        plainReq({
+          url,
+          method: 'GET',
+          headers: {
+            host: 'mcp.socket.dev',
+            'x-forwarded-host': 'mcp.socket.dev',
+            'x-forwarded-proto': 'https',
+          },
+        }),
+        res,
+        3000,
+      )
+
+      expect(captured.statusCode).toBe(200)
+      // Every alias answers with the one canonical resource. The issuer
+      // exact-matches the token audience against the origin root, so
+      // advertising `…/mcp` here would make every token fail introspection.
+      expect(JSON.parse(captured.body!)).toEqual({
+        resource: 'https://mcp.socket.dev/',
+        authorization_servers: [issuer],
+        scopes_supported: [],
+        bearer_methods_supported: ['header'],
+        resource_name: 'Socket MCP Server',
+      })
+      expect(calls).toHaveLength(0)
+    },
+  )
+
+  test.each([
+    '/.well-known/oauth-protected-resource/mcpx',
+    '/.well-known/oauth-protected-resource/mcp/tools',
+    '/.well-known/oauth-protected-resource/other',
+    '/.well-known/oauth-protected-resource/',
+  ])('%s is not a metadata alias and answers 404', async url => {
+    const { server } = await loadOAuthServer()
+    const { captured, res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await server.routeRequest(
+      handler,
+      plainReq({ url, method: 'GET', headers: { host: 'localhost:3000' } }),
+      res,
+      3000,
+    )
+    expect(captured.statusCode).toBe(404)
+    expect(calls).toHaveLength(0)
   })
 })

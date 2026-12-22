@@ -63,7 +63,8 @@ test('applyClientApiKey ignores a non-bearer scheme', () => {
 
 // The caller's own Socket API token. With OAuth off, a request to `/` without
 // one is refused before the MCP handler.
-const CLIENT_AUTH = { authorization: 'Bearer test-api-key' }
+const CLIENT_TOKEN = 'test-api-key'
+const CLIENT_AUTH = { authorization: `Bearer ${CLIENT_TOKEN}` }
 
 function throwingMcpHandler(message: string): NodeMcpRequestHandler {
   return () => Promise.reject(new Error(message))
@@ -239,6 +240,133 @@ describe('routeRequest', () => {
       3000,
     )
     expect(captured.statusCode).toBe(404)
+  })
+
+  test.each(['/mcp', '/mcp/'])(
+    'serves a POST on the %s alias exactly like the root path',
+    async url => {
+      const { res } = makeRes()
+      const { calls, handler } = recordingMcpHandler()
+      await routeRequest(
+        handler,
+        bodyReq('{"jsonrpc":"2.0","method":"tools/list","id":1}', {
+          url,
+          headers: CLIENT_AUTH,
+        }),
+        res,
+        3000,
+      )
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.url).toBe(url)
+      expect(calls[0]!.parsedBody).toEqual({
+        jsonrpc: '2.0',
+        method: 'tools/list',
+        id: 1,
+      })
+      expect(calls[0]!.auth?.token).toBe(CLIENT_TOKEN)
+    },
+  )
+
+  test.each([
+    ['GET', '/mcp'],
+    ['GET', '/mcp/'],
+    ['DELETE', '/mcp'],
+    ['DELETE', '/mcp/'],
+  ])('dispatches %s %s to the MCP handler', async (method, url) => {
+    const { res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      bodyReq('', { method, url, headers: CLIENT_AUTH }),
+      res,
+      3000,
+    )
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.method).toBe(method)
+  })
+
+  test('serves the /mcp alias when the request carries a query string', async () => {
+    const { res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      bodyReq('{"jsonrpc":"2.0","method":"tools/list","id":1}', {
+        url: '/mcp?client=probe',
+        headers: CLIENT_AUTH,
+      }),
+      res,
+      3000,
+    )
+    expect(calls).toHaveLength(1)
+  })
+
+  test('challenges a /mcp request without a Socket API key', async () => {
+    const { captured, res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      bodyReq('{"jsonrpc":"2.0","method":"tools/list","id":1}', {
+        url: '/mcp',
+      }),
+      res,
+      3000,
+    )
+    expect(captured.statusCode).toBe(401)
+    expect(captured.headers['WWW-Authenticate']).toBe('Bearer')
+    expect(calls).toHaveLength(0)
+  })
+
+  test('answers 405 for a non-MCP method on the /mcp alias', async () => {
+    const { captured, res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      plainReq({
+        url: '/mcp',
+        method: 'PUT',
+        headers: { host: 'localhost:3000', ...CLIENT_AUTH },
+      }),
+      res,
+      3000,
+    )
+    expect(captured.statusCode).toBe(405)
+    expect(calls).toHaveLength(0)
+  })
+
+  test.each(['/mcp/tools', '/mcpx', '/MCP', '/mcp//', '/api/mcp'])(
+    'returns 404 for %s, which only resembles the alias',
+    async url => {
+      const { captured, res } = makeRes()
+      const { calls, handler } = recordingMcpHandler()
+      await routeRequest(
+        handler,
+        bodyReq('{"jsonrpc":"2.0","method":"tools/list","id":1}', {
+          url,
+          headers: CLIENT_AUTH,
+        }),
+        res,
+        3000,
+      )
+      expect(captured.statusCode).toBe(404)
+      expect(calls).toHaveLength(0)
+    },
+  )
+
+  test('does not serve protected-resource metadata on /mcp aliases with OAuth off', async () => {
+    const { captured, res } = makeRes()
+    const { calls, handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      plainReq({
+        url: '/.well-known/oauth-protected-resource/mcp',
+        method: 'GET',
+        headers: { host: 'localhost:3000' },
+      }),
+      res,
+      3000,
+    )
+    expect(captured.statusCode).toBe(404)
+    expect(calls).toHaveLength(0)
   })
 
   test('returns 405 for a non-MCP method', async () => {
