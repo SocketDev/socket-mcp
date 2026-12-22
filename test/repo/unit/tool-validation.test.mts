@@ -17,6 +17,13 @@ const validArguments: Record<string, Record<string, unknown>> = {
     ],
     platform: 'linux-x64',
   },
+  package_alerts: {
+    ecosystem: 'npm',
+    depname: 'fictional-package',
+    version: '1.0.0',
+    platform: 'linux-x64',
+    max_alerts: 25,
+  },
   organizations: {},
   alerts: {
     org_slug: 'fictional-org',
@@ -172,6 +179,7 @@ describe('tool argument validation', () => {
   test('rejects omitted required fields', () => {
     for (const toolName of [
       'depscore',
+      'package_alerts',
       'alerts',
       'threat_feed',
       'scan_summary',

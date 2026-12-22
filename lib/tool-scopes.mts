@@ -12,7 +12,7 @@ import { UpstreamHttpError } from './tool-outcome.mts'
 
 // Each entry names the Socket API scope the tool's upstream endpoint enforces
 // on the token the tool forwards:
-// - depscore and package_files call `/v0/orgs/{org_slug}/purl` (or the legacy
+// - depscore, package_alerts and package_files call `/v0/orgs/{org_slug}/purl` (or the legacy
 //   `/v0/purl`) and `/v0/purl/file-list`, and package_compare calls `/v0/purl`
 //   and `/v0/purl/file-list`; all need `packages:list`. Every tool sends the caller's own token; there is no
 //   shared-key fallback.
@@ -44,6 +44,7 @@ export const TOOL_REQUIRED_SCOPES: ReadonlyMap<string, readonly string[]> =
     ['license_check', ['packages:list', 'license-policy:read']],
     ['fix_suggestions', ['fixes:list']],
     ['organizations', []],
+    ['package_alerts', ['packages:list']],
     ['package_file_contents', []],
     ['package_compare', ['packages:list']],
     ['package_file_grep', []],

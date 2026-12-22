@@ -153,6 +153,8 @@ describe('formatAlerts', () => {
           description:
             'Package uses dynamic code execution, which can introduce risk.',
           title: 'Uses eval',
+          nextStepTitle: '',
+          suggestion: '',
           propLabels: new Map([['evalType', 'Dynamic execution type']]),
         },
       ],
@@ -161,6 +163,8 @@ describe('formatAlerts', () => {
         {
           description: 'This package version is identified as malware.',
           title: 'Known malware',
+          nextStepTitle: '',
+          suggestion: '',
           propLabels: new Map([['note', 'Note']]),
         },
       ],
@@ -515,6 +519,8 @@ describe('formatDepscoreOutcomes', () => {
           {
             description: 'Socket could not resolve this version.',
             title: 'Not found',
+            nextStepTitle: '',
+            suggestion: '',
             propLabels: new Map(),
           },
         ],

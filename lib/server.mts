@@ -42,6 +42,7 @@ import { defineDependencySearchTool } from './tool-dependency-search.mts'
 import { defineLicenseCheckTool } from './tool-license-check.mts'
 import { defineDepscoreTool } from './tool-depscore.mts'
 import { defineDiffScanTool } from './tool-diff-scan.mts'
+import { definePackageAlertsTool } from './tool-package-alerts.mts'
 import {
   definePackageFileContentsTool,
   definePackageFileGrepTool,
@@ -138,6 +139,7 @@ export function authRequiredResult(): ToolErrorResult {
 export function buildToolSpecs(): ValidatedToolSpec[] {
   return [
     defineDepscoreTool(),
+    definePackageAlertsTool(),
     defineOrganizationsTool(),
     defineAlertsTool(),
     defineThreatFeedTool(),

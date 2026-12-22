@@ -180,17 +180,17 @@ WWW-Authenticate: Bearer error="insufficient_scope", error_description="Missing 
   resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="packages:list alerts:list threat-feed:list"
 ```
 
-| Tool                                                          | Scope                                     |
-| ------------------------------------------------------------- | ----------------------------------------- |
-| `depscore`, `package_compare`, `package_files`                | `packages:list`                           |
-| `alerts`                                                      | `alerts:list`                             |
-| `threat_feed`                                                 | `threat-feed:list`                        |
-| `dependency_search`                                           | `dependencies:list`                       |
-| `license_check`                                               | `packages:list` and `license-policy:read` |
-| `fix_suggestions`                                             | `fixes:list`                              |
-| `scan_summary`                                                | `repo:list` and `full-scans:list`         |
-| `diff_scan`                                                   | `diff-scans:list`                         |
-| `organizations`, `package_file_contents`, `package_file_grep` | None                                      |
+| Tool                                                             | Scope                                     |
+| ---------------------------------------------------------------- | ----------------------------------------- |
+| `depscore`, `package_alerts`, `package_compare`, `package_files` | `packages:list`                           |
+| `alerts`                                                         | `alerts:list`                             |
+| `threat_feed`                                                    | `threat-feed:list`                        |
+| `dependency_search`                                              | `dependencies:list`                       |
+| `license_check`                                                  | `packages:list` and `license-policy:read` |
+| `fix_suggestions`                                                | `fixes:list`                              |
+| `scan_summary`                                                   | `repo:list` and `full-scans:list`         |
+| `diff_scan`                                                      | `diff-scans:list`                         |
+| `organizations`, `package_file_contents`, `package_file_grep`    | None                                      |
 
 Only scopes listed in `SOCKET_OAUTH_REQUIRED_SCOPES` are enforced. Add `fixes:list` to that list to enable the `fix_suggestions` check; tokens issued without it keep working for every other tool. A batch whose calls need a missing scope gets one `403` for the whole batch.
 

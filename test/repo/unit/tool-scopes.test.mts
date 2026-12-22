@@ -51,6 +51,7 @@ test('the tool scope map matches the Socket API endpoints', () => {
     license_check: ['packages:list', 'license-policy:read'],
     fix_suggestions: ['fixes:list'],
     organizations: [],
+    package_alerts: ['packages:list'],
     package_compare: ['packages:list'],
     package_file_contents: [],
     package_file_grep: [],

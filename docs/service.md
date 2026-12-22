@@ -74,6 +74,56 @@ The API response determines which package records appear. Compare the result wit
 
 </details>
 
+### package_alerts
+
+Explain why Socket flags one package version. Returns every alert on the package in full, sorted most severe first: `type`, `severity`, `category`, `file`, `props` (including `cveId` and `ghsaId` on vulnerability alerts), `action`, `actionSource`, `fix`, `patch`, and `reachability`. Each returned alert type is described once with its `title`, `description`, `suggestion`, and `nextStepTitle`. Unlike `depscore`, which summarizes at most 10 alerts with reasons cut at 240 characters, this tool never shortens an alert; it only caps how many it returns.
+
+It reads the same package record as `depscore`, from the same endpoint: `POST /v0/orgs/{org_slug}/purl` when the token belongs to one organization, so alerts carry that organization's policy `action`, else `POST /v0/purl` (100 quota units, scope `packages:list`) plus `POST /v0/alert-types` (1 unit, no scope).
+
+| Parameter    | Type    | Required | Default | Description                                                                                   |
+| ------------ | ------- | -------- | ------- | --------------------------------------------------------------------------------------------- |
+| `ecosystem`  | String  | No       | `npm`   | Package ecosystem, as for `depscore`                                                          |
+| `depname`    | String  | ✅ Yes   | -       | Package name                                                                                  |
+| `version`    | String  | ✅ Yes   | -       | Exact version, `1.0.0` included; `^` and `~` are stripped. `unknown` lets Socket resolve one. |
+| `platform`   | String  | No       | -       | OS-architecture hint (`linux-x64`, `darwin-arm64`) for platform-specific artifacts            |
+| `max_alerts` | Integer | No       | `50`    | Most alerts to return, most severe first (1–1000). Less severe ones are left out.             |
+
+The result is one JSON text block per package version:
+
+```json
+{
+  "package": "pkg:npm/<package>@<version>",
+  "report": "<Socket package report URL>",
+  "totalAlerts": 62,
+  "returnedAlerts": 50,
+  "omittedAlerts": 12,
+  "note": "Showing 50 of 62 alerts, most severe first. The limit is 1000 per request.",
+  "alerts": [
+    {
+      "key": "<alert key>",
+      "type": "criticalCVE",
+      "severity": "critical",
+      "category": "vulnerability",
+      "file": "<path>",
+      "props": { "cveId": "CVE-…", "ghsaId": "GHSA-…" },
+      "action": "error",
+      "actionSource": { "type": "…", "candidates": [] },
+      "fix": { "type": "upgrade", "description": "…" }
+    }
+  ],
+  "alertTypes": {
+    "criticalCVE": {
+      "title": "…",
+      "description": "…",
+      "suggestion": "…",
+      "nextStepTitle": "…"
+    }
+  }
+}
+```
+
+`omittedAlerts` and `note` appear only when alerts were left out. When a version has several artifacts (PyPI wheels, say), the result merges the alerts of all of them, each distinct alert once, and `artifacts` says how many; with `platform`, only the alerts of the artifact picked for that platform are returned (the same pick `depscore` makes, which falls back to a source or universal build when nothing matches). `scanPending` says Socket had not finished scanning the version, so alerts may be incomplete, and `malformedLines` says some response lines could not be parsed. If alert-type metadata is unavailable, the alerts still come back and `alertTypeMetadataUnavailable` lists the types without a description.
+
 ### organizations
 
 List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`, `scan_summary`, `diff_scan`) require.
@@ -378,7 +428,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `license_check` returns JSON with the policy it sent and the findings. `fix_suggestions` returns a compact JSON summary of the fix computation. `scan_summary` and `diff_scan` return a trimmed JSON summary. `package_files` returns a file tree with sizes and hashes. `package_compare` returns Markdown tables and change lists. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `license_check` returns JSON with the policy it sent and the findings. `fix_suggestions` returns a compact JSON summary of the fix computation. `package_alerts` returns JSON built from the package record. `scan_summary` and `diff_scan` return a trimmed JSON summary. `package_files` returns a file tree with sizes and hashes. `package_compare` returns Markdown tables and change lists. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 

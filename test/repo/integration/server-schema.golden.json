@@ -531,6 +531,44 @@
         "openWorldHint": false
       }
     },
+    "package_alerts": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ecosystem": {
+            "description": "Package ecosystem (PURL type): npm, pypi, golang, maven, gem, nuget, cargo, composer. See https://docs.socket.dev/docs/language-support",
+            "default": "npm",
+            "type": "string"
+          },
+          "depname": {
+            "description": "Package name (e.g. `lodash`, `@babel/core`, `org.springframework:spring-core`)",
+            "type": "string"
+          },
+          "version": {
+            "description": "Exact package version; ^ and ~ are stripped. Use 'unknown' to let Socket resolve one.",
+            "type": "string"
+          },
+          "platform": {
+            "description": "Optional OS-architecture hint (e.g. 'linux-x64', 'darwin-arm64') to pick the matching artifact when a package has platform-specific builds.",
+            "type": "string"
+          },
+          "max_alerts": {
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 50,
+            "description": "Most alerts to return, most severe first (default 50, max 1000). Returned alerts are never shortened.",
+            "type": "integer"
+          }
+        },
+        "required": ["depname", "version"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
     "package_compare": {
       "inputSchema": {
         "type": "object",

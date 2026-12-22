@@ -18,7 +18,11 @@ import {
   resolveDepscoreTarget,
   withPoll,
 } from './depscore-target.mts'
-import type { DepscoreAlertAction } from './depscore-target.mts'
+import type {
+  DepscoreAlertAction,
+  DepscoreTarget,
+  DepscoreTargetOptions,
+} from './depscore-target.mts'
 import { getSocketApiUrl } from './env.mts'
 import { buildSocketHeaders } from './http.mts'
 import { logger } from './logger.mts'
@@ -49,7 +53,9 @@ export interface DepscorePackageInput {
 
 export interface DepscoreAlertTypeMetadata {
   description: string
+  nextStepTitle: string
   propLabels: ReadonlyMap<string, string>
+  suggestion: string
   title: string
 }
 
@@ -104,7 +110,10 @@ const ALERT_ACTION_RANK = new Map<string, number>([
   ['monitor', 2],
   ['ignore', 3],
 ])
-const ALERT_SEVERITY_RANK = new Map<string, number>([
+export const ALERT_SEVERITY_RANK: ReadonlyMap<string, number> = new Map<
+  string,
+  number
+>([
   ['critical', 0],
   ['high', 1],
   ['middle', 2],
@@ -478,52 +487,17 @@ export async function handleDepscoreRequest(
     return components
   }
 
-  const target = await resolveDepscoreTarget({
-    apiUrl: SOCKET_API_URL,
-    options: { orgSlug, label, actions },
-    listOrgSlugs: () =>
-      listTokenOrgSlugs(
-        accessToken,
-        SOCKET_SDK_BASE_URL,
-        resolveMcpUserAgent(userAgent),
-      ),
-  })
-  if (target.kind === 'invalid') {
-    return markToolOutcome(errorResult(target.message), 'invalid')
-  }
-  logger.info({ tool: 'depscore', route: target.kind }, 'resolved endpoint')
-
-  const batch = await requestPurlBatch(components, {
+  const fetched = await fetchDepscoreBody(components, {
     accessToken,
-    tool: 'depscore',
-    url: target.url,
     userAgent,
+    target: { orgSlug, label, actions },
   })
-  if (!batch.ok) {
-    return batch.error
+  if ('isError' in fetched) {
+    return fetched
   }
-  const responseText = batch.text
+  const { parsed, target } = fetched
 
   try {
-    const responseIsNdjson = batch.isNdjson
-    const bodyText = await pollUnscored(
-      withPoll(target.url),
-      responseText,
-      responseIsNdjson,
-      accessToken,
-      userAgent,
-    )
-    // A body the poll changed holds one artifact per line, whatever the
-    // first response's format.
-    const isNdjson = responseIsNdjson || bodyText !== responseText
-    const parsed = parseDepscoreBody(bodyText, isNdjson)
-    if (!parsed.documents.length && parsed.malformed) {
-      return markUpstreamHttpOutcome(
-        errorResult('No valid JSON objects found in NDJSON response'),
-        new Error('depscore response had no parseable documents'),
-      )
-    }
-
     const alertTypes = collectDepscoreAlertTypes(parsed.documents)
     const alertMetadata = await fetchDepscoreAlertTypeMetadata(
       alertTypes,
@@ -574,6 +548,89 @@ export async function handleDepscoreRequest(
     }
   } catch (e) {
     logger.error({ tool: 'depscore' }, 'response parse failed')
+    return markUpstreamHttpOutcome(
+      errorResult('Error parsing response from Socket API'),
+      e,
+    )
+  }
+}
+
+export interface DepscoreFetchOptions {
+  accessToken: string
+  userAgent?: string | undefined
+  // The tool name for logs and upstream error labels.
+  tool?: string | undefined
+  // Which endpoint and policy to use; left out, the token's only
+  // organization, or the legacy /v0/purl route when it has several.
+  target?: DepscoreTargetOptions | undefined
+}
+
+export interface DepscoreFetchResult {
+  parsed: DepscoreParsedBody
+  target: Exclude<DepscoreTarget, { kind: 'invalid' }>
+}
+
+/**
+ * Resolve the purl endpoint, POST the components with full alerts, wait once
+ * for packages Socket has not scored yet, and split the body into package
+ * documents and control frames. Shared by `depscore` and `package_alerts`.
+ * Returns a tool error result for an invalid target, a failed request or an
+ * unparseable body.
+ */
+export async function fetchDepscoreBody(
+  components: ReadonlyArray<{ purl: string }>,
+  options: DepscoreFetchOptions,
+): Promise<DepscoreFetchResult | ToolErrorResult> {
+  const { accessToken, userAgent } = options
+  const tool = options.tool ?? 'depscore'
+  const target = await resolveDepscoreTarget({
+    apiUrl: SOCKET_API_URL,
+    options: options.target ?? {},
+    listOrgSlugs: () =>
+      listTokenOrgSlugs(
+        accessToken,
+        SOCKET_SDK_BASE_URL,
+        resolveMcpUserAgent(userAgent),
+      ),
+  })
+  if (target.kind === 'invalid') {
+    return markToolOutcome(errorResult(target.message), 'invalid')
+  }
+  logger.info({ tool, route: target.kind }, 'resolved endpoint')
+
+  const batch = await requestPurlBatch(components, {
+    accessToken,
+    tool,
+    url: target.url,
+    userAgent,
+  })
+  if (!batch.ok) {
+    return batch.error
+  }
+  const responseText = batch.text
+
+  try {
+    const responseIsNdjson = batch.isNdjson
+    const bodyText = await pollUnscored(
+      withPoll(target.url),
+      responseText,
+      responseIsNdjson,
+      accessToken,
+      userAgent,
+    )
+    // A body the poll changed holds one artifact per line, whatever the
+    // first response's format.
+    const isNdjson = responseIsNdjson || bodyText !== responseText
+    const parsed = parseDepscoreBody(bodyText, isNdjson)
+    if (!parsed.documents.length && parsed.malformed) {
+      return markUpstreamHttpOutcome(
+        errorResult('No valid JSON objects found in NDJSON response'),
+        new Error(`${tool} response had no parseable documents`),
+      )
+    }
+    return { parsed, target }
+  } catch (e) {
+    logger.error({ tool }, 'response parse failed')
     return markUpstreamHttpOutcome(
       errorResult('Error parsing response from Socket API'),
       e,
@@ -1158,6 +1215,8 @@ export async function fetchDepscoreAlertTypeMetadata(
         continue
       }
       const description: unknown = Reflect.get(item, 'description')
+      const nextStepTitle: unknown = Reflect.get(item, 'nextStepTitle')
+      const suggestion: unknown = Reflect.get(item, 'suggestion')
       const title: unknown = Reflect.get(item, 'title')
       const rawPropLabels: unknown = Reflect.get(item, 'props')
       const propLabels = new Map<string, string>()
@@ -1177,7 +1236,9 @@ export async function fetchDepscoreAlertTypeMetadata(
       }
       const alertTypeMetadata = {
         description: typeof description === 'string' ? description : '',
+        nextStepTitle: typeof nextStepTitle === 'string' ? nextStepTitle : '',
         propLabels,
+        suggestion: typeof suggestion === 'string' ? suggestion : '',
         title: typeof title === 'string' ? title : '',
       }
       metadata.set(type, alertTypeMetadata)
