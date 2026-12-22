@@ -28,7 +28,10 @@ Connect your MCP client to the hosted server at `https://mcp.socket.dev/` and au
 Connect to `https://mcp.socket.dev/` and sign in with Socket OAuth. You do not need an API key. See [Compatibility](#compatibility).
 
 > [!NOTE]
-> **Since 0.7.0**, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes to request: `packages:list`, `alerts:list`, and `threat-feed:list`. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
+> **Since 0.7.0**, every tool needs sign-in, including package scoring and package file reads, and the hosted server has no anonymous mode. A client that connects without signing in gets HTTP `401` on its first request, before any tool is listed. The `WWW-Authenticate` header points to the server's OAuth metadata and names the scopes the server advertises. Clients that support MCP authorization start sign-in from that response. Others need an explicit sign-in step.
+
+> [!NOTE]
+> **`dependency_search` needs a new scope, `dependencies:list`.** A sign-in made before the hosted server advertised it lacks that scope: other tools keep working with that token, and `dependency_search` answers `403 insufficient_scope`. Clients that step up ask you to approve the extra scope. Clients that don't, such as Codex and Claude Code, need you to clear the saved sign-in and authorize again (see [Sign-in and scope step-up by client](#sign-in-and-scope-step-up-by-client)). For the local stdio server, update to this version and run `socket-mcp login` again; until then `dependency_search` returns the API's `403` error.
 
 - [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=socket-mcp&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.socket.dev%2F%22%2C%22type%22%3A%22http%22%7D)
 - [Install in Cursor](https://cursor.com/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
@@ -60,20 +63,25 @@ Add the server:
 codex mcp add socket-mcp --url https://mcp.socket.dev/
 ```
 
-Codex starts sign-in during this command and asks for the scopes the server advertises. You may see an `invalid_scope` page before Codex automatically retries with the three MCP read permissions. Complete the browser authorization on the retry.
+Codex starts sign-in during this command and asks for the scopes the server advertises. You may see an `invalid_scope` page before Codex automatically retries with the MCP read permissions. Complete the browser authorization on the retry.
 
-Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list all three scopes, and update the list whenever Socket MCP adds a scope:
+Don't pin `scopes` in `~/.codex/config.toml` or pass `--scopes` to `codex mcp login`. A pinned list overrides discovery, and Codex doesn't step up when the server answers `403 insufficient_scope`, so a token missing a scope stays stuck (see [openai/codex#20518](https://github.com/openai/codex/issues/20518) and [this production case](https://github.com/openai/codex/issues/20518#issuecomment-7201895143)). If you must pin, list every scope, and update the list whenever Socket MCP adds a scope:
 
 ```toml
 [mcp_servers.socket-mcp]
 url = "https://mcp.socket.dev/"
-scopes = ["packages:list", "alerts:list", "threat-feed:list"]
+scopes = [
+  "packages:list",
+  "alerts:list",
+  "threat-feed:list",
+  "dependencies:list",
+]
 ```
 
 If Codex reports `403 insufficient_scope`, the saved token is missing a scope. There are two common causes:
 
 - A pinned `scopes` list that leaves a scope out.
-- An older sign-in. Some earlier sign-ins granted only `packages:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of `alerts:list` and `threat-feed:list` and Codex keeps failing at startup.
+- An older sign-in. Some earlier sign-ins granted only `packages:list`, and sign-ins before `dependency_search` shipped lack `dependencies:list`. Refreshing a token keeps the scopes it was first granted, so the token stays short of the newer scopes and the tools that need them keep failing.
 
 Signing in again doesn't fix this while Codex holds the old token. Clear it first, remove any pinned `scopes` line, then sign in:
 
@@ -229,6 +237,10 @@ See [alerts](docs/service.md#alerts).
 #### threat_feed
 
 See [threat_feed](docs/service.md#threat_feed).
+
+#### dependency_search
+
+See [dependency_search](docs/service.md#dependency_search).
 
 #### package_files
 

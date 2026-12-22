@@ -138,6 +138,18 @@ Look up items in a Socket organization's threat feed: packages recently flagged 
 | `per_page`          | Integer | No       | `30`         | Results per page (1–100)                                                                                           |
 | `cursor`            | String  | No       | -            | Pagination cursor - the `endCursor` from a previous response                                                       |
 
+### dependency_search
+
+Find where your organization uses specific packages: the "am I affected?" check after a `threat_feed` hit, a malware report, or a vulnerability disclosure. Backed by `POST /v0/dependencies/search` (1 quota unit per call). Searches the organization the caller's token belongs to, so it takes no `org_slug`. Needs the `dependencies:list` scope.
+
+Each row names a package (`type`, `namespace`, `name`, `version`, `release`) and where it is used (`repository`, `branch`, `workspace`). `direct` is `true` when the repository depends on the package directly and `false` when it comes in through another package. `purlFilters.valid` and `purlFilters.invalid` list the PURLs the API could and could not parse. If none parse, the tool returns an error instead of rows, because the API would otherwise list every dependency. Paging counts packages, and a package used in several repositories returns one row per repository: while `end` is `false`, call again with `offset` raised by the response's `limit`.
+
+| Parameter | Type     | Required | Default | Description                                                                                                          |
+| --------- | -------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `purls`   | String[] | ✅ Yes   | -       | 1–100 package URLs starting with `pkg:`, e.g. `pkg:npm/lodash@4.17.21`. Leave the version off to match every version |
+| `limit`   | Integer  | No       | `50`    | Packages per page (1–100)                                                                                            |
+| `offset`  | Integer  | No       | `0`     | Packages to skip                                                                                                     |
+
 ### package_files
 
 List the files published in a package: a tree of file paths, each with its size and blob hash, for any package on a supported ecosystem. Use it to inspect what a dependency ships before installing it. Pass a file's `hash` to `package_file_contents` or `package_file_grep`.
@@ -253,7 +265,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, and `threat_feed` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 
@@ -375,5 +387,5 @@ The OpenAI plugin portal verifies a domain by reading a token it issues. Set `SO
 
 - A local stdio process exits at startup when no browser session or token environment variable is available. Run `socket-mcp login`; use `SOCKET_API_TOKEN` only as a fallback.
 - HTTP OAuth requires all three values: `SOCKET_OAUTH_ISSUER`, `SOCKET_OAUTH_INTROSPECTION_CLIENT_ID`, and `SOCKET_OAUTH_INTROSPECTION_CLIENT_SECRET`. Partial configuration makes startup fail.
-- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
+- On HTTP deployments, `organizations`, `alerts`, `threat_feed`, `dependency_search`, and `package_files` require the caller's credential. The server does not use a shared operator token for those organization-scoped requests.
 - If a client does not show a newly added tool, restart the client. The `tools/list` response is cached for up to one hour.
