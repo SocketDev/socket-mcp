@@ -296,6 +296,40 @@
           "platform": {
             "description": "Optional OS-architecture hint (e.g., 'linux-x64', 'darwin-arm64', 'win32-x64'). Used to select the most relevant artifact when a package has platform-specific builds.",
             "type": "string"
+          },
+          "org_slug": {
+            "minLength": 1,
+            "description": "Organization slug (use the `organizations` tool to discover it). Scores packages under that organization's security policy. When omitted, the token's only organization is used; with several, pass org_slug to choose one.",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "description": "Repository label slug whose security policy to apply, e.g. 'production'. Only one label is supported. Needs an organization: pass org_slug unless the token has a single organization.",
+            "type": "string"
+          },
+          "actions": {
+            "description": "Only return alerts whose security policy action is one of these, e.g. ['error', 'warn'] for alerts that block or warn.",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "error",
+                  "type": "string"
+                },
+                {
+                  "const": "warn",
+                  "type": "string"
+                },
+                {
+                  "const": "monitor",
+                  "type": "string"
+                },
+                {
+                  "const": "ignore",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         "required": ["packages"],

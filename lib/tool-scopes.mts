@@ -10,8 +10,8 @@ import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 
 // Each entry names the Socket API scope the tool's upstream endpoint enforces
 // on the token the tool forwards:
-// - depscore and package_files call `/v0/purl` and `/v0/purl/file-list`, which
-//   need `packages:list`. Every tool sends the caller's own token; there is no
+// - depscore and package_files call `/v0/orgs/{org_slug}/purl` (or the legacy
+//   `/v0/purl`) and `/v0/purl/file-list`, which need `packages:list`. Every tool sends the caller's own token; there is no
 //   shared-key fallback.
 // - dependency_search calls `/v0/dependencies/search`, which needs
 //   `dependencies:list`.

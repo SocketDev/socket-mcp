@@ -64,6 +64,14 @@ export async function startApiFixture(): Promise<StdioAuditFixture> {
   let requestCount = 0
   const server = createServer((request, response) => {
     request.resume()
+    // depscore looks up the token's organizations before scoring. Fail that
+    // lookup so it keeps the legacy /v0/purl route, and count only the
+    // scoring requests.
+    if (request.url?.startsWith('/v0/organizations')) {
+      response.writeHead(404, { 'content-type': 'application/json' })
+      response.end('{}')
+      return
+    }
     requestCount += 1
     response.writeHead(reply.status, { 'content-type': reply.contentType })
     response.end(reply.body)

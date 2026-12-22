@@ -33,6 +33,13 @@ function serveFixtureApi(
     response.end('[]')
     return
   }
+  // depscore looks up the token's organizations first; an empty list keeps
+  // the legacy /v0/purl route.
+  if (request.url?.startsWith('/v0/organizations')) {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end('{"organizations":{}}')
+    return
+  }
   if (failNextPurl) {
     failNextPurl = false
     response.writeHead(502)

@@ -10,12 +10,43 @@ import {
   formatScoreLine,
   formatDepscoreOutcomes,
   handleDepscore,
+  handleDepscoreRequest,
   isNotFoundDocument,
   parseDepscoreBody,
 } from '../../../lib/tool-depscore.mts'
-import { classifyToolFailure } from '../../../lib/tool-outcome.mts'
+import {
+  buildLegacyPurlUrl,
+  buildOrgPurlUrl,
+  formatOrgSlugs,
+  listTokenOrgSlugs,
+  resolveDepscoreTarget,
+  withPoll,
+} from '../../../lib/depscore-target.mts'
+import {
+  classifyToolFailure,
+  classifyToolOutcome,
+} from '../../../lib/tool-outcome.mts'
 
 const API = 'https://api.socket.dev'
+
+// The token's organization lookup fails, so depscore keeps the legacy
+// /v0/purl route. Tests of the response handling run on that route.
+function failOrgLookup(host = API): void {
+  nock(host).get('/v0/organizations').reply(401, '{}').persist()
+}
+
+function orgLookup(slugs: string[]): nock.Scope {
+  return nock(API)
+    .get('/v0/organizations')
+    .reply(200, {
+      organizations: Object.fromEntries(
+        slugs.map((slug, index) => [
+          `org-${index}`,
+          { id: `org-${index}`, name: slug, slug, plan: 'enterprise' },
+        ]),
+      ),
+    })
+}
 
 interface PackagesItemSchema {
   required: string[]
@@ -179,6 +210,33 @@ describe('formatAlerts', () => {
     ]
     expect(formatAlerts(alerts)).toBe(
       'Reason unavailable for criticalFinding (critical), Reason unavailable for alert0 (low), Reason unavailable for alert1 (low), Reason unavailable for alert2 (low), Reason unavailable for alert3 (low), Reason unavailable for alert4 (low), Reason unavailable for alert5 (low), Reason unavailable for alert6 (low), Reason unavailable for alert7 (low), Reason unavailable for alert8 (low), and 4 more',
+    )
+  })
+
+  test('lists blocking policy actions before severity', () => {
+    const alerts = [
+      ...Array.from({ length: 11 }, (_, index) => ({
+        type: 'ignored' + index,
+        severity: 'critical',
+        action: 'ignore',
+      })),
+      { type: 'blocked', severity: 'low', action: 'error' },
+      { type: 'blocked', severity: 'high', action: 'ignore' },
+    ]
+    expect(formatAlerts(alerts)).toMatch(
+      /^Reason unavailable for blocked \(low, action: error\), Reason unavailable for ignored0 /,
+    )
+  })
+
+  test('keeps alerts of one type apart when the policy decided them differently', () => {
+    expect(
+      formatAlerts([
+        { type: 'usesEval', action: 'warn', actionSource: { type: 'a' } },
+        { type: 'usesEval', action: 'error', actionSource: { type: 'b' } },
+        { type: 'usesEval', action: 'error', actionSource: { type: 'b' } },
+      ]),
+    ).toBe(
+      'Reason unavailable for usesEval (action: error, actionSource: b) and Reason unavailable for usesEval (action: warn, actionSource: a)',
     )
   })
 
@@ -546,6 +604,7 @@ describe('buildPackageComponents', () => {
 describe('handleDepscore', () => {
   beforeEach(() => {
     nock.disableNetConnect()
+    failOrgLookup()
   })
 
   afterEach(() => {
@@ -1225,6 +1284,342 @@ describe('handleDepscore', () => {
   })
 })
 
+const SCORED_EXPRESS = JSON.stringify({
+  inputPurl: 'pkg:npm/express@4.18.2',
+  type: 'npm',
+  name: 'express',
+  version: '4.18.2',
+  score: { overall: 0.9, supplyChain: 0.97 },
+})
+
+const DEFAULT_ORG_QUERY = {
+  alerts: 'true',
+  compact: 'false',
+  fixable: 'false',
+  licenseattrib: 'false',
+  licensedetails: 'false',
+}
+
+describe('org-scoped endpoint', () => {
+  beforeEach(() => {
+    nock.disableNetConnect()
+  })
+
+  afterEach(() => {
+    nock.cleanAll()
+    nock.enableNetConnect()
+  })
+
+  test('posts to the org route for an explicit org_slug, without an org lookup', async () => {
+    const lookup = orgLookup(['other-org'])
+    const purl = nock(API)
+      .matchHeader('authorization', 'Bearer tok')
+      .post('/v0/orgs/my-org/purl', {
+        components: [{ purl: 'pkg:npm/express@4.18.2' }],
+      })
+      .query(DEFAULT_ORG_QUERY)
+      .reply(200, SCORED_EXPRESS, { 'content-type': 'application/x-ndjson' })
+
+    const result = await defineDepscoreTool().handler(
+      {
+        packages: [{ depname: 'express', version: '4.18.2' }],
+        org_slug: 'my-org',
+      },
+      { accessToken: 'tok' },
+    )
+    expect(purl.isDone()).toBe(true)
+    expect(lookup.isDone()).toBe(false)
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toMatch(/express@4\.18\.2: supplyChain: 97/)
+  })
+
+  test('sends label and actions as the labels and actions query params', async () => {
+    const purl = nock(API)
+      .post('/v0/orgs/my-org/purl')
+      .query({
+        ...DEFAULT_ORG_QUERY,
+        labels: 'production',
+        actions: 'error,warn',
+      })
+      .reply(200, SCORED_EXPRESS, { 'content-type': 'application/x-ndjson' })
+
+    await defineDepscoreTool().handler(
+      {
+        packages: [{ depname: 'express', version: '4.18.2' }],
+        org_slug: 'my-org',
+        label: 'production',
+        actions: ['error', 'warn', 'error'],
+      },
+      { accessToken: 'tok' },
+    )
+    expect(purl.isDone()).toBe(true)
+  })
+
+  test('encodes the org slug as one path segment', async () => {
+    const purl = nock(API)
+      .post('/v0/orgs/a%2Fb%3Fc/purl')
+      .query(true)
+      .reply(200, SCORED_EXPRESS, { 'content-type': 'application/x-ndjson' })
+
+    await defineDepscoreTool().handler(
+      {
+        packages: [{ depname: 'express', version: '4.18.2' }],
+        org_slug: 'a/b?c',
+      },
+      { accessToken: 'tok' },
+    )
+    expect(purl.isDone()).toBe(true)
+  })
+
+  test("uses the token's only organization when org_slug is omitted, and polls the same route", async () => {
+    orgLookup(['solo-org'])
+    const fresh = {
+      inputPurl: 'pkg:npm/fresh@1.0.0',
+      type: 'npm',
+      name: 'fresh',
+      version: '1.0.0',
+      alerts: [{ type: 'pendingScan' }],
+    }
+    nock(API)
+      .post('/v0/orgs/solo-org/purl')
+      .query({ ...DEFAULT_ORG_QUERY, actions: 'error' })
+      .reply(200, JSON.stringify(fresh), {
+        'content-type': 'application/x-ndjson',
+      })
+    const poll = nock(API)
+      .post('/v0/orgs/solo-org/purl', {
+        components: [{ purl: 'pkg:npm/fresh@1.0.0' }],
+      })
+      .query({
+        ...DEFAULT_ORG_QUERY,
+        actions: 'error',
+        poll: 'true',
+        timeoutSec: '20',
+      })
+      .reply(
+        200,
+        JSON.stringify({
+          ...fresh,
+          alerts: [],
+          score: { overall: 0.95, maintenance: 0.96 },
+        }),
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'fresh', version: '1.0.0' }],
+      { accessToken: 'tok', actions: ['error'] },
+    )
+    expect(poll.isDone()).toBe(true)
+    expect(result.content[0]!.text).toMatch(/fresh@1\.0\.0: maintenance: 96/)
+    expect(result.content[0]!.text).not.toContain('org_slug')
+  })
+
+  test('lists token organization slugs in sorted order', async () => {
+    nock(API)
+      .get('/v0/organizations')
+      .reply(200, {
+        organizations: {
+          'org-2': {
+            id: 'org-2',
+            name: 'Zeta',
+            slug: 'zeta',
+            plan: 'enterprise',
+          },
+          'org-0': {
+            id: 'org-0',
+            name: 'Alpha',
+            slug: 'alpha',
+            plan: 'enterprise',
+          },
+          'org-1': { id: 'org-1', name: 'Mu', slug: 'mu', plan: 'enterprise' },
+        },
+      })
+
+    await expect(
+      listTokenOrgSlugs('tok', 'https://api.socket.dev/v0/', 'socket-mcp-test'),
+    ).resolves.toEqual(['alpha', 'mu', 'zeta'])
+  })
+
+  test('keeps the legacy route for a token with several organizations, and names them', async () => {
+    orgLookup(['org-a', 'org-b'])
+    const legacy = nock(API)
+      .post('/v0/purl')
+      .query({ ...DEFAULT_ORG_QUERY, actions: 'warn' })
+      .reply(200, SCORED_EXPRESS, { 'content-type': 'application/x-ndjson' })
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok', actions: ['warn'] },
+    )
+    expect(legacy.isDone()).toBe(true)
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]!.text).toContain(
+      "Note: This token belongs to 2 organizations (org-a, org-b); pass org_slug to apply a specific organization's security policy.",
+    )
+  })
+
+  test('names several organizations in sorted order regardless of API response order', async () => {
+    orgLookup(['zeta', 'alpha', 'mu'])
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, SCORED_EXPRESS, { 'content-type': 'application/x-ndjson' })
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok' },
+    )
+    expect(result.content[0]!.text).toContain(
+      'This token belongs to 3 organizations (alpha, mu, zeta)',
+    )
+  })
+
+  test('names the organizations even when no package was found', async () => {
+    orgLookup(['org-a', 'org-b'])
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(200, '', { 'content-type': 'application/x-ndjson' })
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok' },
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain('No packages were found.')
+    expect(result.content[0]!.text).toContain(
+      'This token belongs to 2 organizations (org-a, org-b)',
+    )
+  })
+
+  test('rejects a label it cannot place in an organization, before any lookup of packages', async () => {
+    orgLookup(['org-a', 'org-b'])
+    const purl = nock(API).post(/purl/).query(true).reply(200, SCORED_EXPRESS)
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok', label: 'production' },
+    )
+    expect(purl.isDone()).toBe(false)
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toBe(
+      'label needs org_slug: this token belongs to 2 organizations (org-a, org-b). Pass org_slug and retry.',
+    )
+    expect(classifyToolOutcome(result)).toBe('invalid')
+  })
+
+  test('reports an unknown organization or label from the org route', async () => {
+    nock(API)
+      .post('/v0/orgs/my-org/purl')
+      .query(true)
+      .reply(404, '{"error":{"message":"Label not found"}}')
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'express', version: '4.18.2' }],
+      { accessToken: 'tok', orgSlug: 'my-org', label: 'nope' },
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain('[404]')
+    expect(result.content[0]!.text).toContain('Label not found')
+  })
+
+  test("shows each alert's policy action and its source", async () => {
+    nock(API)
+      .post('/v0/orgs/my-org/purl')
+      .query(true)
+      .reply(
+        200,
+        JSON.stringify({
+          type: 'npm',
+          name: 'example',
+          version: '1.0.0',
+          score: { overall: 0.4 },
+          alerts: [
+            {
+              type: 'policyCheckWarnAlert',
+              severity: 'critical',
+              action: 'warn',
+              actionSource: { type: 'org-default', candidates: [] },
+            },
+            {
+              type: 'policyCheckErrorAlert',
+              severity: 'low',
+              action: 'error',
+              actionSource: { type: 'alert-policy', candidates: [] },
+            },
+          ],
+        }),
+        { 'content-type': 'application/json' },
+      )
+    nock(API).post('/v0/alert-types').reply(500)
+
+    const result = await handleDepscoreRequest(
+      [{ depname: 'example', version: '1.0.0' }],
+      { accessToken: 'tok', orgSlug: 'my-org' },
+    )
+    expect(result.content[0]!.text).toContain(
+      'Reasons: Reason unavailable for policyCheckErrorAlert (low, action: error, actionSource: alert-policy) and Reason unavailable for policyCheckWarnAlert (critical, action: warn, actionSource: org-default)',
+    )
+  })
+})
+
+describe('depscore target URLs', () => {
+  test('keeps the configured query flags on the org route', () => {
+    expect(
+      buildOrgPurlUrl(
+        'http://127.0.0.1:9/v0/purl?alerts=false&compact=false',
+        'my-org',
+        { label: 'prod' },
+      ),
+    ).toBe(
+      'http://127.0.0.1:9/v0/orgs/my-org/purl?alerts=false&compact=false&fixable=false&licenseattrib=false&licensedetails=false&labels=prod',
+    )
+  })
+
+  test('uses the default flags for a bare API origin', () => {
+    expect(buildOrgPurlUrl('http://127.0.0.1:9', 'my-org', {})).toBe(
+      'http://127.0.0.1:9/v0/orgs/my-org/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false',
+    )
+  })
+
+  test('adds only actions to the legacy route', () => {
+    expect(
+      buildLegacyPurlUrl('https://api.socket.dev/v0/purl?alerts=true', {
+        label: 'ignored',
+        actions: ['error'],
+      }),
+    ).toBe('https://api.socket.dev/v0/purl?alerts=true&actions=error')
+  })
+
+  test('posts a bare-origin legacy lookup to /v0/purl with its own query', () => {
+    // Hosted MCP's proxy rewrites a POST to `/` and drops its query.
+    expect(
+      withPoll(
+        buildLegacyPurlUrl('http://127.0.0.1:9', { actions: ['error'] }),
+      ),
+    ).toBe(
+      'http://127.0.0.1:9/v0/purl?alerts=true&compact=false&fixable=false&licenseattrib=false&licensedetails=false&actions=error&poll=true&timeoutSec=20',
+    )
+  })
+
+  test('asks for org_slug when the org lookup failed and a label is set', async () => {
+    const target = await resolveDepscoreTarget({
+      apiUrl: API,
+      options: { label: 'prod' },
+      listOrgSlugs: async () => undefined,
+    })
+    expect(target.kind).toBe('invalid')
+  })
+
+  test('caps the listed organizations', () => {
+    const slugs = Array.from({ length: 12 }, (_, index) => `o${index}`)
+    expect(formatOrgSlugs(slugs)).toBe(
+      '12 organizations (o0, o1, o2, o3, o4, o5, o6, o7, o8, o9, and 2 more)',
+    )
+  })
+})
+
 describe('depscore tool spec', () => {
   afterEach(() => {
     nock.cleanAll()
@@ -1233,6 +1628,7 @@ describe('depscore tool spec', () => {
 
   test('handler delegates to handleDepscore with the resolved token', async () => {
     nock.disableNetConnect()
+    failOrgLookup()
     // The header matcher is the assertion: the request matches only when the
     // handler sends the token `tools/call` resolved, never a fallback.
     nock(API)
@@ -1259,6 +1655,29 @@ describe('depscore tool spec', () => {
     expect(result.content[0]!.text).toMatch(/pkg:npm\/x@2.0.0/)
   })
 
+  test('adds org_slug, label and actions as optional inputs', () => {
+    const { properties, required } = defineDepscoreTool().inputSchema
+    expect(required).toEqual(['packages'])
+    expect(Object.keys(properties!)).toEqual(
+      expect.arrayContaining(['org_slug', 'label', 'actions']),
+    )
+    const { validateInput } = defineDepscoreTool()
+    expect(
+      validateInput({
+        packages: [{ depname: 'x' }],
+        org_slug: 'my-org',
+        label: 'production',
+        actions: ['error', 'warn', 'monitor', 'ignore'],
+      }).valid,
+    ).toBe(true)
+    expect(
+      validateInput({ packages: [{ depname: 'x' }], actions: ['block'] }).valid,
+    ).toBe(false)
+    expect(
+      validateInput({ packages: [{ depname: 'x' }], org_slug: '' }).valid,
+    ).toBe(false)
+  })
+
   test('requires only depname on a packages[] entry', () => {
     const items = packagesItemSchema()
     expect(items.required).toEqual(['depname'])
@@ -1272,6 +1691,7 @@ describe('depscore tool spec', () => {
 
   test('accepts a packages entry carrying only depname', async () => {
     nock.disableNetConnect()
+    failOrgLookup()
     // The interceptor's body matcher is the assertion: it matches only when
     // the handler defaults the absent ecosystem and version into the purl.
     nock(API)
@@ -1312,6 +1732,7 @@ describe('local-stack mode', () => {
     vi.resetModules()
     nock.disableNetConnect()
     nock.enableNetConnect('localhost:8866')
+    failOrgLookup('http://localhost:8866')
     // The interceptor host is the assertion: it only matches when the debug
     // default replaced api.socket.dev.
     nock('http://localhost:8866')
