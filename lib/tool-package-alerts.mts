@@ -328,7 +328,7 @@ export async function handlePackageAlerts(
     found.push({
       document: { ...picked[0]!, alerts },
       count: picked.length,
-      pending: !picked.some(hasOverallScore),
+      pending: !picked.every(hasOverallScore),
     })
   }
 

@@ -415,6 +415,42 @@ describe('handlePackageAlerts', () => {
     expect(parseOutput(result)).toMatchObject({ scanPending: true })
   })
 
+  test('keeps the pending note while any wheel of the release is unscored', async () => {
+    // No inputPurl, so the shared poll leaves both wheels in place.
+    const wheel = (release: string, score: object) => ({
+      type: 'pypi',
+      name: 'fixture-pkg',
+      version: '1.2.3',
+      release,
+      score,
+      alerts: [],
+    })
+    nock(API)
+      .post('/v0/purl')
+      .query(true)
+      .reply(
+        200,
+        [
+          wheel('fixture_pkg-1.2.3-py3-none-manylinux_2_17_x86_64.whl', {
+            overall: 0.9,
+          }),
+          wheel('fixture_pkg-1.2.3-py3-none-macosx_11_0_arm64.whl', {}),
+        ]
+          .map(line => JSON.stringify(line))
+          .join('\n'),
+        { 'content-type': 'application/x-ndjson' },
+      )
+
+    const output = parseOutput(
+      await handlePackageAlerts(
+        { ecosystem: 'pypi', depname: 'fixture-pkg', version: '1.2.3' },
+        OPTIONS,
+      ),
+    )
+
+    expect(output).toMatchObject({ artifacts: 2, scanPending: true })
+  })
+
   test('says when response lines could not be parsed', async () => {
     nock(API)
       .post('/v0/purl')
