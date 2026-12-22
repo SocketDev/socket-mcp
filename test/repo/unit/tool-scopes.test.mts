@@ -12,6 +12,7 @@ const RESOURCE_SCOPES = [
   'alerts:list',
   'threat-feed:list',
   'dependencies:list',
+  'license-policy:read',
 ]
 
 function call(name: unknown) {
@@ -27,7 +28,7 @@ test('every registered tool declares its scopes', () => {
   )
 })
 
-test('every declared scope is one the hosted resource advertises', () => {
+test('every declared scope is one the resource fixture advertises', () => {
   for (const scopes of TOOL_REQUIRED_SCOPES.values()) {
     for (const scope of scopes) {
       expect(RESOURCE_SCOPES).toContain(scope)
@@ -40,6 +41,7 @@ test('the tool scope map matches the Socket API endpoints', () => {
     alerts: ['alerts:list'],
     dependency_search: ['dependencies:list'],
     depscore: ['packages:list'],
+    license_check: ['packages:list', 'license-policy:read'],
     organizations: [],
     package_file_contents: [],
     package_file_grep: [],
@@ -76,6 +78,7 @@ test('getRequiredToolScopes unions a batch in the resource order', () => {
     getRequiredToolScopes(
       [
         call('dependency_search'),
+        call('license_check'),
         call('threat_feed'),
         call('alerts'),
         call('depscore'),
@@ -121,4 +124,13 @@ test('getRequiredToolScopes enforces only advertised scopes', () => {
     'packages:list',
   ])
   expect(getRequiredToolScopes(call('alerts'), [])).toEqual([])
+  // Until a deployment advertises license-policy:read, license_check is held
+  // only to packages:list, so existing tokens are not challenged for it.
+  expect(
+    getRequiredToolScopes(call('license_check'), [
+      'packages:list',
+      'alerts:list',
+      'threat-feed:list',
+    ]),
+  ).toEqual(['packages:list'])
 })

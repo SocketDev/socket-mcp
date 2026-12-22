@@ -32,6 +32,8 @@ Connect to `https://mcp.socket.dev/` and sign in with Socket OAuth. You do not n
 
 > [!NOTE]
 > **`dependency_search` needs a new scope, `dependencies:list`.** A sign-in made before the hosted server advertised it lacks that scope: other tools keep working with that token, and `dependency_search` answers `403 insufficient_scope`. Clients that step up ask you to approve the extra scope. Clients that don't, such as Codex and Claude Code, need you to clear the saved sign-in and authorize again (see [Sign-in and scope step-up by client](#sign-in-and-scope-step-up-by-client)). For the local stdio server, update to this version and run `socket-mcp login` again; until then `dependency_search` returns the API's `403` error.
+>
+> **`license_check` needs `license-policy:read`.** The hosted server doesn't request that scope yet, so until it does, `license_check` returns the API's `403` error. Once it does, sign-ins from before then get `403 insufficient_scope` on `license_check` only, and clients that don't step up need a fresh sign-in.
 
 - [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=socket-mcp&config=%7B%22url%22%3A%22https%3A%2F%2Fmcp.socket.dev%2F%22%2C%22type%22%3A%22http%22%7D)
 - [Install in Cursor](https://cursor.com/install-mcp?name=socket-mcp&config=eyJ0eXBlIjoiaHR0cCIsInVybCI6Imh0dHBzOi8vbWNwLnNvY2tldC5kZXYvIn0%3D)
@@ -241,6 +243,10 @@ See [threat_feed](docs/service.md#threat_feed).
 #### dependency_search
 
 See [dependency_search](docs/service.md#dependency_search).
+
+#### license_check
+
+See [license_check](docs/service.md#license_check).
 
 #### package_files
 

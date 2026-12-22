@@ -63,7 +63,7 @@ The API response determines which package records appear. Compare the result wit
 
 ### organizations
 
-List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`) require.
+List the Socket organizations the authenticated user belongs to. Takes no parameters. Use it to discover the `org_slug` value that the org-scoped tools (`alerts`, `threat_feed`) require and that `license_check` accepts.
 
 This tool needs a Socket API token. See [Authentication for organization-scoped tools](#authentication-for-organization-scoped-tools) below.
 
@@ -149,6 +149,28 @@ Each row names a package (`type`, `namespace`, `name`, `version`, `release`) and
 | `purls`   | String[] | ✅ Yes   | -       | 1–100 package URLs starting with `pkg:`, e.g. `pkg:npm/lodash@4.17.21`. Leave the version off to match every version |
 | `limit`   | Integer  | No       | `50`    | Packages per page (1–100)                                                                                            |
 | `offset`  | Integer  | No       | `0`     | Packages to skip                                                                                                     |
+
+### license_check
+
+Check packages against a license policy: "can I use this dependency, license-wise?" Backed by `POST /v0/license-policy` (Beta). Pass the packages as `purls` and the policy as `allow` and `warn` lists. Each entry is an SPDX license ID such as `MIT`, a license class such as `permissive` or `copyleft`, or a PURL with globs such as `pkg:npm/lodash?version_glob=4.*`. License data matching neither list is a violation. Pass `org_slug` to start from that organization's license policy (`GET /v0/orgs/{org_slug}/settings/license-policy/view`); `allow` and `warn` then add to the org's lists.
+
+Each call costs 100 quota units however many packages it checks. Put every package in one call instead of calling once per package.
+
+| Parameter               | Type     | Required | Default | Description                                                                                                 |
+| ----------------------- | -------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `purls`                 | String[] | ✅ Yes   | -       | Package URLs to check (1–1000), e.g. `pkg:npm/lodash@4.17.21`                                               |
+| `allow`                 | String[] | No\*     | -       | License IDs, license classes, or PURL globs to allow                                                        |
+| `warn`                  | String[] | No\*     | -       | License IDs, license classes, or PURL globs to warn on                                                      |
+| `org_slug`              | String   | No\*     | -       | Start from this organization's license policy (get it from the `organizations` tool)                        |
+| `toplevel_only`         | Boolean  | No       | -       | Only check top-level license data: registry metadata, LICENSE files, and manifests nearest the package root |
+| `apply_to_unidentified` | Boolean  | No       | -       | Also report license data that could not be identified as a known license                                    |
+| `resolve_licenses`      | Boolean  | No       | `false` | Look up each finding's license name and classes through `POST /v0/license-metadata` (1 extra quota unit)    |
+
+\* Pass at least one `allow` or `warn` entry, or an `org_slug`. The API ignores an empty policy, so the tool refuses one, including an org whose stored policy is empty. With `org_slug`, `toplevel_only` and `apply_to_unidentified` override the org's options only when set.
+
+The result is JSON with the `policy` that was sent and `results`: one row per package, in no set order. Each row lists that package's findings, each with a `level` (`violation`, `warning`, or `monitor`), the license (`spdxAtomOrExtraData`), a `violationExplanation`, and the package file it was found in (`purl`, `filepathOrProvenance`). An empty row means the package has no findings. The API sends no row for a package it could not resolve; when rows are fewer than `purls`, the result adds `uncheckedPackages` and a `warning`. Rows do not say which input they answer, so the result cannot name the unchecked packages. With `resolve_licenses`, `licenses` holds the metadata for up to 100 distinct licenses; `licensesOmitted` counts any beyond that. The lookup fails as a whole when any finding is not a recognized license; `licensesError` then says why and the findings still stand.
+
+`license_check` needs the `packages:list` and `license-policy:read` scopes.
 
 ### package_files
 
@@ -265,7 +287,7 @@ When OAuth is enabled, the service publishes protected-resource metadata at `/.w
 
 The HTTP request body limit is 4 MiB. Larger requests receive `413 Request body too large`. Unhandled request failures return an MCP internal error when the response is still writable. Tool input schemas reject extra properties and invalid values before a handler runs. Missing credentials return an error result. Upstream failures return an error result with an HTTP status when available.
 
-Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
+Tool results use text content. `organizations`, `alerts`, `threat_feed`, and `dependency_search` serialize the Socket API response as JSON. `license_check` returns JSON with the policy it sent and the findings. `package_files` returns a file tree with sizes and hashes. The two blob tools return text or a message that identifies binary content.
 
 ### Audit events
 
