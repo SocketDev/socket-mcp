@@ -25,6 +25,7 @@ import {
   SOCKET_GATE_SRC_DIR,
 } from '../../scripts/paths.mts'
 import { SOCKET_FIREWALL_SKILL } from '../../lib/skill-socket-firewall.mts'
+import { VERSION } from '../../lib/version.mts'
 import { createLibStubPlugin } from './rolldown/lib-stub.mts'
 
 // Externalize Node builtins (with + without `node:` prefix). Everything
@@ -114,6 +115,7 @@ function singleEntryConfig(
   inputPath: string,
   outDir: string,
   banner: string,
+  plugins: Plugin[] = sharedPlugins,
 ): RolldownOptions {
   return {
     experimental: { attachDebugInfo: 'none' },
@@ -130,7 +132,7 @@ function singleEntryConfig(
       banner,
     },
     platform: 'node',
-    plugins: sharedPlugins,
+    plugins,
   }
 }
 
@@ -153,6 +155,16 @@ export const socketGateConfig = singleEntryConfig(
   path.join(SOCKET_GATE_SRC_DIR, 'index.mts'),
   SOCKET_GATE_DIST_DIR,
   '#!/usr/bin/env node\n"use strict";\n/* Socket gate hook — bundled with rolldown */',
+  [
+    ...sharedPlugins,
+    // The copied-out hook has no package.json beside it to read a version from.
+    createCodeStubPlugin([
+      {
+        pattern: /lib[\\/]version\.mts$/,
+        code: `export const VERSION = ${JSON.stringify(VERSION)}`,
+      },
+    ]),
+  ],
 )
 
 // Every artifact build.mts should emit, in order.

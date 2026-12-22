@@ -712,6 +712,12 @@ export async function loginWithBrowserOAuth(): Promise<void> {
   }
 }
 
+// The MCP resource a saved sign-in was issued for: the hosted server, or the
+// one SOCKET_MCP_OAUTH_BASE_URL points at.
+export function getLocalOAuthResource(): string {
+  return configuredOAuthTarget().resource
+}
+
 export async function resolveLocalOAuthSession(): Promise<
   LocalOAuthSession | undefined
 > {
