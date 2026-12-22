@@ -1,14 +1,17 @@
 /**
  * @file MCP Events (SEP-3415, `io.modelcontextprotocol/events`, Beta) for the
- *   local stdio and `--http` server. Two event types, `socket.alert.created`
- *   and `socket.patch.available`, delivered by push only: `events/stream`
- *   polls the org alerts API with the caller's own token, asking only for
- *   alerts created (or, for patches, updated) since the previous poll, and
- *   emits each alert it has not emitted before.
+ *   local stdio and `--http` server. Three event types,
+ *   `socket.alert.created`, `socket.patch.available` and
+ *   `socket.threat_feed.item_created`, delivered by push only:
+ *   `events/stream` polls the org alerts (or threat feed) API with the
+ *   caller's own token, asking only for items created (or, for patches,
+ *   updated) since the previous poll, and emits each item it has not emitted
+ *   before.
  *   The TypeScript SDK has no events support yet
  *   (modelcontextprotocol/typescript-sdk#3209), so the two methods are plain
  *   custom request handlers. Swap them for the SDK's API once it lands.
  */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -24,18 +27,20 @@ import type {
 import { isPlainObject } from '@socketsecurity/lib-stable/objects/predicates'
 
 import { fetchAlerts } from './alerts.mts'
-import { envInt, envString } from './env.mts'
+import { envBool, envInt, envString } from './env.mts'
 import { logger } from './logger.mts'
 import {
   AUTH_REQUIRED_MSG,
   resolveAuthToken,
   SOCKET_API_BASE_URL,
 } from './server.mts'
+import { fetchThreatFeed } from './threat-feed.mts'
 import { UpstreamHttpError } from './tool-outcome.mts'
 
 export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events'
 export const ALERT_CREATED_EVENT = 'socket.alert.created'
 export const PATCH_AVAILABLE_EVENT = 'socket.patch.available'
+export const THREAT_CREATED_EVENT = 'socket.threat_feed.item_created'
 
 // Spec error codes (SEP-3415).
 const NOT_FOUND = -32_023
@@ -46,14 +51,61 @@ const HEADER_MISMATCH = -32_020
 const INVALID_PARAMS = -32_602
 
 const SEVERITIES = ['low', 'medium', 'high', 'critical']
+// The threat feed API's `filter` and `ecosystem` values.
+const THREAT_FILTERS = [
+  'u',
+  'c',
+  'fp',
+  'tp',
+  'mal',
+  'vuln',
+  'anom',
+  'joke',
+  'spy',
+  'typo',
+  'obf',
+  'dual',
+]
+const ECOSYSTEMS = [
+  'github',
+  'cargo',
+  'composer',
+  'chrome',
+  'firefox-extension',
+  'edge-extension',
+  'golang',
+  'huggingface',
+  'maven',
+  'npm',
+  'nuget',
+  'vscode',
+  'vscode-extension',
+  'pypi',
+  'gem',
+  'swift',
+]
+
+// Live polls never run more often than this, outside debug mode.
+export const MIN_POLL_MS = 60_000
+// The heartbeat grant on `active`: the client's suggestion, clamped to this
+// range, or the SEP-3415 default of 30 seconds.
+const MIN_HEARTBEAT_GRANT_MS = 1000
+export const MAX_HEARTBEAT_GRANT_MS = 30_000
+// A resume never replays more than this, whatever `maxAgeMs` asks for.
+export const MAX_REPLAY_MS = 60 * 60 * 1000
+// A poll that finds more new items than this sends them as one event, so a
+// storm wakes the agent once. The event lists up to STORM_LIST_MAX of them.
+export const STORM_THRESHOLD = 10
+export const STORM_LIST_MAX = 50
 
 // Each poll looks back this far past the previous one, so an alert that is
 // indexed a little after its timestamp is still found. Re-found alerts are
 // deduped by id within a stream, and by eventId in the client after a resume.
 export const POLL_OVERLAP_MS = 5 * 60 * 1000
-// The API allows up to 5000 per page; a time-filtered poll rarely needs more
-// than one page.
+// The alerts API allows up to 5000 per page and the threat feed up to 100; a
+// time-filtered poll rarely needs more than one page.
 const PAGE_SIZE = 1000
+const THREAT_PAGE_SIZE = 100
 // Pages fetched per tick. A poll with more pages continues on the next tick
 // from the page cursor, with the same time window, before the stream cursor
 // moves, so heartbeats keep flowing and no page is skipped.
@@ -62,7 +114,8 @@ export const MAX_PAGES = 20
 // and the next tick retries the same page and window.
 const REQUEST_TIMEOUT_MS = 30_000
 
-const ARG_NAMES = ['org_slug', 'severity', 'repo_slug', 'package'] as const
+const ALERT_ARGS = ['org_slug', 'severity', 'repo_slug', 'package'] as const
+const THREAT_ARGS = ['org_slug', 'filter', 'ecosystem'] as const
 
 const ALERT_INPUT_SCHEMA = {
   type: 'object',
@@ -90,12 +143,57 @@ const ALERT_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
+const THREAT_INPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    org_slug: {
+      type: 'string',
+      description: 'Organization slug, e.g. "my-org"',
+    },
+    filter: {
+      type: 'string',
+      enum: THREAT_FILTERS,
+      description:
+        'Threat class, as the threat feed API names it. Defaults to `mal` (malware and possible malware)',
+    },
+    ecosystem: {
+      type: 'string',
+      enum: ECOSYSTEMS,
+      description: 'Only threats in this ecosystem, e.g. "npm"',
+    },
+  },
+  required: ['org_slug'],
+  additionalProperties: false,
+}
+
+// Present only when one poll found more than STORM_THRESHOLD new items: the
+// event then stands for all of them.
+const BATCH_PROPERTY = {
+  batch: {
+    type: 'object',
+    description: `Set when one poll found more than ${STORM_THRESHOLD} new items. The event's own item is the first; \`items\` lists the next ones (same shape as this event's data, without org_slug), up to ${STORM_LIST_MAX} in all`,
+    properties: {
+      count: {
+        type: 'integer',
+        description: 'How many items this event stands for',
+      },
+      items: { type: 'array', items: { type: 'object' } },
+      omitted: {
+        type: 'integer',
+        description: 'Items counted but not listed',
+      },
+    },
+    required: ['count', 'items', 'omitted'],
+  },
+}
+
 const ALERT_PAYLOAD_PROPERTIES = {
   org_slug: { type: 'string' },
   alert: {
     type: 'object',
     description: 'The alert as returned by GET /v0/orgs/{org}/alerts',
   },
+  ...BATCH_PROPERTY,
 }
 
 const ALERT_CREATED_DEFINITION = {
@@ -141,18 +239,51 @@ const PATCH_AVAILABLE_DEFINITION = {
   },
 }
 
-const EVENT_DEFINITIONS = [ALERT_CREATED_DEFINITION, PATCH_AVAILABLE_DEFINITION]
+const THREAT_CREATED_DEFINITION = {
+  name: THREAT_CREATED_EVENT,
+  description:
+    "A new item appeared in the Socket threat feed (malicious or suspicious packages found across public registries), optionally limited to a threat class or ecosystem. Polls the org threat feed API with your own token and fires once per new item. Needs the organization's Threat Feed add-on.",
+  delivery: ['push'],
+  inputSchema: THREAT_INPUT_SCHEMA,
+  payloadSchema: {
+    type: 'object',
+    properties: {
+      org_slug: { type: 'string' },
+      item: {
+        type: 'object',
+        description: 'The threat as returned by GET /v0/orgs/{org}/threat-feed',
+      },
+      ...BATCH_PROPERTY,
+    },
+    required: ['org_slug', 'item'],
+  },
+}
 
-export interface AlertCreatedArgs {
+const EVENT_DEFINITIONS = [
+  ALERT_CREATED_DEFINITION,
+  PATCH_AVAILABLE_DEFINITION,
+  THREAT_CREATED_DEFINITION,
+]
+
+// The arguments each event accepts.
+const EVENT_ARGS: Record<string, readonly string[]> = {
+  [ALERT_CREATED_EVENT]: ALERT_ARGS,
+  [PATCH_AVAILABLE_EVENT]: ALERT_ARGS,
+  [THREAT_CREATED_EVENT]: THREAT_ARGS,
+}
+
+export interface EventArgs {
   org_slug: string
   severity?: string | undefined
   repo_slug?: string | undefined
   package?: string | undefined
+  filter?: string | undefined
+  ecosystem?: string | undefined
 }
 
 // What a source fetches: the event's arguments, whether only alerts with an
 // available certified patch count, and an optional time window (ISO 8601).
-export type AlertQuery = AlertCreatedArgs & {
+export type AlertQuery = EventArgs & {
   patchOnly?: boolean | undefined
   createdSince?: string | undefined
   updatedSince?: string | undefined
@@ -160,10 +291,12 @@ export type AlertQuery = AlertCreatedArgs & {
 
 interface StreamParams {
   name: string
-  arguments: AlertCreatedArgs
+  arguments: EventArgs
   cursor: string | null
   // How far back a resume may replay, in milliseconds (SEP-3415).
   maxAgeMs?: number | undefined
+  // The client's suggested heartbeat interval (SEP-3415).
+  heartbeatMs?: number | undefined
 }
 
 export type Alert = Record<string, unknown> & { id: string }
@@ -184,7 +317,7 @@ export type AlertSource = (
 export interface EventsOptions {
   // Poll interval for `events/stream`.
   pollMs?: number | undefined
-  // Heartbeat interval, capped at the poll interval.
+  // Heartbeat interval, capped at the poll interval and at the grant.
   heartbeatMs?: number | undefined
   source?: AlertSource | undefined
   userAgent?: string | undefined
@@ -210,27 +343,79 @@ function passthrough<T>(
   }
 }
 
-/**
- * The cursor is opaque to clients: the start time of the last completed poll
- * (the high-water mark), then `|` and the start time of the original watch.
- * Carrying the watch start lets a resume keep skipping alerts that already
- * existed when the user subscribed, even inside the overlap window.
- */
-function encodeCursor(highWater: string, watchStart: string): string {
-  return `${highWater}|${watchStart}`
+// The highest (time, id) delivered so far, in epoch milliseconds.
+interface Mark {
+  t: number
+  id: string
 }
 
-function decodeCursor(
-  cursor: string,
-): { highWater: string; watchStart?: string | undefined } | undefined {
+interface Cursor {
+  // Start time of the last completed poll.
+  highWater: string
+  // Start time of the original watch.
+  watchStart?: string | undefined
+  // Every item at or below this was delivered before the cursor was taken.
+  mark?: Mark | undefined
+}
+
+/**
+ * The cursor is opaque to clients: `v2.` and base64url JSON of the high-water
+ * mark, the original watch start, and the highest (time, id) delivered. The
+ * watch start lets a resume keep skipping items that already existed when the
+ * user subscribed; the mark lets it skip items already delivered, so replaying
+ * from any cursor sends no duplicates.
+ */
+function encodeCursor(cursor: Cursor): string {
+  const { highWater: hw, watchStart: ws, mark } = cursor
+  const json = JSON.stringify({
+    hw,
+    ws,
+    ...(mark ? { t: mark.t, id: mark.id } : {}),
+  })
+  return `v2.${Buffer.from(json).toString('base64url')}`
+}
+
+const isTime = (value: unknown): value is string =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value))
+
+function decodeCursor(cursor: string): Cursor | undefined {
+  if (cursor.startsWith('v2.')) {
+    let value: unknown
+    try {
+      value = JSON.parse(
+        Buffer.from(cursor.slice(3), 'base64url').toString('utf8'),
+      )
+    } catch {
+      return undefined
+    }
+    if (!isPlainObject(value) || !isTime(value['hw'])) {
+      return undefined
+    }
+    const { hw, ws, t, id } = value
+    if (ws !== undefined && !isTime(ws)) {
+      return undefined
+    }
+    const hasMark = typeof t === 'number' && typeof id === 'string'
+    return {
+      highWater: hw,
+      ...(ws === undefined ? {} : { watchStart: ws }),
+      ...(hasMark ? { mark: { t, id } } : {}),
+    }
+  }
+  // v0.9.0 cursors: `highWater|watchStart`, or a bare high-water mark.
   const [highWater = '', watchStart, extra] = cursor.split('|')
-  if (extra !== undefined || Number.isNaN(Date.parse(highWater))) {
+  if (extra !== undefined || !isTime(highWater)) {
     return undefined
   }
-  if (watchStart !== undefined && Number.isNaN(Date.parse(watchStart))) {
+  if (watchStart !== undefined && !isTime(watchStart)) {
     return undefined
   }
   return { highWater, ...(watchStart === undefined ? {} : { watchStart }) }
+}
+
+// Order by time, then id, so items in the same second have a fixed order.
+function compareMark(a: Mark, b: Mark): number {
+  return a.t - b.t || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
 export function parseStreamParams(value: unknown): StreamParams {
@@ -239,15 +424,20 @@ export function parseStreamParams(value: unknown): StreamParams {
   if (typeof name !== 'string') {
     throw new Error('name must be a string')
   }
+  const argNames = Object.hasOwn(EVENT_ARGS, name)
+    ? EVENT_ARGS[name]
+    : undefined
+  if (!argNames) {
+    // The handler answers an unknown event with -32023.
+    return { name, arguments: { org_slug: '' }, cursor: null }
+  }
   const raw = isPlainObject(params['arguments']) ? params['arguments'] : {}
-  const extra = Object.keys(raw).filter(
-    key => !(ARG_NAMES as readonly string[]).includes(key),
-  )
+  const extra = Object.keys(raw).filter(key => !argNames.includes(key))
   if (extra.length > 0) {
     throw new Error(`unknown arguments: ${extra.join(', ')}`)
   }
-  const args: Partial<Record<(typeof ARG_NAMES)[number], string>> = {}
-  for (const key of ARG_NAMES) {
+  const args: Partial<Record<keyof EventArgs, string>> = {}
+  for (const key of argNames as Array<keyof EventArgs>) {
     const arg = raw[key]
     if (arg !== undefined && typeof arg !== 'string') {
       throw new Error(`arguments.${key} must be a string`)
@@ -268,6 +458,15 @@ export function parseStreamParams(value: unknown): StreamParams {
       `arguments.severity must list ${SEVERITIES.join(', ')}, not "${badSeverity}"`,
     )
   }
+  for (const [key, allowed] of [
+    ['filter', THREAT_FILTERS],
+    ['ecosystem', ECOSYSTEMS],
+  ] as const) {
+    const arg = args[key]
+    if (arg !== undefined && !allowed.includes(arg)) {
+      throw new Error(`arguments.${key} must be one of ${allowed.join(', ')}`)
+    }
+  }
   const cursor = params['cursor']
   if (cursor !== undefined && cursor !== null) {
     if (typeof cursor !== 'string' || !decodeCursor(cursor)) {
@@ -281,11 +480,21 @@ export function parseStreamParams(value: unknown): StreamParams {
   ) {
     throw new Error('maxAgeMs must be a non-negative number')
   }
+  const heartbeatMs = params['heartbeatMs']
+  if (
+    heartbeatMs !== undefined &&
+    (typeof heartbeatMs !== 'number' ||
+      !Number.isFinite(heartbeatMs) ||
+      heartbeatMs <= 0)
+  ) {
+    throw new Error('heartbeatMs must be a positive number')
+  }
   return {
     name,
     arguments: { ...args, org_slug: orgSlug },
     cursor: cursor ?? null,
     ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
+    ...(heartbeatMs === undefined ? {} : { heartbeatMs }),
   }
 }
 
@@ -366,6 +575,11 @@ export const socketAlertSource: AlertSource = async (
     if (typeof next !== 'string' || !next) {
       return { alerts }
     }
+    // A repeated cursor would fetch the same page forever and never deliver
+    // the held events: fail the poll, so the stream reports it and retries.
+    if (next === cursor) {
+      throw new Error('The Socket Alerts API repeated its page cursor.')
+    }
     cursor = next
   }
   logger.info(
@@ -373,6 +587,63 @@ export const socketAlertSource: AlertSource = async (
     'alerts poll continues on the next tick',
   )
   return { alerts, next: cursor }
+}
+
+/**
+ * Live source for `socket.threat_feed.item_created`: threat feed items created
+ * after `query.createdSince`, oldest first, up to MAX_PAGES pages from
+ * `page.cursor`. `created_after` is in whole seconds and exclusive, so the
+ * window starts a second early; the stream dedupes the overlap.
+ */
+export const socketThreatSource: AlertSource = async (
+  query,
+  token,
+  userAgent,
+  page = {},
+) => {
+  const items: Alert[] = []
+  const since = query.createdSince ? Date.parse(query.createdSince) : 0
+  let cursor = page.cursor
+  for (let count = 0; count < MAX_PAGES; count += 1) {
+    const body = await fetchThreatFeed({
+      baseUrl: SOCKET_API_BASE_URL,
+      orgSlug: query.org_slug,
+      authToken: token,
+      userAgent,
+      timeout: REQUEST_TIMEOUT_MS,
+      ...(page.signal ? { signal: page.signal } : {}),
+      query: {
+        per_page: THREAT_PAGE_SIZE,
+        sort: 'created_at',
+        direction: 'asc',
+        created_after: String(Math.max(0, Math.floor(since / 1000) - 1)),
+        ...(query.filter ? { filter: query.filter } : {}),
+        ...(query.ecosystem ? { ecosystem: query.ecosystem } : {}),
+        ...(cursor ? { startAfterCursor: cursor } : {}),
+      },
+    })
+    const record = isPlainObject(body) ? body : {}
+    const results = record['results']
+    if (!Array.isArray(results)) {
+      throw new Error(
+        'The Socket threat feed API did not return a list. Retry if the watch did not start.',
+      )
+    }
+    items.push(...toAlerts(results))
+    const next = record['endCursor'] ?? record['nextPageCursor']
+    if (typeof next !== 'string' || !next) {
+      return { alerts: items }
+    }
+    if (next === cursor) {
+      throw new Error('The Socket threat feed API repeated its page cursor.')
+    }
+    cursor = next
+  }
+  logger.info(
+    { org: query.org_slug, pages: MAX_PAGES },
+    'threat feed poll continues on the next tick',
+  )
+  return { alerts: items, next: cursor }
 }
 
 // Keep objects that carry an `id` (or `key`), with the id as a string.
@@ -493,10 +764,12 @@ function matchesQuery(alert: Alert, query: AlertQuery): boolean {
 }
 
 /**
- * Demo source (SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE): no network and no token.
- * Each poll reads alerts from a local NDJSON file, one alert object per line,
- * and applies the same filters as the API. Give each line a current
- * `createdAt` so it counts as new.
+ * Debug source (SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE or
+ * SOCKET_MCP_EVENTS_FAKE_THREATS_FILE, honored only with
+ * SOCKET_MCP_EVENTS_DEBUG=1): no network and no token. Each poll reads items
+ * from a local NDJSON file, one object per line, and applies the alert
+ * filters the API applies (threat `filter` and `ecosystem` are not applied).
+ * Give each line a current `createdAt` so it counts as new.
  */
 export function fileAlertSource(file: string): AlertSource {
   return async query => {
@@ -534,17 +807,42 @@ export function registerEventHandlers(
   server: Server,
   options: EventsOptions = {},
 ): void {
-  const pollMs = options.pollMs ?? envInt('SOCKET_MCP_EVENTS_POLL_MS') ?? 60_000
+  // Debug mode unlocks polls faster than MIN_POLL_MS and the fake-event files,
+  // the demo's trigger. Without it, both are ignored.
+  const debug = envBool('SOCKET_MCP_EVENTS_DEBUG')
+  const envPollMs = envInt('SOCKET_MCP_EVENTS_POLL_MS') ?? MIN_POLL_MS
+  const pollMs =
+    options.pollMs ?? (debug ? envPollMs : Math.max(MIN_POLL_MS, envPollMs))
   // Clients drop a quiet stream fast (OpenCode 2.4 after 30s, whatever we
   // grant), so heartbeats run on their own short clock, not the poll's.
   const heartbeatMs = Math.min(
     pollMs,
     options.heartbeatMs ?? envInt('SOCKET_MCP_EVENTS_HEARTBEAT_MS') ?? 10_000,
   )
-  const fakeFile = envString('SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE')
-  const fake = fakeFile !== undefined
-  const source =
-    options.source ?? (fake ? fileAlertSource(fakeFile) : socketAlertSource)
+  const fakeFile = (key: string) => {
+    const file = envString(key)
+    if (file !== undefined && !debug) {
+      logger.warn({ key }, 'ignored without SOCKET_MCP_EVENTS_DEBUG=1')
+      return undefined
+    }
+    return file
+  }
+  const fakeAlerts = fakeFile('SOCKET_MCP_EVENTS_FAKE_ALERTS_FILE')
+  const fakeThreats = fakeFile('SOCKET_MCP_EVENTS_FAKE_THREATS_FILE')
+  const sourceFor = (name: string): { source: AlertSource; fake: boolean } => {
+    const file = name === THREAT_CREATED_EVENT ? fakeThreats : fakeAlerts
+    if (options.source) {
+      return { source: options.source, fake: false }
+    }
+    if (file !== undefined) {
+      return { source: fileAlertSource(file), fake: true }
+    }
+    return {
+      source:
+        name === THREAT_CREATED_EVENT ? socketThreatSource : socketAlertSource,
+      fake: false,
+    }
+  }
   const userAgent = options.userAgent ?? ''
 
   server.registerCapabilities({ extensions: { [EVENTS_EXTENSION]: {} } })
@@ -564,6 +862,7 @@ export function registerEventHandlers(
           kind: 'event',
         })
       }
+      const { source, fake } = sourceFor(params.name)
       const token = resolveAuthToken(ctx.http?.authInfo?.token)
       if (!token && !fake) {
         throw new ProtocolError(FORBIDDEN, AUTH_REQUIRED_MSG)
@@ -645,15 +944,29 @@ export function mcpNameRejection(
  * - `socket.alert.created` asks for alerts created since the previous poll (minus
  *   the overlap) and never emits one created before the stream started, unless
  *   the client resumed from a cursor. One created at or after the start instant
- *   fires.
+ *   fires. `socket.threat_feed.item_created` does the same with threat feed
+ *   items.
  * - `socket.patch.available` asks for patchable alerts updated since the previous
  *   poll, which catches an existing alert that just gained a patch, and fires
  *   one updated after the stream started. With `repo_slug`, `patches` lists
  *   only that repo's locations, and an alert with none there does not fire.
- * - A resume with `maxAgeMs` never replays anything older than that, and reports
- *   `truncated: true` on `active` when the cursor was older.
+ * - `active` grants the client's suggested `heartbeatMs`, clamped to 1-30 seconds
+ *   (30 by default). Heartbeats run at least that often, and more often when
+ *   `opts.heartbeatMs` is shorter.
+ * - A resume never replays anything older than `maxAgeMs` or MAX_REPLAY_MS (1h),
+ *   whichever is shorter, and reports `truncated: true` on `active` when the
+ *   cursor was older.
  * - The cursor carries the original watch start, so a resume applies the same
- *   start-instant rule and never fires an alert that predates the watch.
+ *   start-instant rule and never fires an item that predates the watch. It also
+ *   carries the highest (time, id) delivered, and a resume skips every item at
+ *   or below it, so replaying from any cursor of a created-time event sends no
+ *   duplicates. An item indexed late, after the disconnect, with a time at or
+ *   below that mark is the one thing a resume can miss. The patch event's time
+ *   is `updatedAt`, which moves, so its resume skips no mark: it replays the
+ *   overlap, as in v0.9.0, and clients dedupe repeats on `eventId`.
+ * - A poll that finds more than STORM_THRESHOLD new items sends one event for all
+ *   of them, with a `batch` summary, so a storm wakes the agent once. Patch
+ *   events are never batched.
  * - `active` is sent once the first poll succeeds; until then nothing is sent. A
  *   first poll that fails fails the request itself: 401/403 with -32024,
  *   another permanent 4xx with -32602, anything else with -32603. Later, a
@@ -661,12 +974,8 @@ export function mcpNameRejection(
  *   network error sends a recoverable `error` and retries the same window.
  *
  * A poll with more than MAX_PAGES pages finishes over several ticks: each one
- * continues from the page cursor with the same time window, and the stream
- * cursor moves only after the last page.
- *
- * The cursor is the start time of the last completed poll. A resume replays
- * from the cursor minus the overlap, so delivery is at least once, and the
- * client dedupes on `eventId`.
+ * continues from the page cursor with the same time window, and the poll's
+ * events go out, and the cursor moves, only after the last page.
  */
 export async function streamAlerts(
   params: StreamParams,
@@ -688,7 +997,16 @@ export async function streamAlerts(
       params: { ...body, _meta: meta },
     })
   const patchEvent = params.name === PATCH_AVAILABLE_EVENT
+  const threatEvent = params.name === THREAT_CREATED_EVENT
   const timeField = patchEvent ? 'updatedAt' : 'createdAt'
+  const grant = Math.min(
+    MAX_HEARTBEAT_GRANT_MS,
+    Math.max(
+      MIN_HEARTBEAT_GRANT_MS,
+      params.heartbeatMs ?? MAX_HEARTBEAT_GRANT_MS,
+    ),
+  )
+  const heartbeatMs = Math.min(grant, opts.heartbeatMs)
   const startedAt = new Date().toISOString()
   const startMs = Date.parse(startedAt)
   const resumedFrom =
@@ -698,19 +1016,29 @@ export async function streamAlerts(
   const watchStart = resumedFrom ? resumedFrom.watchStart : startedAt
   const watchStartMs =
     watchStart === undefined ? Number.NEGATIVE_INFINITY : Date.parse(watchStart)
-  // The oldest time a resume may replay (SEP-3415 `maxAgeMs`).
-  const replayFloor =
-    resumedFrom && params.maxAgeMs !== undefined
-      ? startMs - params.maxAgeMs
-      : Number.NEGATIVE_INFINITY
+  // The oldest time a resume may replay: `maxAgeMs` (SEP-3415), capped by our
+  // own ceiling, which SEP-3415 lets a server apply with `truncated: true`.
+  const replayFloor = resumedFrom
+    ? startMs - Math.min(params.maxAgeMs ?? MAX_REPLAY_MS, MAX_REPLAY_MS)
+    : Number.NEGATIVE_INFINITY
   const truncated =
     resumedFrom !== undefined && Date.parse(resumedFrom.highWater) < replayFloor
   let highWater = truncated
     ? new Date(replayFloor).toISOString()
     : (resumedFrom?.highWater ?? startedAt)
-  const cursorOf = () =>
-    watchStart === undefined ? highWater : encodeCursor(highWater, watchStart)
-  const seen = new Set<string>()
+  // Items at or below the resume mark were delivered before this stream.
+  const resumeMark = resumedFrom?.mark
+  let mark = resumeMark
+  const cursorOf = () => encodeCursor({ highWater, watchStart, mark })
+  const markOf = (item: Alert): Mark => ({
+    t: timeMs(item, timeField) || 0,
+    id: item.id,
+  })
+  // Ids emitted in this stream, with their time, for dedupe across the
+  // overlap.
+  const seen = new Map<string, number>()
+  // New items of a poll whose pages are not all in yet.
+  let held = new Map<string, Alert>()
   // A poll that has more pages: its window, start time and page cursor.
   let pending: {
     query: AlertQuery
@@ -729,7 +1057,7 @@ export async function streamAlerts(
       await send('active', {
         cursor: cursorOf(),
         truncated,
-        heartbeatMs: opts.heartbeatMs,
+        heartbeatMs: grant,
       })
     }
   }
@@ -739,13 +1067,66 @@ export async function streamAlerts(
     }
   }
 
-  // An alert that predates the watch never fires: created before its start
+  // An item that predates the watch never fires: created before its start
   // instant, or (patch event) last updated at or before it.
   const predatesWatch = (alert: Alert) =>
     watchStartMs !== Number.NEGATIVE_INFINITY &&
     (patchEvent
       ? !(timeMs(alert, 'updatedAt') > watchStartMs)
       : !(timeMs(alert, 'createdAt') >= watchStartMs))
+
+  const eventIdOf = (item: Alert) =>
+    threatEvent
+      ? `${params.arguments.org_slug}:threat:${item.id}`
+      : `${params.arguments.org_slug}:${item.id}`
+
+  // One event for a group of items: the first is the event's own, and a group
+  // of more than one adds the `batch` summary.
+  const deliver = async (
+    group: Array<{ item: Alert; payload: Record<string, unknown> }>,
+    pollStart: string,
+  ) => {
+    for (const { item } of group) {
+      const itemMark = markOf(item)
+      if (!mark || compareMark(itemMark, mark) > 0) {
+        mark = itemMark
+      }
+    }
+    const [lead, ...rest] = group
+    if (!lead) {
+      return
+    }
+    const listed = rest.slice(0, STORM_LIST_MAX - 1).map(entry => entry.payload)
+    await notify('event', {
+      // A batch gets its own id, a hash of every item's id in order, so a
+      // client that drops a repeat of the lead item (a resume from a v0.9.0
+      // cursor replays the overlap) never drops the items with it, and only
+      // an identical batch shares its id.
+      eventId:
+        rest.length > 0
+          ? `${params.arguments.org_slug}:batch:${createHash('sha256')
+              .update(JSON.stringify(group.map(entry => entry.item.id)))
+              .digest('hex')
+              .slice(0, 32)}`
+          : eventIdOf(lead.item),
+      name: params.name,
+      timestamp: timeOf(lead.item, timeField) || pollStart,
+      data: {
+        org_slug: params.arguments.org_slug,
+        ...lead.payload,
+        ...(rest.length > 0
+          ? {
+              batch: {
+                count: group.length,
+                items: listed,
+                omitted: rest.length - listed.length,
+              },
+            }
+          : {}),
+      },
+      cursor: cursorOf(),
+    })
+  }
 
   // 'more' means the current poll has pages left.
   const tick = async (): Promise<'closed' | 'done' | 'more'> => {
@@ -766,9 +1147,12 @@ export async function streamAlerts(
       }
     }
     // A long poll must not starve heartbeats: clients drop a quiet stream.
+    // The interval restarts here, so beat now too, or the gap since the last
+    // beat could pass the grant.
+    await notify('heartbeat', { cursor: cursorOf() })
     const beat = setInterval(() => {
       void notify('heartbeat', { cursor: cursorOf() }).catch(() => {})
-    }, opts.heartbeatMs)
+    }, heartbeatMs)
     let batch: AlertBatch
     try {
       batch = await opts.poll(query, {
@@ -789,7 +1173,7 @@ export async function streamAlerts(
       if (!activated) {
         throw new ProtocolError(
           code,
-          `The alerts API did not answer the watch: ${reason}`,
+          `The ${threatEvent ? 'threat feed' : 'alerts'} API did not answer the watch: ${reason}`,
         )
       }
       const payload = {
@@ -809,32 +1193,46 @@ export async function streamAlerts(
       clearInterval(beat)
     }
     await activate()
-    // One poll can return the same id twice, for example when results shift
-    // between pages: keep the newest copy, ranked by its last update.
+    // A poll's pages can return the same id twice, for example when results
+    // shift between pages: keep the newest copy, ranked by its last update.
     const rank = (alert: Alert) => {
       const ms = timeMs(alert, 'updatedAt')
       return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms
     }
-    const newest = new Map<string, Alert>()
     for (const alert of batch.alerts) {
-      const kept = newest.get(alert.id)
+      const kept = held.get(alert.id)
       if (!kept || rank(alert) > rank(kept)) {
-        newest.set(alert.id, alert)
+        held.set(alert.id, alert)
       }
     }
-    const ordered = [...newest.values()].toSorted(
-      (a, b) => (timeMs(a, timeField) || 0) - (timeMs(b, timeField) || 0),
+    if (batch.next) {
+      pending = { query, pollStart, page: batch.next }
+      await notify('heartbeat', { cursor: cursorOf() })
+      return 'more'
+    }
+    // Select and deliver only once the poll's last page is in: pages are not
+    // in time order, so a mark taken earlier could skip an older item on a
+    // later page after a resume.
+    const ordered = [...held.values()].toSorted((a, b) =>
+      compareMark(markOf(a), markOf(b)),
     )
+    held = new Map()
+    const ready: Array<{ item: Alert; payload: Record<string, unknown> }> = []
     for (const alert of ordered) {
-      // A cancel can arrive while an earlier event was being sent; skip the
-      // rest of the batch.
-      if (signal.aborted) {
-        return 'closed'
-      }
       if (seen.has(alert.id) || predatesWatch(alert)) {
         continue
       }
       if (timeMs(alert, timeField) < replayFloor) {
+        continue
+      }
+      // Delivered before the resume. Not for the patch event: its time is
+      // `updatedAt`, so an alert that gained a patch late can sort below the
+      // mark without having been delivered. It replays the overlap instead.
+      if (
+        !patchEvent &&
+        resumeMark &&
+        compareMark(markOf(alert), resumeMark) <= 0
+      ) {
         continue
       }
       // Only the watched repo's patches count, so an alert patchable only
@@ -845,26 +1243,44 @@ export async function streamAlerts(
       if (patchEvent && patches.length === 0) {
         continue
       }
-      seen.add(alert.id)
-      await notify('event', {
-        eventId: `${params.arguments.org_slug}:${alert.id}`,
-        name: params.name,
-        timestamp: timeOf(alert, timeField) || pollStart,
-        data: {
-          org_slug: params.arguments.org_slug,
-          alert,
-          ...(patchEvent ? { patches } : {}),
-        },
-        cursor: cursorOf(),
+      seen.set(alert.id, timeMs(alert, timeField))
+      ready.push({
+        item: alert,
+        payload: threatEvent
+          ? { item: alert }
+          : { alert, ...(patchEvent ? { patches } : {}) },
       })
     }
-    if (batch.next) {
-      pending = { query, pollStart, page: batch.next }
-      await notify('heartbeat', { cursor: cursorOf() })
-      return 'more'
+    // A patch event can repeat after a resume (see above), and a client that
+    // drops the repeat must not drop new alerts folded into it, so patch
+    // events are never batched.
+    const groups =
+      !patchEvent && ready.length > STORM_THRESHOLD
+        ? [ready]
+        : ready.map(entry => [entry])
+    for (const group of groups) {
+      // A cancel can arrive while an earlier event was being sent; skip the
+      // rest of the batch.
+      if (signal.aborted) {
+        return 'closed'
+      }
+      await deliver(group, pollStart)
     }
     pending = null
     highWater = pollStart
+    // A creation time never changes, so an id older than the next window
+    // cannot come back: forget it. The window starts at the whole second, a
+    // second earlier for the threat feed, so keep a margin past it. A patch
+    // event's alert can come back when updated again, so its ids stay for the
+    // whole stream.
+    if (!patchEvent) {
+      const floor = floorSecond(Date.parse(highWater) - POLL_OVERLAP_MS) - 2000
+      for (const [id, ms] of seen) {
+        if (ms < floor) {
+          seen.delete(id)
+        }
+      }
+    }
     await notify('heartbeat', { cursor: cursorOf() })
     return 'done'
   }
@@ -876,7 +1292,7 @@ export async function streamAlerts(
     const untilPoll =
       state === 'more' ? 0 : Math.max(0, lastPoll + opts.pollMs - Date.now())
     try {
-      await sleep(Math.min(opts.heartbeatMs, untilPoll), undefined, { signal })
+      await sleep(Math.min(heartbeatMs, untilPoll), undefined, { signal })
     } catch {
       break
     }

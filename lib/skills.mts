@@ -40,8 +40,14 @@ nobody is looking at the session.
 | --- | --- | --- |
 | \`socket.alert.created\` | A new alert appears in the org | \`org_slug\`, \`alert\` |
 | \`socket.patch.available\` | A new CVE alert has a Socket Certified Patch | \`org_slug\`, \`alert\`, \`patches[]\` (\`uuid\`, \`purl\`) |
+| \`socket.threat_feed.item_created\` | A new item appears in the Socket threat feed | \`org_slug\`, \`item\` |
 
-Arguments for both:
+When one poll finds more than 10 new items, they arrive as one event: its
+\`data\` is the first item's, plus \`batch\` listing the others. Patch events
+are never batched.
+
+Arguments for the two alert events (the threat event takes \`org_slug\`, and
+optional \`filter\`, a threat class such as \`mal\`, and \`ecosystem\`):
 
 | Argument | Required | Meaning |
 | --- | --- | --- |
@@ -58,14 +64,18 @@ patch.
 
 1. Get the organization slug. Call this server's \`organizations\` tool, or ask
    the user if they belong to several.
-2. Scope the watch to the current project. Pass \`repo_slug\`: the Socket repo
-   slug is usually the repository name, from the git remote or, without one,
-   the project directory's name. Watch the whole org only if the user asks
-   for it, and say so when you confirm.
-3. Pick the event. Use \`socket.patch.available\` when the user wants fixes
-   they can apply now, and \`socket.alert.created\` for everything else. Pass
+2. Pick the event. Use \`socket.threat_feed.item_created\` when the user wants
+   new malicious or suspicious packages from the Socket threat feed (it watches
+   public registries, not the user's repos), \`socket.patch.available\` when
+   they want fixes they can apply now, and \`socket.alert.created\` for
+   everything else.
+3. For the alert events, scope the watch to the current project. Pass
+   \`repo_slug\`: the Socket repo slug is usually the repository name, from the
+   git remote or, without one, the project directory's name. Watch the whole
+   org only if the user asks for it, and say so when you confirm. Pass
    \`severity\` or \`package\` only when the user names one, with exactly the
-   values they named: "high" is \`high\`, not \`high,critical\`.
+   values they named: "high" is \`high\`, not \`high,critical\`. For the
+   threat event, pass \`ecosystem\` or \`filter\` only when the user names one.
 4. Create the automation with the client's automation tool. In OpenCode:
 
    \`\`\`js
@@ -93,9 +103,17 @@ patch.
 
 For \`socket.alert.created\`:
 
-> A new Socket alert arrived. Read the alert in the event data, check whether
-> this project uses the affected package (manifests, lockfile, source), and
-> propose a fix. Don't change files until I confirm.
+> A new Socket alert arrived. Read the alert in the event data (and every alert
+> in \`batch.items\` if present), check whether this project uses the affected
+> package (manifests, lockfile, source), and propose a fix. Don't change files
+> until I confirm.
+
+For \`socket.threat_feed.item_created\`:
+
+> A new Socket threat feed item arrived. Read \`item\` in the event data (and
+> every item in \`batch.items\` if present) and check whether this project
+> depends on the affected package, directly or through its lockfile. If it
+> does, tell me how to remove it. Don't change files until I confirm.
 
 For \`socket.patch.available\`:
 
