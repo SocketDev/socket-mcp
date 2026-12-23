@@ -650,9 +650,8 @@ async function diffFileLists(
 }
 
 // `/v0/purl/file-list/{purl}` is undocumented, so a failure here degrades the
-// file diff instead of failing the comparison. The fetch is the same raw
-// client package_files uses: the SDK's getPurlFileList rejects lists over
-// 10 MiB (SURF-2462).
+// file diff instead of failing the comparison. The fetch is the same SDK
+// call package_files uses.
 async function fetchFiles(
   purl: string,
   accessToken: string,
