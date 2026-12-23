@@ -4,6 +4,7 @@ import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import {
+  packagePurl,
   parsePackageResourceUri,
   readPackageFileList,
   readPackageResource,
@@ -38,13 +39,11 @@ describe('readPackageFileList npm platform qualifier', () => {
   ] as const)(
     'rejects a platform qualifier on %s before any API request',
     async (_label, purl) => {
-      await expect(readPackageFileList(purl, CTX)).rejects.toBeInstanceOf(
-        PurlError,
-      )
-      await expect(readPackageFileList(purl, CTX)).rejects.toThrow(
-        /omit platform/i,
-      )
-      expect(nock.pendingMocks()).toEqual([])
+      const scope = nock(API).get(fileListPath(purl)).reply(200, { files: [] })
+      const listing = readPackageFileList(purl, CTX)
+      await expect(listing).rejects.toBeInstanceOf(PurlError)
+      await expect(listing).rejects.toThrow(/omit platform/i)
+      expect(scope.isDone()).toBe(false)
     },
   )
 
@@ -82,12 +81,15 @@ describe('package file resources npm platform qualifier', () => {
     if (!ref) {
       return
     }
+    const scope = nock(API)
+      .get(fileListPath(packagePurl(uri, ref.pkg)))
+      .reply(200, { files: [] })
     const error = await readPackageResource(uri, ref, CTX).catch(
       (caught: unknown) => caught,
     )
     expect(error).toBeInstanceOf(ResourceNotFoundError)
     expect((error as ResourceNotFoundError).message).toMatch(/omit platform/i)
-    expect(nock.pendingMocks()).toEqual([])
+    expect(scope.isDone()).toBe(false)
   })
 })
 
@@ -117,10 +119,17 @@ describe('package_files npm platform qualifier', () => {
   ] as const)(
     'returns an omit-platform error for %s without calling the API',
     async (_label, args) => {
+      const purl = buildPurl(
+        'ecosystem' in args ? args.ecosystem : 'npm',
+        args.depname,
+        args.version,
+        { platform: args.platform },
+      )
+      const scope = nock(API).get(fileListPath(purl)).reply(200, { files: [] })
       const result = await definePackageFilesTool().handler(args, CTX)
       expect(result.isError).toBe(true)
       expect(result.content[0]!.text).toMatch(/omit platform/i)
-      expect(nock.pendingMocks()).toEqual([])
+      expect(scope.isDone()).toBe(false)
     },
   )
 })
