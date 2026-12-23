@@ -167,6 +167,7 @@ describe('in-process (initialize handshake)', () => {
     expect(instructions).toContain('socket.patch.available')
     expect(instructions).toContain('socket.threat_feed.item_created')
     expect(instructions).toContain('automation_create')
+    expect(instructions).toContain('do not pass `repo_slug` to that event')
     expect(instructions).toContain('Summarize the event')
     expect(instructions).toContain('existing open pull requests')
     expect(instructions).toContain(
