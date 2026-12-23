@@ -238,7 +238,35 @@ describe('fetchFileList', () => {
     }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(UpstreamHttpError)
     expect(error).toMatchObject({ status: 500 })
-    expect(String(error)).toMatch(/file-list endpoint 500/)
+    expect(String(error)).toContain('file-list endpoint 500: boom')
+  })
+
+  for (const status of [302, 304] as const) {
+    test(`throws an UpstreamHttpError carrying a ${status}`, async () => {
+      nock(API)
+        .get(filePath('pkg:npm/lodash@4.17.21'))
+        .reply(status, 'redirect')
+      const error = await fetchFileList('pkg:npm/lodash@4.17.21', {
+        baseUrl: API,
+        authToken: TOKEN,
+      }).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(UpstreamHttpError)
+      expect(error).toMatchObject({ status })
+    })
+  }
+
+  test('throws the SDK error, not an UpstreamHttpError, on a 200 with malformed JSON', async () => {
+    nock(API)
+      .get(filePath('pkg:npm/lodash@4.17.21'))
+      .reply(200, 'not json', { 'content-type': 'application/json' })
+
+    const error = await fetchFileList('pkg:npm/lodash@4.17.21', {
+      baseUrl: API,
+      authToken: TOKEN,
+    }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(UpstreamHttpError)
+    expect(String(error)).toMatch(/invalid JSON/u)
   })
 
   test('returns a file list larger than 10 MiB', async () => {

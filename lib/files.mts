@@ -148,7 +148,9 @@ export async function fetchFileList(
     })
   }
   if (!result.success) {
-    if (result.status < 400) {
+    // Invalid JSON on a 200 (and other sub-300 SDK failures) stay Errors.
+    // 3xx is a non-2xx answer and must keep its status as UpstreamHttpError.
+    if (result.status < 300) {
       throw new Error(
         `file-list request to ${url} failed: ${result.error}${
           result.cause ? ` (${result.cause})` : ''
