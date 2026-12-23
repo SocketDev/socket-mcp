@@ -398,14 +398,31 @@ export function packageResourceLink(
   }
 }
 
+// npm publishes one artifact per version. A `platform` qualifier makes Socket
+// answer 400, so refuse it here before any file-list request.
+function rejectNpmPlatform(purl: string): void {
+  let parsed: PackageURL
+  try {
+    parsed = PackageURL.fromString(purl)
+  } catch {
+    return
+  }
+  if (parsed.type === 'npm' && parsed.qualifiers?.['platform']) {
+    throw new PurlError(
+      'npm packages do not support the platform qualifier; omit platform',
+    )
+  }
+}
+
 /**
  * The file listing for a purl. `package_files` and the `…/files` resources
  * both read through here.
  */
-export function readPackageFileList(
+export async function readPackageFileList(
   purl: string,
   ctx: PackageReadContext,
 ): Promise<FileListResult> {
+  rejectNpmPlatform(purl)
   return fetchFileList(purl, {
     baseUrl: SOCKET_API_BASE_URL,
     includeHashes: true,
@@ -484,6 +501,9 @@ export async function readPackageResource(
   try {
     listing = await readPackageFileList(purl, ctx)
   } catch (e) {
+    if (e instanceof PurlError) {
+      throw invalid(uri, e.message)
+    }
     throw upstreamError(uri, e)
   }
   const files = listing.files.filter(f => f.type === 'file')
