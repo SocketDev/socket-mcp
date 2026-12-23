@@ -1,6 +1,6 @@
 import { ResponseError, SocketSdk } from '@socketsecurity/sdk'
 
-import { UpstreamHttpError } from './tool-outcome.mts'
+import { InvalidSdkTokenError, UpstreamHttpError } from './tool-outcome.mts'
 
 export interface ToolSdkConfig {
   // The bare API origin, e.g. `https://api.socket.dev`. A trailing slash is
@@ -25,7 +25,7 @@ export interface ToolSdkConfig {
  */
 export function createToolSdk(config: ToolSdkConfig): SocketSdk {
   config = { __proto__: null, ...config } as typeof config
-  return new SocketSdk(config.authToken, {
+  return createSocketSdk(config.authToken, {
     authScheme: 'bearer',
     baseUrl: `${config.baseUrl.replace(/\/$/u, '')}/v0/`,
     retries: 0,
@@ -33,6 +33,34 @@ export function createToolSdk(config: ToolSdkConfig): SocketSdk {
     ...(config.signal ? { signal: config.signal } : {}),
     ...(config.timeout ? { timeout: config.timeout } : {}),
   })
+}
+
+// `@socketsecurity/sdk`'s `validateSdkApiToken` throws TypeError or Error on a
+// malformed token (newlines, the retired public credential, a non-string).
+// Wrap those so tool handlers can classify the call as denied.
+export function createSocketSdk(
+  apiToken: string,
+  options: ConstructorParameters<typeof SocketSdk>[1],
+): SocketSdk {
+  try {
+    return new SocketSdk(apiToken, options)
+  } catch (error) {
+    if (isSdkApiTokenError(error)) {
+      throw new InvalidSdkTokenError(error)
+    }
+    throw error
+  }
+}
+
+function isSdkApiTokenError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false
+  }
+  const { message } = error
+  return (
+    message.includes('"apiToken"') ||
+    message.includes('retired public Socket API credential')
+  )
 }
 
 /**

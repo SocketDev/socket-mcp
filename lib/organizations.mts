@@ -1,5 +1,4 @@
-import { SocketSdk } from '@socketsecurity/sdk'
-
+import { createSocketSdk } from './socket-sdk.mts'
 import { UpstreamHttpError } from './tool-outcome.mts'
 
 export interface FetchOrganizationsConfig {
@@ -43,7 +42,7 @@ export async function fetchOrganizations(
 ): Promise<unknown> {
   config = { __proto__: null, ...config } as typeof config
   const baseUrl = `${config.baseUrl.replace(/\/$/u, '')}/v0/`
-  const sdk = new SocketSdk(config.authToken ?? '', {
+  const sdk = createSocketSdk(config.authToken ?? '', {
     authScheme: 'bearer',
     baseUrl,
     ...(config.userAgent ? { userAgent: config.userAgent } : {}),

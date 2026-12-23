@@ -8,8 +8,9 @@
  *   which scores under the token's own organization as before.
  */
 
-import { SocketSdk } from '@socketsecurity/sdk'
 import { isObject } from '@socketsecurity/lib-stable/objects/predicates'
+
+import { createSocketSdk } from './socket-sdk.mts'
 
 export const DEPSCORE_ALERT_ACTIONS = [
   'error',
@@ -115,7 +116,7 @@ export async function listTokenOrgSlugs(
   userAgent: string,
 ): Promise<string[] | undefined> {
   try {
-    const sdk = new SocketSdk(accessToken, {
+    const sdk = createSocketSdk(accessToken, {
       authScheme: 'bearer',
       baseUrl: sdkBaseUrl,
       retries: 0,

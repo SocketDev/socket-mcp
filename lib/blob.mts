@@ -29,6 +29,20 @@ export interface FetchBlobConfig {
 
 const DEFAULT_MAX_BYTES = 1024 * 1024 // 1 MB
 
+// Socket blob hashes are Q-prefixed (raw) or S-prefixed (chunked) base64url.
+const BLOB_HASH_PATTERN = /^[QS][A-Za-z0-9_-]+$/u
+
+export class InvalidBlobHashError extends Error {
+  constructor() {
+    super('invalid blob hash')
+    this.name = 'InvalidBlobHashError'
+  }
+}
+
+export function isBlobHash(hash: string): boolean {
+  return BLOB_HASH_PATTERN.test(hash)
+}
+
 export interface ChunkedManifest {
   _version?: unknown | undefined
   size?: unknown | undefined
@@ -72,6 +86,9 @@ export async function fetchBlob(
   config = { __proto__: null, ...config } as typeof config
   if (!hash) {
     throw new Error('fetchBlob requires a non-empty blob hash')
+  }
+  if (!isBlobHash(hash)) {
+    throw new InvalidBlobHashError()
   }
   const maxBytes = config.maxBytes ?? DEFAULT_MAX_BYTES
 
@@ -202,7 +219,16 @@ export async function fetchRawBytes(
   config: FetchBlobConfig,
 ): Promise<RawFetchResult> {
   config = { __proto__: null, ...config } as typeof config
-  const url = `${config.baseUrl.replace(/\/$/u, '')}/blob/${encodeURIComponent(hash)}`
+  let encodedHash: string
+  try {
+    encodedHash = encodeURIComponent(hash)
+  } catch (e) {
+    if (e instanceof URIError) {
+      throw new InvalidBlobHashError()
+    }
+    throw e
+  }
+  const url = `${config.baseUrl.replace(/\/$/u, '')}/blob/${encodedHash}`
 
   const headers: Record<string, string> = {}
   if (config.userAgent) {

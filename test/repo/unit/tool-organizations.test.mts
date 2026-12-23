@@ -2,6 +2,7 @@ import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { defineOrganizationsTool } from '../../../lib/tool-organizations.mts'
+import { classifyToolOutcome } from '../../../lib/tool-outcome.mts'
 import type { ToolHandlerExtra } from '../../../lib/tool-types.mts'
 
 const API = 'https://api.socket.dev'
@@ -53,4 +54,25 @@ describe('organizations tool handler', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toMatch(/Error fetching organizations/)
   })
+
+  test.each([
+    ['a token with a newline', 'tok\ninjected'],
+    [
+      'the retired public token',
+      'sktsec_t_--RAN5U4ivauy4w37-6aoKyYPDt5ZbaT5JBVMqiwKo_api',
+    ],
+    ['a non-string token', 42 as unknown as string],
+  ] as const)(
+    'classifies %s as denied instead of throwing',
+    async (_label, accessToken) => {
+      const result = await defineOrganizationsTool().handler(
+        {},
+        { accessToken },
+      )
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toMatch(/Error fetching organizations/)
+      expect(classifyToolOutcome(result)).toBe('denied')
+      expect(nock.pendingMocks()).toEqual([])
+    },
+  )
 })

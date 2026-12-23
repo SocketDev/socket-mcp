@@ -180,6 +180,28 @@ describe('alerts tool handler', () => {
     })
   })
 
+  test.each([
+    ['a token with a newline', 'tok\ninjected'],
+    [
+      'the retired public token',
+      'sktsec_t_--RAN5U4ivauy4w37-6aoKyYPDt5ZbaT5JBVMqiwKo_api',
+    ],
+  ] as const)(
+    'classifies %s as denied instead of throwing',
+    async (_label, accessToken) => {
+      const result = await defineAlertsTool().handler(
+        { org_slug: 'my-org' },
+        { accessToken },
+      )
+      expect(result.isError).toBe(true)
+      expect(result.content[0]!.text).toMatch(
+        /Error fetching alerts for my-org/,
+      )
+      expect(classifyToolOutcome(result)).toBe('denied')
+      expect(nock.pendingMocks()).toEqual([])
+    },
+  )
+
   test('marks a 403 as denied', async () => {
     nock(API)
       .get('/v0/orgs/my-org/alerts')
