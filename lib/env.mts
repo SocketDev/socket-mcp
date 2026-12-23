@@ -148,6 +148,12 @@ export function getSocketMcpAuditSink(): 'jsonl' | 'stderr' | 'unknown' {
   return sink === 'stderr' ? 'stderr' : 'unknown'
 }
 
+// SOCKET_MCP_CODE_MODE adds the experimental `search` and `execute` Code Mode
+// tools beside the curated ones. Off by default, and stdio only.
+export function getSocketMcpCodeMode(): boolean {
+  return envBool('SOCKET_MCP_CODE_MODE')
+}
+
 // The Sentry DSN for HTTP-mode error reporting. Unset by default, which keeps
 // reporting off: the Sentry SDK is never loaded and nothing leaves the
 // process. stdio mode ignores it.
