@@ -104,10 +104,39 @@ describe('threat_feed tool handler', () => {
     expect(result.content[0]!.text).toBe(
       'Error fetching threat feed for my-org: threat-feed endpoint 500: boom',
     )
+    expect(result.content[0]!.text).not.toMatch(/Threat Feed enabled/u)
     expect(classifyToolOutcome(result)).toBe('failure')
     expect(classifyToolFailure(result)).toMatchObject({
       cause: 'upstream_5xx',
       status: 500,
+    })
+  })
+
+  test('explains a 403 threat_feed_not_entitled as an organization entitlement denial', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/threat-feed')
+      .reply(403, {
+        error: {
+          message:
+            'Threat feed is not enabled for this organization. Please contact sales for information on enabling this feature.',
+          details: { code: 'threat_feed_not_entitled' },
+        },
+      })
+    const result = await defineThreatFeedTool().handler(
+      { org_slug: 'my-org' },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toBe(
+      'Organization my-org does not have Threat Feed enabled. Select an organization with Threat Feed enabled, or ask an organization admin about access.',
+    )
+    expect(result.content[0]!.text).not.toMatch(
+      /threat-feed:list|insufficient_scope|re-authoriz/iu,
+    )
+    expect(classifyToolOutcome(result)).toBe('denied')
+    expect(classifyToolFailure(result)).toMatchObject({
+      cause: 'upstream_denied',
+      status: 403,
     })
   })
 
@@ -123,6 +152,32 @@ describe('threat_feed tool handler', () => {
     expect(result.content[0]!.text).toMatch(
       /^Error fetching threat feed for my-org: threat-feed endpoint 403: .*missing scope threat-feed:list/u,
     )
+    expect(result.content[0]!.text).not.toMatch(/Threat Feed enabled/u)
+    expect(classifyToolOutcome(result)).toBe('denied')
+    expect(classifyToolFailure(result)).toMatchObject({
+      cause: 'upstream_denied',
+      status: 403,
+    })
+  })
+
+  test('keeps a 403 insufficient_scope denial distinct from an entitlement denial', async () => {
+    nock(API)
+      .get('/v0/orgs/my-org/threat-feed')
+      .reply(403, {
+        error: {
+          message: 'Insufficient scope',
+          details: { code: 'insufficient_scope' },
+        },
+      })
+    const result = await defineThreatFeedTool().handler(
+      { org_slug: 'my-org' },
+      withToken,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(
+      /^Error fetching threat feed for my-org: threat-feed endpoint 403: .*Insufficient scope/u,
+    )
+    expect(result.content[0]!.text).not.toMatch(/Threat Feed enabled/u)
     expect(classifyToolOutcome(result)).toBe('denied')
     expect(classifyToolFailure(result)).toMatchObject({
       cause: 'upstream_denied',

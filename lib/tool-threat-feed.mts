@@ -8,7 +8,7 @@ import { fetchThreatFeed } from './threat-feed.mts'
 import type { ValidatedToolSpec } from './tool-types.mts'
 import { resolveMcpUserAgent } from './user-agent.mts'
 import { defineToolSchema } from './tool-validation.mts'
-import { markUpstreamHttpOutcome } from './tool-outcome.mts'
+import { markUpstreamHttpOutcome, UpstreamHttpError } from './tool-outcome.mts'
 
 // Optional keys are absent, never undefined: the handler forwards them to the
 // API as query parameters, where undefined would arrive as the string
@@ -132,7 +132,15 @@ export function defineThreatFeedTool(): ValidatedToolSpec {
           content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
         }
       } catch (e) {
-        const errorMsg = `Error fetching threat feed for ${args.org_slug}: ${errorMessage(e)}`
+        // Socket returns 403 with details.code threat_feed_not_entitled when
+        // the org lacks Threat Feed. That is an entitlement denial, not a
+        // missing OAuth scope and not a service error.
+        const errorMsg =
+          e instanceof UpstreamHttpError &&
+          e.status === 403 &&
+          e.message.includes('threat_feed_not_entitled')
+            ? `Organization ${args.org_slug} does not have Threat Feed enabled. Select an organization with Threat Feed enabled, or ask an organization admin about access.`
+            : `Error fetching threat feed for ${args.org_slug}: ${errorMessage(e)}`
         logger.error({ tool: 'threat_feed' }, 'upstream request failed')
         return markUpstreamHttpOutcome(
           {
