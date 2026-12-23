@@ -305,6 +305,29 @@ describe('routeRequest /mcp aliases with OAuth enabled', () => {
     },
   )
 
+  test.each(['POST', 'PUT', 'PATCH', 'DELETE'])(
+    'refuses %s on the metadata path with 405',
+    async method => {
+      const { server } = await loadOAuthServer()
+      const { captured, res } = makeRes()
+      const { calls, handler } = recordingMcpHandler()
+      await server.routeRequest(
+        handler,
+        plainReq({
+          url: '/.well-known/oauth-protected-resource',
+          method,
+          headers: { host: 'localhost:3000' },
+        }),
+        res,
+        3000,
+      )
+      expect(captured.statusCode).toBe(405)
+      expect(captured.headers['Allow']).toBe('GET, HEAD')
+      expect(captured.body).not.toContain('authorization_servers')
+      expect(calls).toHaveLength(0)
+    },
+  )
+
   test.each([
     '/.well-known/oauth-protected-resource/mcpx',
     '/.well-known/oauth-protected-resource/mcp/tools',

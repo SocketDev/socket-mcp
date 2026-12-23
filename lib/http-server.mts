@@ -335,7 +335,7 @@ export async function routeRequest(
 
   // Answers before origin validation so a container probe succeeds without
   // per-deployment origin configuration.
-  if (dispatchUnvalidatedRoute(res, url.pathname)) {
+  if (dispatchUnvalidatedRoute(res, req.method, url.pathname)) {
     return
   }
 

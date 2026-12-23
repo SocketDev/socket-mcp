@@ -540,7 +540,7 @@ On `SIGINT` or `SIGTERM`, the server waits up to two seconds for queued events, 
 
 ### Health check endpoint
 
-In HTTP mode, `GET /health` returns a JSON object with `status`, `service`, `version`, and `timestamp`. The endpoint skips origin validation so a health probe can omit `Origin`.
+In HTTP mode, `GET /health` returns a JSON object with `status`, `service`, `version`, and `timestamp`. The endpoint skips origin validation so a health probe can omit `Origin`. Only `GET` and `HEAD` are accepted; any other method returns `405` with `Allow: GET, HEAD`.
 
 ### Domain verification endpoint
 
