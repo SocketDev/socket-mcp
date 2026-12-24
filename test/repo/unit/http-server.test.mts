@@ -107,6 +107,36 @@ describe('routeRequest', () => {
     expect(calls).toHaveLength(0)
   })
 
+  test.each(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])(
+    'refuses %s on /health with 405',
+    async method => {
+      const { captured, res } = makeRes()
+      const { calls, handler } = recordingMcpHandler()
+      await routeRequest(
+        handler,
+        plainReq({ url: '/health', method, headers: CLIENT_AUTH }),
+        res,
+        3000,
+      )
+      expect(captured.statusCode).toBe(405)
+      expect(captured.headers['Allow']).toBe('GET, HEAD')
+      expect(captured.body).not.toContain('healthy')
+      expect(calls).toHaveLength(0)
+    },
+  )
+
+  test('answers HEAD on /health', async () => {
+    const { captured, res } = makeRes()
+    const { handler } = recordingMcpHandler()
+    await routeRequest(
+      handler,
+      plainReq({ url: '/health', method: 'HEAD' }),
+      res,
+      3000,
+    )
+    expect(captured.statusCode).toBe(200)
+  })
+
   test('rejects that same origin on the MCP path', async () => {
     const { captured, res } = makeRes()
     const { calls, handler } = recordingMcpHandler()
