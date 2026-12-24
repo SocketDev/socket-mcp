@@ -910,6 +910,18 @@
         }
       ]
     },
+    "socket-alert-watch": {
+      "arguments": [
+        {
+          "name": "org_slug",
+          "required": false
+        },
+        {
+          "name": "repo_slug",
+          "required": false
+        }
+      ]
+    },
     "threat-briefing": {
       "arguments": [
         {

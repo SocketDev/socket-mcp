@@ -31,6 +31,7 @@ const PROMPT_NAMES = [
   'triage-alerts',
   'threat-briefing',
   'investigate-file',
+  'socket-alert-watch',
 ]
 
 // The smallest valid argument set for each prompt.
@@ -44,6 +45,7 @@ const VALID_ARGS: Record<string, Record<string, string>> = {
   'triage-alerts': {},
   'threat-briefing': {},
   'investigate-file': { ecosystem: 'npm', name: 'left-pad', version: '1.3.0' },
+  'socket-alert-watch': {},
 }
 
 async function connect(): Promise<Client> {
@@ -120,7 +122,7 @@ describe('in-process (initialize handshake)', () => {
     await client.close()
   })
 
-  test('prompts/list returns all six prompts with titles and arguments', async () => {
+  test('prompts/list returns all seven prompts with titles and arguments', async () => {
     const client = await connect()
     const { prompts, nextCursor } = await client.listPrompts()
     expect(nextCursor).toBeUndefined()
@@ -149,6 +151,29 @@ describe('in-process (initialize handshake)', () => {
       'name',
       'version',
     ])
+    expect(required('socket-alert-watch')).toEqual([])
+    await client.close()
+  })
+
+  test('socket-alert-watch follows the watch skill and states the action rules', async () => {
+    const client = await connect()
+    const text = await getText(client, 'socket-alert-watch', {})
+    const { instructions } = splitFence(text)
+    expect(instructions).toContain(
+      'skill://socket/watch-socket-alerts/SKILL.md',
+    )
+    expect(instructions).toContain('watch-socket-alerts')
+    expect(instructions).toContain('socket.alert.created')
+    expect(instructions).toContain('socket.patch.available')
+    expect(instructions).toContain('socket.threat_feed.item_created')
+    expect(instructions).toContain('automation_create')
+    expect(instructions).toContain('do not pass `repo_slug` to that event')
+    expect(instructions).toContain('Summarize the event')
+    expect(instructions).toContain('existing open pull requests')
+    expect(instructions).toContain(
+      'Ask the user before opening any pull request',
+    )
+    expect(instructions).toContain('Permission rules:')
     await client.close()
   })
 
@@ -215,6 +240,14 @@ describe('in-process (initialize handshake)', () => {
       ecosystems: ['npm', 'pypi'],
       since: '2026-01-31T09:00:00Z',
     })
+
+    const watch = splitFence(
+      await getText(client, 'socket-alert-watch', {
+        org_slug: ' my-org ',
+        repo_slug: 'api, web,api',
+      }),
+    )
+    expect(watch.input).toEqual({ org_slug: 'my-org', repo_slug: 'api,web' })
     await client.close()
   })
 
@@ -368,6 +401,24 @@ describe('in-process (initialize handshake)', () => {
       name: 'check-dependencies',
       args: { ecosystem: 'npm', manifest: 'a'.repeat(64 * 1024 + 1) },
       message: /Invalid argument "manifest"/,
+    },
+    {
+      label: 'an invalid watch org slug',
+      name: 'socket-alert-watch',
+      args: { org_slug: 'my org' },
+      message: /Invalid argument "org_slug"/,
+    },
+    {
+      label: 'an invalid watch repo slug',
+      name: 'socket-alert-watch',
+      args: { repo_slug: 'api, not a repo' },
+      message: /Invalid argument "repo_slug"/,
+    },
+    {
+      label: 'a watch repo list of only separators',
+      name: 'socket-alert-watch',
+      args: { repo_slug: ', ,' },
+      message: /must list at least one repository slug/,
     },
   ])('answers -32602 for $label', async ({ name, args, message }) => {
     const client = await connect()
