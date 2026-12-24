@@ -1,31 +1,11 @@
 # socket-gate
 
-A Claude Code `PreToolUse` hook you can copy into your own setup to block
-high-risk package installs before they run. When Claude Code is about to
-execute a `Bash` install command, the hook queries the public Socket MCP server
-at `https://mcp.socket.dev/` and denies the install when the package's supply
-chain score is below `20` (known malware, typosquats, high-risk supply chain
-signals).
-
-No API key, no CLI, no registration. Copy the directory and wire it up.
-
-The hook source (`index.mts`) lives here; a build bundles it to
-`dist/socket-gate/socket-gate.cjs` with this README beside it. You copy that
-`dist/socket-gate` directory into `~/.claude/hooks/` and point your settings at
-the `.cjs` (see [Copy it in](#copy-it-in)).
-
-## Why
-
-A package install is the moment a supply chain attack lands. Catching a
-typosquat or known-malware package at the `PreToolUse` boundary, before the
-install command runs, stops it from reaching disk or firing a postinstall
-script. The hook is an advisory guardrail: it fails open, so a Socket outage
-never blocks legitimate work.
+This Claude Code `PreToolUse` hook checks packages before Bash installs them.
+One supply chain score below `20` blocks the whole install.
 
 ## What it catches
 
-Install commands across six ecosystems, parsed out of the `Bash` tool's command
-string:
+The hook checks package names in these commands.
 
 | Ecosystem | Commands                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------- |
@@ -36,36 +16,42 @@ string:
 | Go        | `go get`, `go install`                                                                    |
 | NuGet     | `dotnet add package`, `nuget install`                                                     |
 
-For a matched package the hook calls the Socket MCP `depscore` tool, parses the
-`supplyChain` score, and denies when `supplyChain < 20`. Everything else
-allows.
+You can use quotes, flags, and more than one package per command.
+The hook also reads commands joined by `&&`, `;`, or `|`.
 
 ## Copy it in
 
-Copy the whole `dist/socket-gate` directory into your hooks folder so the
-bundle and its docs travel together, and so you own your copy to edit. The
-bundled `socket-gate.cjs` is self-contained: rolldown inlines its one
-dependency (`@socketsecurity/lib-stable`), so it runs without a `package.json`
-or `node_modules` beside it.
+Use Node.js 24 or later. Copy the whole folder. It has all the code the hook needs.
 
-From an installed `@socketsecurity/mcp` package:
+If you installed `@socketsecurity/mcp`, run these commands.
 
 ```bash
 mkdir -p ~/.claude/hooks
 cp -R node_modules/@socketsecurity/mcp/dist/socket-gate ~/.claude/hooks/
 ```
 
-From a checkout of this repo, run `pnpm run build` first to produce
-`dist/socket-gate`, then copy:
+If you use this repo, build the hook first.
 
 ```bash
 pnpm run build
+mkdir -p ~/.claude/hooks
 cp -R dist/socket-gate ~/.claude/hooks/
 ```
 
-## Wire it up
+## Sign in
 
-Add to `~/.claude/settings.json`:
+Run this command and sign in with your browser.
+
+```bash
+npx @socketsecurity/mcp login
+```
+
+The hook uses and renews your saved sign-in.
+If Socket rejects it, sign in again. To sign out, run `npx @socketsecurity/mcp logout`.
+
+## Set up the hook
+
+Add this hook to `~/.claude/settings.json`.
 
 ```json
 {
@@ -87,30 +73,40 @@ Add to `~/.claude/settings.json`:
 
 ## How it works
 
-`supplyChain < 20` denies, anything else allows - e.g. `express` / `lodash` /
-`react` (75–97) allow, `browserlist` (typosquat of `browserslist`, 15) and
-confirmed malware (0) block. Network, timeout, and parse errors all fail open
-(decision `allow`), with the cause written to stderr; stdout stays the
-allow/deny IPC channel Claude Code parses.
+The hook calls `depscore` to get each package’s `supplyChain` score.
+If you pin a version, like `requests==2.31.0`, it checks that version.
+If you don’t, Socket picks the version. Claude Code still checks permissions.
+
+## When a check fails
+
+The hook blocks the install and tells you why. A check can fail if you’re
+signed out, Socket can’t find a score, or the request times out.
+It can also fail if the shell sets the name, as in `npm install $PKG`.
+
+To get a warning instead, change the hook command as shown below.
+A score below `20` still blocks the install.
+
+```json
+{
+  "type": "command",
+  "command": "SOCKET_GATE_ON_FAILURE=allow node ~/.claude/hooks/socket-gate/socket-gate.cjs"
+}
+```
+
+The hook sends errors to stderr. It sends JSON to Claude Code on stdout.
 
 ## Limitations
 
-A best-effort guardrail, not a complete defense. Known gaps:
+The hook skips these cases.
 
-- **Manifest edits + lockfile installs.** Editing a manifest (`package.json`,
-  `requirements.txt`, `Cargo.toml`, `Gemfile`, `go.mod`, `*.csproj`) then
-  running a bare install (`npm install`, `pip install -r requirements.txt`,
-  `cargo build`, `bundle install`, `go mod tidy`, `dotnet restore`) leaves no
-  package name on the command line to check.
-- **Package-manager invocations only.** Direct downloads (`curl | sh`,
-  `wget`), postinstall scripts of already-accepted packages, and transitive
-  dependencies are not re-checked.
-- **Indirect Claude paths.** Sub-agents, MCP tools that shell out, and
-  non-`Bash` tool calls are not covered unless the `matcher` is broadened.
+- Packages listed only in a file, as in `pip install -r requirements.txt`
+- Local paths, URLs, Git sources, and archives
+- Downloads, install scripts, and packages pulled in by other packages
+- Commands run outside the Bash tool
 
 ## Test
 
-The unit tests run against the `.mts` source (not the bundle):
+Run the tests from the repo root.
 
 ```bash
 pnpm test

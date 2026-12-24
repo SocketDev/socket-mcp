@@ -218,9 +218,9 @@ Without OAuth, use the configuration with the `Authorization` header shown at th
 
 ## Claude Code Hook (Optional)
 
-The repo ships an optional [Claude Code hook](https://code.claude.com/docs/en/hooks) that blocks high-risk packages before installation. When Claude Code runs an install command, the hook queries the public Socket MCP server at `https://mcp.socket.dev/` and denies the install when the package's supply chain score is below `20` (known malware, typosquats, high-risk supply chain signals). No CLI to install - copy the file and wire it up. The hook does not configure or initiate OAuth.
+This [Claude Code hook](https://code.claude.com/docs/en/hooks) checks packages before you install them. It uses your saved Socket sign-in.
 
-Supported ecosystems and package managers:
+It checks these commands in Bash.
 
 | Ecosystem | Commands                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------- |
@@ -233,22 +233,20 @@ Supported ecosystems and package managers:
 
 ### Setup
 
-<details><summary>Per-client setup steps - Claude Desktop, Claude Code, Cursor, and VS Code</summary>
+<details><summary>Set up the hook in Claude Code</summary>
 
-**Prerequisites:** Node.js 24+.
+Use Node.js 24 or later.
 
-1. Copy the whole `dist/socket-gate` directory into your hooks folder. The
-   bundled `socket-gate.cjs` is self-contained, so it runs without any
-   dependencies beside it.
+1. Copy the whole `dist/socket-gate` folder.
 
-   From a published install:
+   If you installed `@socketsecurity/mcp`, run these commands.
 
    ```bash
    mkdir -p ~/.claude/hooks
    cp -R node_modules/@socketsecurity/mcp/dist/socket-gate ~/.claude/hooks/
    ```
 
-   From a checkout, build it first:
+   If you use this repo, build the hook first.
 
    ```bash
    pnpm run build
@@ -256,7 +254,13 @@ Supported ecosystems and package managers:
    cp -R dist/socket-gate ~/.claude/hooks/
    ```
 
-2. Add to `~/.claude/settings.json`:
+2. Run this command and sign in with your browser.
+
+   ```bash
+   npx @socketsecurity/mcp login
+   ```
+
+3. Add this hook to `~/.claude/settings.json`.
 
 ```json
 {
@@ -276,22 +280,23 @@ Supported ecosystems and package managers:
 }
 ```
 
-See [`hooks/socket-gate/README.md`](../hooks/socket-gate/README.md) for the full
-reference.
+See the [hook guide](../hooks/socket-gate/README.md) for more help.
 
 </details>
 
 ### How it works
 
-The hook denies installation when `supplyChain < 20`, allows it otherwise - e.g. `express`/`lodash`/`react` (75–97) allow, `browserlist` (typosquat of `browserslist`, 15) and confirmed malware (0) block. Network, timeout, or parse errors all fail open, so a Socket outage will not block legitimate work.
+The hook checks each named package. If you pin a version, it checks that version.
+One supply chain score below `20` blocks the whole install.
+
+If a check fails, the hook blocks the install by default.
+Set `SOCKET_GATE_ON_FAILURE=allow` to warn instead. Low scores still block the install.
+Claude Code still checks permissions.
 
 ### Limitations
 
-A best-effort guardrail, not a complete defense. Known gaps:
-
-- **Manifest edits + lockfile installs.** If Claude edits a manifest directly (`package.json`, `requirements.txt`, `Cargo.toml`, `Gemfile`, `go.mod`, `*.csproj`) then runs a bare install (`npm install`, `pip install -r requirements.txt`, `cargo build`, `bundle install`, `go mod tidy`, `dotnet restore`), there is no package name on the command line to check.
-- **Package-manager invocations only.** Direct downloads (`curl | sh`, `wget`), post-install scripts of already-accepted packages, and transitive dependencies are not re-checked.
-- **Indirect Claude paths.** Sub-agents, MCP tools that shell out, and non-`Bash` tool calls are not covered unless the `matcher` is broadened.
+The hook checks only names in the Bash command. It skips files, URLs, Git links, and archives.
+See [what the hook skips](../hooks/socket-gate/README.md#limitations).
 
 Inspired by [Jimmy Vo's dependency hook](https://blog.jimmyvo.com/posts/claudes-dependency-hook/).
 
