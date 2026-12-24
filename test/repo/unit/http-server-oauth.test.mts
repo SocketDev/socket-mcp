@@ -322,6 +322,7 @@ describe('routeRequest /mcp aliases with OAuth enabled', () => {
         3000,
       )
       expect(captured.statusCode).toBe(405)
+      expect(nock.isDone()).toBe(false)
       expect(captured.headers['Allow']).toBe('GET, HEAD')
       expect(captured.body).not.toContain('authorization_servers')
       expect(calls).toHaveLength(0)
