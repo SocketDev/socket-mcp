@@ -1,3 +1,5 @@
+import crypto from 'node:crypto'
+
 import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
@@ -21,12 +23,16 @@ function fileListPath(purl: string): string {
   return `/v0/purl/file-list/${encodeURIComponent(purl)}`
 }
 
-// blob-cache keys by hash for the process lifetime, so every test uses a
-// unique hash to avoid leaking a cached blob into the next case.
+// blob-cache keys by hash for the process lifetime, so tests that expect a
+// fetch failure use a unique, well-formed hash with no served content.
 let hashCounter = 0
 function uniqueHash(): string {
   hashCounter += 1
-  return `Qtest${hashCounter}`
+  return `Q${String(hashCounter).padStart(43, '0')}`
+}
+
+function hashOf(body: string | Uint8Array): string {
+  return `Q${crypto.hash('sha256', body, 'base64url')}`
 }
 
 beforeEach(() => {
@@ -136,7 +142,7 @@ describe('package_files tool handler', () => {
 
 describe('package_file_contents tool handler', () => {
   test('returns the file text with a byte header', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf('line one\nline two')
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, 'line one\nline two', { 'content-type': 'text/plain' })
@@ -153,7 +159,7 @@ describe('package_file_contents tool handler', () => {
   })
 
   test('refuses to return binary content', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf(Buffer.from([0x48, 0x00, 0x6c]))
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, Buffer.from([0x48, 0x00, 0x6c]))
@@ -179,6 +185,7 @@ describe('package_file_contents tool handler', () => {
   test.each([
     ['a lone UTF-16 surrogate', '\uD800'],
     ['a malformed hash', 'not-a-hash'],
+    ['a short hash', 'Qabc'],
   ] as const)(
     'classifies %s as invalid instead of throwing',
     async (_label, hash) => {
@@ -195,9 +202,36 @@ describe('package_file_contents tool handler', () => {
 })
 
 describe('package_file_contents truncation', () => {
+  test('labels the size as a lower bound when an unmeasured chunk is skipped', async () => {
+    const chunk = 'a'.repeat(1024 * 1024)
+    const manifest = JSON.stringify({
+      _version: '2',
+      chunks: [hashOf(chunk), hashOf('end')],
+      offset: [0, chunk.length],
+    })
+    const hash = hashOf(manifest).replace(/^Q/, 'S')
+    nock(BLOB_HOST)
+      .get(`/blob/${hashOf(manifest)}`)
+      .reply(200, manifest)
+    nock(BLOB_HOST)
+      .get(`/blob/${hashOf(chunk)}`)
+      .reply(200, chunk)
+
+    const result = await definePackageFileContentsTool().handler(
+      { hash },
+      withToken,
+    )
+    expect(result.content[0]!.text).toContain(
+      `${hash} (at least ${chunk.length} bytes)`,
+    )
+    expect(result.content[0]!.text).toContain(
+      `file is at least ${chunk.length} bytes`,
+    )
+  })
+
   test('tells the caller the file was cut at the 1 MB cap', async () => {
-    const hash = uniqueHash()
     const big = 'y\n'.repeat(600_000)
+    const hash = hashOf(big)
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, big, { 'content-type': 'text/plain' })
@@ -215,7 +249,7 @@ describe('package_file_contents truncation', () => {
 
 describe('package_file_grep tool handler', () => {
   test('returns grep -n style matches', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf('import x\nconst y = 1\nimport z')
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, 'import x\nconst y = 1\nimport z', {
@@ -233,7 +267,7 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('reports no matches', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf('nothing here')
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, 'nothing here', { 'content-type': 'text/plain' })
@@ -247,7 +281,7 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('honors contextLines and caseInsensitive', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf('a\nTARGET\nb\nc')
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, 'a\nTARGET\nb\nc', { 'content-type': 'text/plain' })
@@ -262,7 +296,7 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('caps results at maxMatches and notes the cap', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf('m\nm\nm\nm')
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, 'm\nm\nm\nm', { 'content-type': 'text/plain' })
@@ -275,8 +309,8 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('prints a "--" separator between non-adjacent match groups', async () => {
-    const hash = uniqueHash()
     const lines = ['hit', 'a', 'b', 'c', 'd', 'e', 'f', 'hit'].join('\n')
+    const hash = hashOf(lines)
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, lines, { 'content-type': 'text/plain' })
@@ -289,10 +323,10 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('notes truncation when the blob exceeds the 1 MB cap', async () => {
-    const hash = uniqueHash()
     // 1 MB + slack so blob.truncated is set; the grep still finds the match
     // inside the retained first 1 MB.
     const big = 'match\n' + 'x\n'.repeat(600_000)
+    const hash = hashOf(big)
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, big, { 'content-type': 'text/plain' })
@@ -305,10 +339,10 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('echoes the i flag back in the no-match message', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf('nothing here either')
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
-      .reply(200, 'nothing here', { 'content-type': 'text/plain' })
+      .reply(200, 'nothing here either', { 'content-type': 'text/plain' })
 
     const result = await definePackageFileGrepTool().handler(
       { hash, pattern: 'ZZZ', caseInsensitive: true },
@@ -342,7 +376,7 @@ describe('package_file_grep tool handler', () => {
   })
 
   test('refuses to grep binary content', async () => {
-    const hash = uniqueHash()
+    const hash = hashOf(Buffer.from([0x00, 0x01, 0x02]))
     nock(BLOB_HOST)
       .get(`/blob/${hash}`)
       .reply(200, Buffer.from([0x00, 0x01, 0x02]))

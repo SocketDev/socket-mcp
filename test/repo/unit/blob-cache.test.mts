@@ -1,9 +1,15 @@
+import crypto from 'node:crypto'
+
 import nock from 'nock'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { BlobResult } from '../../../lib/blob.mts'
 
 const BLOB_HOST = 'https://socketusercontent.com'
+
+function qHash(body: string): string {
+  return `Q${crypto.hash('sha256', body, 'base64url')}`
+}
 
 beforeEach(() => {
   vi.stubEnv('SOCKET_BLOB_CACHE_BYTES', undefined)
@@ -43,11 +49,11 @@ describe('getOrFetchBlob', () => {
     // A single interceptor: a second network hit would throw under
     // disableNetConnect, proving the second call was served from cache.
     nock(BLOB_HOST)
-      .get('/blob/Qhit')
+      .get(`/blob/${qHash('cached body')}`)
       .reply(200, 'cached body', { 'content-type': 'text/plain' })
 
-    const first = await getOrFetchBlob('Qhit')
-    const second = await getOrFetchBlob('Qhit')
+    const first = await getOrFetchBlob(qHash('cached body'))
+    const second = await getOrFetchBlob(qHash('cached body'))
     expect(first.text).toBe('cached body')
     expect(second).toBe(first)
   })
@@ -55,12 +61,12 @@ describe('getOrFetchBlob', () => {
   test('coalesces concurrent misses onto one fetch', async () => {
     const { getOrFetchBlob } = await freshCache()
     nock(BLOB_HOST)
-      .get('/blob/Qrace')
+      .get(`/blob/${qHash('shared')}`)
       .reply(200, 'shared', { 'content-type': 'text/plain' })
 
     const { 0: a, 1: b } = await Promise.all([
-      getOrFetchBlob('Qrace'),
-      getOrFetchBlob('Qrace'),
+      getOrFetchBlob(qHash('shared')),
+      getOrFetchBlob(qHash('shared')),
     ])
     expect(a.text).toBe('shared')
     expect(b).toBe(a)
@@ -71,12 +77,12 @@ describe('getOrFetchBlob', () => {
     // 'a'.repeat(200) -> weight 200 + 512 = 712 > 600 cap, so it is returned
     // but never stored; a second call must hit the network again.
     nock(BLOB_HOST)
-      .get('/blob/Qbig')
+      .get(`/blob/${qHash('a'.repeat(200))}`)
       .twice()
       .reply(200, 'a'.repeat(200), { 'content-type': 'text/plain' })
 
-    const first = await getOrFetchBlob('Qbig')
-    const second = await getOrFetchBlob('Qbig')
+    const first = await getOrFetchBlob(qHash('a'.repeat(200)))
+    const second = await getOrFetchBlob(qHash('a'.repeat(200)))
     expect(first.text).toBe('a'.repeat(200))
     expect(second.text).toBe('a'.repeat(200))
     expect(nock.isDone()).toBe(true)
@@ -87,17 +93,17 @@ describe('getOrFetchBlob', () => {
     // first. Re-fetching the first must hit the network again.
     const { getOrFetchBlob } = await freshCache(560)
     nock(BLOB_HOST)
-      .get('/blob/Qa')
+      .get(`/blob/${qHash('x')}`)
       .twice()
       .reply(200, 'x', { 'content-type': 'text/plain' })
     nock(BLOB_HOST)
-      .get('/blob/Qb')
+      .get(`/blob/${qHash('y')}`)
       .reply(200, 'y', { 'content-type': 'text/plain' })
 
-    await getOrFetchBlob('Qa')
-    await getOrFetchBlob('Qb')
-    // Qa was evicted by Qb, so this re-fetches Qa (the second Qa interceptor).
-    await getOrFetchBlob('Qa')
+    await getOrFetchBlob(qHash('x'))
+    await getOrFetchBlob(qHash('y'))
+    // 'x' was evicted by 'y', so this re-fetches 'x' (its second interceptor).
+    await getOrFetchBlob(qHash('x'))
     expect(nock.isDone()).toBe(true)
   })
 })
@@ -111,10 +117,10 @@ describe('WAF bypass header', () => {
     // init the interceptor never matches and the request fails.
     nock(BLOB_HOST)
       .matchHeader('x-waf-bypass', 'let-me-through')
-      .get('/blob/Qwaf')
+      .get(`/blob/${qHash('through')}`)
       .reply(200, 'through', { 'content-type': 'text/plain' })
 
-    expect((await getOrFetchBlob('Qwaf')).text).toBe('through')
+    expect((await getOrFetchBlob(qHash('through'))).text).toBe('through')
   })
 
   test('sends no bypass header when only the name is configured', async () => {
@@ -122,13 +128,13 @@ describe('WAF bypass header', () => {
     const { getOrFetchBlob } = await freshCache()
     // A half-configured pair must not produce a header with an empty value.
     nock(BLOB_HOST)
-      .get('/blob/Qhalf')
+      .get(`/blob/${qHash('no header')}`)
       .reply(function reply() {
         return this.req.getHeader('x-waf-bypass') === undefined
           ? [200, 'no header']
           : [400, 'unexpected header']
       })
 
-    expect((await getOrFetchBlob('Qhalf')).text).toBe('no header')
+    expect((await getOrFetchBlob(qHash('no header'))).text).toBe('no header')
   })
 })
